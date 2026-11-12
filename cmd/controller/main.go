@@ -55,7 +55,8 @@ func newRouter(manager AppManager) http.Handler {
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		// Allow sufficient time for image pulling and deployment.
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
 
 		apps, err := manager.ListApps(ctx)
@@ -108,7 +109,7 @@ func newRouter(manager AppManager) http.Handler {
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
 
 		// Use the new dynamic deployment method.

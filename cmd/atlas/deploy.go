@@ -41,7 +41,7 @@ func deployApp(filePath string) error {
 	// Send the deployment request to Atlas Controller.
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
-		45*time.Second,
+		6*time.Minute,
 	)
 	defer cancel()
 
@@ -58,7 +58,7 @@ func deployApp(filePath string) error {
 	req.Header.Set("Content-Type", "application/json")
 
 	client := &http.Client{
-		Timeout: 45 * time.Second,
+		Timeout: 6 * time.Minute,
 	}
 
 	resp, err := client.Do(req)

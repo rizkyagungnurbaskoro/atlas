@@ -62,8 +62,45 @@ func main() {
 		len(os.Args) == 4:
 		err = getAppLogs(os.Args[3])
 
+	case os.Args[1] == "apps" &&
+		os.Args[2] == "deploy" &&
+		len(os.Args) == 5 &&
+		os.Args[3] == "--file":
+
+		err = deployApp(os.Args[4])
+
+	case os.Args[1] == "apps" &&
+		os.Args[2] == "stop" &&
+		len(os.Args) == 4:
+
+		err = appAction(os.Args[3], "stop")
+
+	case os.Args[1] == "apps" &&
+		os.Args[2] == "start" &&
+		len(os.Args) == 4:
+
+		err = appAction(os.Args[3], "start")
+
+	case os.Args[1] == "apps" &&
+		os.Args[2] == "restart" &&
+		len(os.Args) == 4:
+
+		err = appAction(os.Args[3], "restart")
+
+	case os.Args[1] == "apps" &&
+		os.Args[2] == "delete" &&
+		len(os.Args) == 5 &&
+		os.Args[4] == "--yes":
+
+		err = appAction(os.Args[3], "delete")
+
 	default:
 		printUsage()
+		fmt.Println("  atlas apps deploy --file <path>  Deploy an application")
+		fmt.Println("  atlas apps stop <name>       Stop an application")
+		fmt.Println("  atlas apps start <name>      Start an application")
+		fmt.Println("  atlas apps restart <name>    Restart an application")
+		fmt.Println("  atlas apps delete <name> --yes   Delete a stopped application")
 		os.Exit(1)
 	}
 

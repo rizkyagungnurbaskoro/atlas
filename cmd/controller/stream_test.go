@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	atlasdocker "github.com/rizkyagungnurbaskoro/atlas/internal/docker"
 )
@@ -261,4 +262,115 @@ func TestDeployStreamError(t *testing.T) {
 			}
 		})
 	}
+}
+
+type disconnectTestManager struct {
+	AppManager
+	started  chan struct{}
+	canceled chan struct{}
+}
+
+func (m *disconnectTestManager) DeployFromSpecWithProgress(
+	ctx context.Context,
+	spec atlasdocker.DeploySpec,
+	reporter atlasdocker.ProgressReporter,
+) (string, error) {
+	close(m.started)
+
+	// Simulate a long-running deployment.
+	<-ctx.Done()
+
+	close(m.canceled)
+	return "", ctx.Err()
+}
+
+func TestDeployStreamClientDisconnect(t *testing.T) {
+	manager := &disconnectTestManager{
+		started:  make(chan struct{}),
+		canceled: make(chan struct{}),
+	}
+
+	router := newRouter(manager)
+	handlerDone := make(chan struct{})
+
+	// Start a real local HTTP test server.
+	server := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			router.ServeHTTP(w, r)
+			close(handlerDone)
+		},
+	))
+	defer server.Close()
+
+	body := `{
+		"name": "atlas-disconnect-test",
+		"image": "nginx:alpine",
+		"host_port": 8108,
+		"container_port": 80,
+		"memory_mb": 256,
+		"cpus": 0.5
+	}`
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		server.URL+"/deploy/stream",
+		strings.NewReader(body),
+	)
+	if err != nil {
+		t.Fatalf("create request: %v", err)
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("send request: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d", resp.StatusCode)
+	}
+
+	// Read the first streamed event.
+	var first atlasdocker.DeployEvent
+
+	if err := json.NewDecoder(resp.Body).Decode(&first); err != nil {
+		t.Fatalf("read first event: %v", err)
+	}
+
+	if first.Type != "progress" {
+		t.Fatalf("expected progress event, got %s", first.Type)
+	}
+
+	// Confirm the deployment has started.
+	select {
+	case <-manager.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("deployment did not start")
+	}
+
+	// Simulate the CLI disconnecting.
+	cancel()
+	resp.Body.Close()
+
+	// Verify cancellation reaches the manager.
+	select {
+	case <-manager.canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client cancellation did not reach manager")
+	}
+
+	// Verify the HTTP handler terminates.
+	select {
+	case <-handlerDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("streaming handler did not terminate")
+	}
+
+	t.Log("PASS: client disconnection canceled deployment")
 }

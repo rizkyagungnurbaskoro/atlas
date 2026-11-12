@@ -107,7 +107,44 @@ func (m *Manager) DeployApp(ctx context.Context) (string, error) {
 		},
 	)
 	if err != nil {
-		return "", fmt.Errorf("create container: %w", err)
+
+		// Check whether the deployment was canceled after
+		// the container was successfully created.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+
+			// Use an independent context because the original
+			// deployment context is already canceled.
+			cleanupCtx, cleanupCancel := context.WithTimeout(
+				context.Background(),
+				10*time.Second,
+			)
+			defer cleanupCancel()
+
+			// Remove only the container created by this deployment.
+			_, cleanupErr := m.client.ContainerRemove(
+				cleanupCtx,
+				result.ID,
+				client.ContainerRemoveOptions{
+					Force: true,
+				},
+			)
+
+			if cleanupErr != nil {
+				return "", fmt.Errorf(
+					"deployment interrupted after container creation: %w; cleanup of %s failed: %v",
+					ctxErr,
+					result.ID,
+					cleanupErr,
+				)
+			}
+
+			return "", fmt.Errorf(
+				"deployment interrupted after container creation: %w (container %s removed)",
+				ctxErr,
+				result.ID,
+			)
+		}
+
 	}
 
 	// Step 4: Start the container.
@@ -323,18 +360,19 @@ func (m *Manager) DeployFromSpec(
 
 // DeployFromSpecWithProgress deploys an application
 // and optionally reports progress.
+
 func (m *Manager) DeployFromSpecWithProgress(
 	ctx context.Context,
 	spec DeploySpec,
 	reporter ProgressReporter,
 ) (string, error) {
 
-	// Validate the deployment specification.
-	if err := m.ensureImageWithProgress(ctx, spec.Image, reporter); err != nil {
-		return "", fmt.Errorf("prepare image: %w", err)
+	// Step 1: Validate the deployment specification.
+	if err := spec.Validate(); err != nil {
+		return "", fmt.Errorf("invalid deployment: %w", err)
 	}
 
-	// Check if the application already exists.
+	// Step 2: Check whether the application already exists.
 	_, err := m.client.ContainerInspect(
 		ctx,
 		spec.Name,
@@ -348,13 +386,18 @@ func (m *Manager) DeployFromSpecWithProgress(
 			spec.Name,
 		)
 	}
-	// Ensure the Docker image is available locally.
-	// Pull it automatically if it is missing.
-	if err := m.ensureImage(ctx, spec.Image); err != nil {
-		return "", fmt.Errorf("prepare image: %w", err)
-	}
+
 	if !errdefs.IsNotFound(err) {
 		return "", fmt.Errorf("check existing application: %w", err)
+	}
+
+	// Step 3: Ensure the Docker image is available.
+	if err := m.ensureImageWithProgress(
+		ctx,
+		spec.Image,
+		reporter,
+	); err != nil {
+		return "", fmt.Errorf("prepare image: %w", err)
 	}
 
 	// Configure the application's container port.
@@ -415,9 +458,20 @@ func (m *Manager) DeployFromSpecWithProgress(
 				spec.Name,
 			)
 		}
-
+		reportProgress(
+			reporter,
+			"container",
+			"Starting container: "+spec.Name,
+		)
 		return "", fmt.Errorf("create container: %w", err)
 	}
+
+	// Docker successfully created the container.
+	reportProgress(
+		reporter,
+		"container",
+		"Container created: "+spec.Name,
+	)
 
 	// Start the container.
 	_, err = m.client.ContainerStart(

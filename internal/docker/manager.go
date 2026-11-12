@@ -337,7 +337,11 @@ func (m *Manager) DeployFromSpec(
 			spec.Name,
 		)
 	}
-
+	// Ensure the Docker image is available locally.
+	// Pull it automatically if it is missing.
+	if err := m.ensureImage(ctx, spec.Image); err != nil {
+		return "", fmt.Errorf("prepare image: %w", err)
+	}
 	if !errdefs.IsNotFound(err) {
 		return "", fmt.Errorf("check existing application: %w", err)
 	}

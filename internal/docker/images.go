@@ -32,14 +32,34 @@ func (m *Manager) ensureImage(ctx context.Context, imageName string) error {
 		client.ImagePullOptions{},
 	)
 	if err != nil {
-		return fmt.Errorf("pull image %s: %w", imageName, err)
+		return classifyImagePullError(imageName, err)
 	}
 	defer response.Close()
 
 	// Step 3: Wait until the pull completes.
 	if err := response.Wait(ctx); err != nil {
-		return fmt.Errorf("pull image %s: %w", imageName, err)
+		return classifyImagePullError(imageName, err)
 	}
 
 	return nil
+}
+
+// classifyImagePullError converts Docker pull errors
+// into Atlas-specific errors.
+func classifyImagePullError(imageName string, err error) error {
+	if errdefs.IsNotFound(err) {
+		return fmt.Errorf(
+			"%w: image %s: %w",
+			ErrImageNotFound,
+			imageName,
+			err,
+		)
+	}
+
+	return fmt.Errorf(
+		"%w: image %s: %w",
+		ErrImagePullFailed,
+		imageName,
+		err,
+	)
 }

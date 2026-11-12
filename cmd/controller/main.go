@@ -310,6 +310,7 @@ func newRouter(manager AppManager) http.Handler {
 
 func writeAppError(w http.ResponseWriter, err error) {
 	var status int
+	var message string
 
 	switch {
 	case errors.Is(err, atlasdocker.ErrNotFound):
@@ -321,12 +322,25 @@ func writeAppError(w http.ResponseWriter, err error) {
 	case errors.Is(err, atlasdocker.ErrConflict):
 		status = http.StatusConflict
 
+	case errors.Is(err, atlasdocker.ErrImageNotFound):
+		status = http.StatusUnprocessableEntity
+		message = "Docker image not found in registry"
+
+	case errors.Is(err, atlasdocker.ErrImagePullFailed):
+		status = http.StatusBadGateway
+		message = "Failed to pull Docker image"
+
 	default:
 		status = http.StatusInternalServerError
 	}
 
+	// Preserve existing messages for other error types.
+	if message == "" {
+		message = http.StatusText(status)
+	}
+
 	writeJSON(w, status, map[string]string{
-		"error": http.StatusText(status),
+		"error": message,
 	})
 }
 

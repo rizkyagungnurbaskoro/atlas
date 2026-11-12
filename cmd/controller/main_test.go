@@ -54,6 +54,8 @@ type mockAppManager struct {
 	lastSpec      atlasdocker.DeploySpec
 	lastOperation string
 	lastID        string
+	logs          string
+	appDetail     *atlasdocker.AppDetail
 }
 
 func (m *mockAppManager) ListApps(ctx context.Context) ([]atlasdocker.App, error) {
@@ -88,6 +90,26 @@ func (m *mockAppManager) DeleteApp(ctx context.Context, id string) error {
 	m.lastOperation = "delete"
 	m.lastID = id
 	return m.err
+}
+
+func (m *mockAppManager) InspectApp(
+	ctx context.Context,
+	containerID string,
+) (*atlasdocker.AppDetail, error) {
+	m.lastOperation = "inspect"
+	m.lastID = containerID
+
+	return m.appDetail, m.err
+}
+
+func (m *mockAppManager) GetAppLogs(
+	ctx context.Context,
+	containerID string,
+) (string, error) {
+	m.lastOperation = "logs"
+	m.lastID = containerID
+
+	return m.logs, m.err
 }
 
 func (m *mockAppManager) DeployFromSpec(
@@ -417,6 +439,115 @@ func TestInvalidDeployRequests(t *testing.T) {
 				)
 			}
 		})
+	}
+}
+
+func TestAppLogsEndpoint(t *testing.T) {
+	mock := &mockAppManager{
+		logs: "nginx started successfully",
+	}
+
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/apps/atlas-demo2/logs",
+		nil,
+	)
+
+	rec := httptest.NewRecorder()
+	newRouter(mock).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf(
+			"expected HTTP 200, got %d: %s",
+			rec.Code,
+			rec.Body.String(),
+		)
+	}
+
+	if mock.lastOperation != "logs" {
+		t.Errorf(
+			"expected logs operation, got %q",
+			mock.lastOperation,
+		)
+	}
+
+	if mock.lastID != "atlas-demo2" {
+		t.Errorf(
+			"expected atlas-demo2, got %q",
+			mock.lastID,
+		)
+	}
+
+	var response struct {
+		App  string `json:"app"`
+		Logs string `json:"logs"`
+	}
+
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+
+	if response.App != "atlas-demo2" {
+		t.Errorf("unexpected app: %q", response.App)
+	}
+
+	if response.Logs != "nginx started successfully" {
+		t.Errorf("unexpected logs: %q", response.Logs)
+	}
+}
+
+func TestInspectAppEndpoint(t *testing.T) {
+	mock := &mockAppManager{
+		appDetail: &atlasdocker.AppDetail{
+			ID:      "test-container-123",
+			Name:    "atlas-demo2",
+			Image:   "nginx:alpine",
+			State:   "running",
+			Running: true,
+		},
+	}
+
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/apps/atlas-demo2",
+		nil,
+	)
+
+	rec := httptest.NewRecorder()
+	newRouter(mock).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf(
+			"expected HTTP 200, got %d: %s",
+			rec.Code,
+			rec.Body.String(),
+		)
+	}
+
+	if mock.lastOperation != "inspect" {
+		t.Errorf("expected inspect, got %q", mock.lastOperation)
+	}
+
+	if mock.lastID != "atlas-demo2" {
+		t.Errorf("unexpected container ID: %q", mock.lastID)
+	}
+
+	var response atlasdocker.AppDetail
+
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+
+	if response.Name != "atlas-demo2" {
+		t.Errorf("unexpected application name: %q", response.Name)
+	}
+
+	if response.Image != "nginx:alpine" {
+		t.Errorf("unexpected image: %q", response.Image)
+	}
+
+	if response.State != "running" || !response.Running {
+		t.Errorf("unexpected application state: %+v", response)
 	}
 }
 

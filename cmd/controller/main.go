@@ -18,6 +18,9 @@ type AppManager interface {
 	// Original deployment method
 	DeployApp(ctx context.Context) (string, error)
 
+	//Get App logs and inspect
+	GetAppLogs(ctx context.Context, containerID string) (string, error)
+	InspectApp(ctx context.Context, containerID string) (*atlasdocker.AppDetail, error)
 	// Dynamic deployment method
 	DeployFromSpec(
 		ctx context.Context,
@@ -245,6 +248,61 @@ func newRouter(manager AppManager) http.Handler {
 			"status":       "deleted",
 			"container_id": containerID,
 		})
+	})
+
+	// Retrieve application logs
+	mux.HandleFunc("GET /apps/{id}/logs", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			writeJSON(w, http.StatusServiceUnavailable,
+				map[string]string{"error": "Docker manager unavailable"})
+			return
+		}
+
+		containerID := r.PathValue("id")
+
+		if containerID == "" {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "container ID is required"})
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+
+		logs, err := manager.GetAppLogs(ctx, containerID)
+		if err != nil {
+			log.Printf("failed to retrieve logs for %s: %v", containerID, err)
+			writeAppError(w, err)
+			return
+		}
+
+		writeJSON(w, http.StatusOK, map[string]string{
+			"app":  containerID,
+			"logs": logs,
+		})
+	})
+
+	// Inspect an Atlas-managed application.
+	mux.HandleFunc("GET /apps/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			writeJSON(w, http.StatusServiceUnavailable,
+				map[string]string{"error": "Docker manager unavailable"})
+			return
+		}
+
+		containerID := r.PathValue("id")
+
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+
+		app, err := manager.InspectApp(ctx, containerID)
+		if err != nil {
+			log.Printf("failed to inspect application %s: %v", containerID, err)
+			writeAppError(w, err)
+			return
+		}
+
+		writeJSON(w, http.StatusOK, app)
 	})
 
 	return mux

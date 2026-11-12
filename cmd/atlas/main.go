@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
 )
 
+const controllerURL = "http://127.0.0.1:9000"
+
+// App represents a container returned by the Controller.
 type App struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -19,7 +23,20 @@ type App struct {
 	Status string `json:"status"`
 }
 
-const controllerURL = "http://127.0.0.1:9000"
+// AppDetail represents detailed application information.
+type AppDetail struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Image   string `json:"image"`
+	State   string `json:"state"`
+	Running bool   `json:"running"`
+}
+
+// AppLogs represents application log output.
+type AppLogs struct {
+	App  string `json:"app"`
+	Logs string `json:"logs"`
+}
 
 func main() {
 	if len(os.Args) < 3 {
@@ -27,54 +44,87 @@ func main() {
 		os.Exit(1)
 	}
 
+	var err error
+
 	switch {
-	case os.Args[1] == "apps" && os.Args[2] == "list":
-		if err := listApps(); err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			os.Exit(1)
-		}
+	case os.Args[1] == "apps" &&
+		os.Args[2] == "list" &&
+		len(os.Args) == 3:
+		err = listApps()
+
+	case os.Args[1] == "apps" &&
+		os.Args[2] == "inspect" &&
+		len(os.Args) == 4:
+		err = inspectApp(os.Args[3])
+
+	case os.Args[1] == "apps" &&
+		os.Args[2] == "logs" &&
+		len(os.Args) == 4:
+		err = getAppLogs(os.Args[3])
 
 	default:
 		printUsage()
 		os.Exit(1)
 	}
+
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		os.Exit(1)
+	}
 }
 
-func listApps() error {
+// getJSON makes a GET request to the Atlas Controller.
+func getJSON(path string, destination any) error {
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
-		10*time.Second,
+		15*time.Second,
 	)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(
 		ctx,
 		http.MethodGet,
-		controllerURL+"/apps",
+		controllerURL+path,
 		nil,
 	)
 	if err != nil {
-		return err
+		return fmt.Errorf("create request: %w", err)
 	}
 
 	client := &http.Client{
-		Timeout: 10 * time.Second,
+		Timeout: 15 * time.Second,
 	}
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("cannot connect to Atlas Controller: %w", err)
+		return fmt.Errorf(
+			"cannot connect to Atlas Controller: %w",
+			err,
+		)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("controller returned HTTP %d", resp.StatusCode)
+		return fmt.Errorf(
+			"Atlas Controller returned HTTP %d (%s)",
+			resp.StatusCode,
+			resp.Status,
+		)
 	}
 
+	if err := json.NewDecoder(resp.Body).Decode(destination); err != nil {
+		return fmt.Errorf("decode Controller response: %w", err)
+	}
+
+	return nil
+}
+
+// listApps displays all Atlas-managed applications.
+func listApps() error {
 	var apps []App
 
-	if err := json.NewDecoder(resp.Body).Decode(&apps); err != nil {
-		return fmt.Errorf("decode applications: %w", err)
+	if err := getJSON("/apps", &apps); err != nil {
+		return err
 	}
 
 	if len(apps) == 0 {
@@ -82,7 +132,10 @@ func listApps() error {
 		return nil
 	}
 
-	writer := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
+	writer := tabwriter.NewWriter(
+		os.Stdout,
+		0, 0, 3, ' ', 0,
+	)
 
 	fmt.Fprintln(writer, "NAME\tIMAGE\tSTATE\tSTATUS")
 
@@ -100,9 +153,68 @@ func listApps() error {
 	return writer.Flush()
 }
 
+// inspectApp retrieves detailed information for one application.
+func inspectApp(name string) error {
+	if name == "" {
+		return fmt.Errorf("application name cannot be empty")
+	}
+
+	var app AppDetail
+
+	path := "/apps/" + url.PathEscape(name)
+
+	if err := getJSON(path, &app); err != nil {
+		return err
+	}
+
+	fmt.Println("Application Details")
+	fmt.Println("-------------------")
+	fmt.Printf("ID:      %s\n", app.ID)
+	fmt.Printf("Name:    %s\n", strings.TrimPrefix(app.Name, "/"))
+	fmt.Printf("Image:   %s\n", app.Image)
+	fmt.Printf("State:   %s\n", app.State)
+	fmt.Printf("Running: %t\n", app.Running)
+
+	return nil
+}
+
+// getAppLogs retrieves recent application logs.
+func getAppLogs(name string) error {
+	if name == "" {
+		return fmt.Errorf("application name cannot be empty")
+	}
+
+	var result AppLogs
+
+	path := "/apps/" + url.PathEscape(name) + "/logs"
+
+	if err := getJSON(path, &result); err != nil {
+		return err
+	}
+
+	fmt.Printf("Logs for %s\n", result.App)
+	fmt.Println("-------------------")
+
+	if result.Logs == "" {
+		fmt.Println("No logs available.")
+		return nil
+	}
+
+	fmt.Print(result.Logs)
+
+	if !strings.HasSuffix(result.Logs, "\n") {
+		fmt.Println()
+	}
+
+	return nil
+}
+
+// printUsage displays available Atlas CLI commands.
 func printUsage() {
 	fmt.Println("Atlas — Self-Hosted PaaS")
 	fmt.Println()
 	fmt.Println("Usage:")
-	fmt.Println("  atlas apps list    List Atlas-managed applications")
+	fmt.Println("  atlas apps list              List applications")
+	fmt.Println("  atlas apps inspect <name>    Inspect an application")
+	fmt.Println("  atlas apps logs <name>       View application logs")
 }

@@ -22,7 +22,7 @@ type Manager struct {
 	client *client.Client
 }
 
-// NewManager initializes the Docker client.
+// NewManager creates the Docker client.
 func NewManager() (*Manager, error) {
 	cli, err := client.New(client.FromEnv)
 	if err != nil {
@@ -32,22 +32,20 @@ func NewManager() (*Manager, error) {
 	return &Manager{client: cli}, nil
 }
 
-// Close releases Docker client resources.
+// Close releases the Docker client resources.
 func (m *Manager) Close() error {
 	return m.client.Close()
 }
 
-// DeployApp creates and starts an Atlas-managed Nginx container.
+// DeployApp creates and starts an Nginx container.
 func (m *Manager) DeployApp(ctx context.Context) (string, error) {
 	const (
 		appName = "atlas-web"
 		image   = "nginx:alpine"
 	)
 
-	// Define the container's exposed port.
 	port := network.MustParsePort("80/tcp")
 
-	// Configure the application container.
 	config := &container.Config{
 		Image: image,
 		Labels: map[string]string{
@@ -59,7 +57,6 @@ func (m *Manager) DeployApp(ctx context.Context) (string, error) {
 		},
 	}
 
-	// Configure port mapping and resource limits.
 	hostConfig := &container.HostConfig{
 		PortBindings: network.PortMap{
 			port: []network.PortBinding{
@@ -75,7 +72,6 @@ func (m *Manager) DeployApp(ctx context.Context) (string, error) {
 		},
 	}
 
-	// Create the Docker container.
 	result, err := m.client.ContainerCreate(
 		ctx,
 		client.ContainerCreateOptions{
@@ -88,24 +84,162 @@ func (m *Manager) DeployApp(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("create container: %w", err)
 	}
 
-	// Start the created container.
 	_, err = m.client.ContainerStart(
 		ctx,
 		result.ID,
 		client.ContainerStartOptions{},
 	)
 	if err != nil {
-		return "", fmt.Errorf(
-			"start container %s: %w",
-			result.ID,
-			err,
-		)
+		return "", fmt.Errorf("start container %s: %w", result.ID, err)
 	}
 
 	return result.ID, nil
 }
 
-// ListApps returns only Atlas-managed Docker containers.
+// StopApp stops an Atlas-managed container.
+func (m *Manager) StopApp(ctx context.Context, containerID string) error {
+	if containerID == "" {
+		return fmt.Errorf("container ID cannot be empty")
+	}
+
+	result, err := m.client.ContainerInspect(
+		ctx,
+		containerID,
+		client.ContainerInspectOptions{},
+	)
+	if err != nil {
+		return fmt.Errorf("inspect container: %w", err)
+	}
+
+	if result.Container.Config == nil ||
+		result.Container.Config.Labels["atlas.managed"] != "true" {
+		return fmt.Errorf("container is not managed by Atlas")
+	}
+
+	_, err = m.client.ContainerStop(
+		ctx,
+		containerID,
+		client.ContainerStopOptions{},
+	)
+	if err != nil {
+		return fmt.Errorf("stop container: %w", err)
+	}
+
+	return nil
+}
+
+// StartApp starts an existing Atlas-managed container.
+func (m *Manager) StartApp(ctx context.Context, containerID string) error {
+	if containerID == "" {
+		return fmt.Errorf("container ID cannot be empty")
+	}
+
+	result, err := m.client.ContainerInspect(
+		ctx,
+		containerID,
+		client.ContainerInspectOptions{},
+	)
+	if err != nil {
+		return fmt.Errorf("inspect container: %w", err)
+	}
+
+	if result.Container.Config == nil ||
+		result.Container.Config.Labels["atlas.managed"] != "true" {
+		return fmt.Errorf("container is not managed by Atlas")
+	}
+
+	_, err = m.client.ContainerStart(
+		ctx,
+		containerID,
+		client.ContainerStartOptions{},
+	)
+	if err != nil {
+		return fmt.Errorf("start container: %w", err)
+	}
+
+	return nil
+}
+
+func (m *Manager) RestartApp(ctx context.Context, containerID string) error {
+	if containerID == "" {
+		return fmt.Errorf("container ID cannot be empty")
+	}
+
+	// Inspect the container before restarting.
+	result, err := m.client.ContainerInspect(
+		ctx,
+		containerID,
+		client.ContainerInspectOptions{},
+	)
+	if err != nil {
+		return fmt.Errorf("inspect container: %w", err)
+	}
+
+	// Only allow Atlas-managed containers.
+	if result.Container.Config == nil ||
+		result.Container.Config.Labels["atlas.managed"] != "true" {
+		return fmt.Errorf("container is not managed by Atlas")
+	}
+
+	// Restart the container.
+	_, err = m.client.ContainerRestart(
+		ctx,
+		containerID,
+		client.ContainerRestartOptions{},
+	)
+	if err != nil {
+		return fmt.Errorf("restart container: %w", err)
+	}
+
+	return nil
+}
+
+func (m *Manager) DeleteApp(ctx context.Context, containerID string) error {
+	if containerID == "" {
+		return fmt.Errorf("container ID cannot be empty")
+	}
+
+	// Inspect the container.
+	result, err := m.client.ContainerInspect(
+		ctx,
+		containerID,
+		client.ContainerInspectOptions{},
+	)
+	if err != nil {
+		return fmt.Errorf("inspect container: %w", err)
+	}
+
+	// Only delete Atlas-managed containers.
+	if result.Container.Config == nil ||
+		result.Container.Config.Labels["atlas.managed"] != "true" {
+		return fmt.Errorf("container is not managed by Atlas")
+	}
+
+	// Refuse to delete running containers.
+	if result.Container.State == nil {
+		return fmt.Errorf("container state unavailable")
+	}
+
+	if result.Container.State.Running {
+		return fmt.Errorf("stop the application before deleting it")
+	}
+
+	// Remove the stopped container.
+	_, err = m.client.ContainerRemove(
+		ctx,
+		containerID,
+		client.ContainerRemoveOptions{
+			Force: false,
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("remove container: %w", err)
+	}
+
+	return nil
+}
+
+// ListApps returns only Atlas-managed containers.
 func (m *Manager) ListApps(ctx context.Context) ([]App, error) {
 	result, err := m.client.ContainerList(
 		ctx,
@@ -120,7 +254,6 @@ func (m *Manager) ListApps(ctx context.Context) ([]App, error) {
 	apps := make([]App, 0)
 
 	for _, c := range result.Items {
-		// Ignore containers not managed by Atlas.
 		if c.Labels["atlas.managed"] != "true" {
 			continue
 		}

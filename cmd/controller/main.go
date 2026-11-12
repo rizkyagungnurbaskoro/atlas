@@ -13,6 +13,7 @@ import (
 func newRouter(manager *atlasdocker.Manager) http.Handler {
 	mux := http.NewServeMux()
 
+	// Health endpoint
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{
 			"status":  "ok",
@@ -20,7 +21,14 @@ func newRouter(manager *atlasdocker.Manager) http.Handler {
 		})
 	})
 
+	// List applications
 	mux.HandleFunc("GET /apps", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			writeJSON(w, http.StatusServiceUnavailable,
+				map[string]string{"error": "Docker manager unavailable"})
+			return
+		}
+
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 
@@ -35,28 +43,153 @@ func newRouter(manager *atlasdocker.Manager) http.Handler {
 		writeJSON(w, http.StatusOK, apps)
 	})
 
+	// Deploy Nginx
 	mux.HandleFunc("POST /deploy", func(w http.ResponseWriter, r *http.Request) {
 		if manager == nil {
-			http.Error(w, "Docker manager unavailable", http.StatusServiceUnavailable)
+			writeJSON(w, http.StatusServiceUnavailable,
+				map[string]string{"error": "Docker manager unavailable"})
 			return
 		}
 
 		containerID, err := manager.DeployApp(r.Context())
 		if err != nil {
-			http.Error(
-				w,
-				"deployment failed: "+err.Error(),
-				http.StatusInternalServerError,
-			)
+			log.Printf("deployment failed: %v", err)
+			writeJSON(w, http.StatusInternalServerError,
+				map[string]string{"error": "deployment failed"})
 			return
 		}
 
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusCreated)
-
-		json.NewEncoder(w).Encode(map[string]string{
+		writeJSON(w, http.StatusCreated, map[string]string{
 			"status":       "deployed",
 			"app":          "atlas-web",
+			"container_id": containerID,
+		})
+	})
+
+	// Stop application
+	mux.HandleFunc("POST /apps/{id}/stop", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			writeJSON(w, http.StatusServiceUnavailable,
+				map[string]string{"error": "Docker manager unavailable"})
+			return
+		}
+
+		containerID := r.PathValue("id")
+
+		if containerID == "" {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "container ID is required"})
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+
+		if err := manager.StopApp(ctx, containerID); err != nil {
+			log.Printf("failed to stop application %s: %v", containerID, err)
+			writeJSON(w, http.StatusInternalServerError,
+				map[string]string{"error": "failed to stop application"})
+			return
+		}
+
+		writeJSON(w, http.StatusOK, map[string]string{
+			"status":       "stopped",
+			"container_id": containerID,
+		})
+	})
+
+	// Start application
+	mux.HandleFunc("POST /apps/{id}/start", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			writeJSON(w, http.StatusServiceUnavailable,
+				map[string]string{"error": "Docker manager unavailable"})
+			return
+		}
+
+		containerID := r.PathValue("id")
+
+		if containerID == "" {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "container ID is required"})
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+
+		if err := manager.StartApp(ctx, containerID); err != nil {
+			log.Printf("failed to start application %s: %v", containerID, err)
+			writeJSON(w, http.StatusInternalServerError,
+				map[string]string{"error": "failed to start application"})
+			return
+		}
+
+		writeJSON(w, http.StatusOK, map[string]string{
+			"status":       "running",
+			"container_id": containerID,
+		})
+	})
+
+	// Restart application
+	mux.HandleFunc("POST /apps/{id}/restart", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			writeJSON(w, http.StatusServiceUnavailable,
+				map[string]string{"error": "Docker manager unavailable"})
+			return
+		}
+
+		containerID := r.PathValue("id")
+
+		if containerID == "" {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "container ID is required"})
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+
+		if err := manager.RestartApp(ctx, containerID); err != nil {
+			log.Printf("failed to restart application %s: %v", containerID, err)
+			writeJSON(w, http.StatusInternalServerError,
+				map[string]string{"error": "failed to restart application"})
+			return
+		}
+
+		writeJSON(w, http.StatusOK, map[string]string{
+			"status":       "restarted",
+			"container_id": containerID,
+		})
+	})
+
+	// Delete application
+	mux.HandleFunc("DELETE /apps/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			writeJSON(w, http.StatusServiceUnavailable,
+				map[string]string{"error": "Docker manager unavailable"})
+			return
+		}
+
+		containerID := r.PathValue("id")
+
+		if containerID == "" {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "container ID is required"})
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+
+		if err := manager.DeleteApp(ctx, containerID); err != nil {
+			log.Printf("failed to delete application %s: %v", containerID, err)
+			writeJSON(w, http.StatusInternalServerError,
+				map[string]string{"error": "failed to delete application"})
+			return
+		}
+
+		writeJSON(w, http.StatusOK, map[string]string{
+			"status":       "deleted",
 			"container_id": containerID,
 		})
 	})
@@ -64,6 +197,7 @@ func newRouter(manager *atlasdocker.Manager) http.Handler {
 	return mux
 }
 
+// writeJSON sends a JSON response.
 func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -88,7 +222,7 @@ func main() {
 
 	log.Println("Atlas Controller listening on 127.0.0.1:9000")
 
-	if err := server.ListenAndServe(); err != nil {
+	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
 }

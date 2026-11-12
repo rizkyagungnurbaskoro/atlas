@@ -66,8 +66,7 @@ func newRouter(manager AppManager) http.Handler {
 		containerID, err := manager.DeployApp(r.Context())
 		if err != nil {
 			log.Printf("deployment failed: %v", err)
-			writeJSON(w, http.StatusInternalServerError,
-				map[string]string{"error": "deployment failed"})
+			writeAppError(w, err)
 			return
 		}
 

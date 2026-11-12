@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"time"
 
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
@@ -39,12 +40,35 @@ func (m *Manager) Close() error {
 }
 
 // DeployApp creates and starts an Nginx container.
+
 func (m *Manager) DeployApp(ctx context.Context) (string, error) {
 	const (
 		appName = "atlas-web"
 		image   = "nginx:alpine"
 	)
 
+	// Step 1: Check whether the application already exists.
+	_, err := m.client.ContainerInspect(
+		ctx,
+		appName,
+		client.ContainerInspectOptions{},
+	)
+
+	if err == nil {
+		return "", fmt.Errorf(
+			"%w: application %s already exists",
+			ErrConflict,
+			appName,
+		)
+	}
+
+	// Only continue when Docker confirms the container
+	// does not exist. Other errors must not be ignored.
+	if !errdefs.IsNotFound(err) {
+		return "", fmt.Errorf("check existing application: %w", err)
+	}
+
+	// Step 2: Define the container configuration.
 	port := network.MustParsePort("80/tcp")
 
 	config := &container.Config{
@@ -73,6 +97,7 @@ func (m *Manager) DeployApp(ctx context.Context) (string, error) {
 		},
 	}
 
+	// Step 3: Create the container.
 	result, err := m.client.ContainerCreate(
 		ctx,
 		client.ContainerCreateOptions{
@@ -85,13 +110,45 @@ func (m *Manager) DeployApp(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("create container: %w", err)
 	}
 
+	// Step 4: Start the container.
+
 	_, err = m.client.ContainerStart(
 		ctx,
 		result.ID,
 		client.ContainerStartOptions{},
 	)
 	if err != nil {
-		return "", fmt.Errorf("start container %s: %w", result.ID, err)
+		// Use a separate context so cleanup can still run
+		// if the deployment request was canceled.
+		cleanupCtx, cancel := context.WithTimeout(
+			context.Background(),
+			10*time.Second,
+		)
+		defer cancel()
+
+		// Remove only the container created by this deployment.
+		_, cleanupErr := m.client.ContainerRemove(
+			cleanupCtx,
+			result.ID,
+			client.ContainerRemoveOptions{
+				Force: true,
+			},
+		)
+
+		if cleanupErr != nil {
+			return "", fmt.Errorf(
+				"start container %s: %w; cleanup failed: %v",
+				result.ID,
+				err,
+				cleanupErr,
+			)
+		}
+
+		return "", fmt.Errorf(
+			"start container %s: %w (created container removed)",
+			result.ID,
+			err,
+		)
 	}
 
 	return result.ID, nil

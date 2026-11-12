@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"time"
@@ -13,7 +14,17 @@ import (
 
 type AppManager interface {
 	ListApps(ctx context.Context) ([]atlasdocker.App, error)
+
+	// Original deployment method
 	DeployApp(ctx context.Context) (string, error)
+
+	// Dynamic deployment method
+	DeployFromSpec(
+		ctx context.Context,
+		spec atlasdocker.DeploySpec,
+	) (string, error)
+
+	// Application lifecycle methods
 	StopApp(ctx context.Context, containerID string) error
 	StartApp(ctx context.Context, containerID string) error
 	RestartApp(ctx context.Context, containerID string) error
@@ -56,6 +67,8 @@ func newRouter(manager AppManager) http.Handler {
 	})
 
 	// Deploy Nginx
+
+	// Deploy application from JSON.
 	mux.HandleFunc("POST /deploy", func(w http.ResponseWriter, r *http.Request) {
 		if manager == nil {
 			writeJSON(w, http.StatusServiceUnavailable,
@@ -63,7 +76,40 @@ func newRouter(manager AppManager) http.Handler {
 			return
 		}
 
-		containerID, err := manager.DeployApp(r.Context())
+		// Limit request body to 1 MiB.
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+
+		var spec atlasdocker.DeploySpec
+
+		if err := decoder.Decode(&spec); err != nil {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "invalid JSON request"})
+			return
+		}
+
+		// Ensure only one JSON value is provided.
+		var extra any
+		if err := decoder.Decode(&extra); err != io.EOF {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "request must contain one JSON object"})
+			return
+		}
+
+		// Validate deployment configuration.
+		if err := spec.Validate(); err != nil {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": err.Error()})
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+
+		// Use the new dynamic deployment method.
+		containerID, err := manager.DeployFromSpec(ctx, spec)
 		if err != nil {
 			log.Printf("deployment failed: %v", err)
 			writeAppError(w, err)
@@ -72,7 +118,7 @@ func newRouter(manager AppManager) http.Handler {
 
 		writeJSON(w, http.StatusCreated, map[string]string{
 			"status":       "deployed",
-			"app":          "atlas-web",
+			"app":          spec.Name,
 			"container_id": containerID,
 		})
 	})

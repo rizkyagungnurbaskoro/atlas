@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	atlasdocker "github.com/rizkyagungnurbaskoro/atlas/internal/docker"
@@ -47,10 +48,10 @@ func TestHealthEndpoint(t *testing.T) {
 }
 
 type mockAppManager struct {
-	apps       []atlasdocker.App
-	deployedID string
-	err        error
-
+	apps          []atlasdocker.App
+	deployedID    string
+	err           error
+	lastSpec      atlasdocker.DeploySpec
 	lastOperation string
 	lastID        string
 }
@@ -89,24 +90,47 @@ func (m *mockAppManager) DeleteApp(ctx context.Context, id string) error {
 	return m.err
 }
 
+func (m *mockAppManager) DeployFromSpec(
+	ctx context.Context,
+	spec atlasdocker.DeploySpec,
+) (string, error) {
+	m.lastOperation = "deploy"
+	m.lastSpec = spec
+
+	return m.deployedID, m.err
+}
+
 func TestDeployEndpoint(t *testing.T) {
 	mock := &mockAppManager{
 		deployedID: "test-container-123",
 	}
 
+	// Valid dynamic deployment configuration.
+	body := `{
+		"name": "test-app",
+		"image": "nginx:alpine",
+		"host_port": 8082,
+		"container_port": 80,
+		"memory_mb": 256,
+		"cpus": 0.5
+	}`
+
 	req := httptest.NewRequest(
 		http.MethodPost,
 		"/deploy",
-		nil,
+		strings.NewReader(body),
 	)
+
+	req.Header.Set("Content-Type", "application/json")
 
 	rec := httptest.NewRecorder()
 	newRouter(mock).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusCreated {
 		t.Fatalf(
-			"expected status 201, got %d",
+			"expected HTTP 201, got %d: %s",
 			rec.Code,
+			rec.Body.String(),
 		)
 	}
 
@@ -114,6 +138,20 @@ func TestDeployEndpoint(t *testing.T) {
 		t.Errorf(
 			"expected deploy operation, got %q",
 			mock.lastOperation,
+		)
+	}
+
+	if mock.lastSpec.Name != "test-app" {
+		t.Errorf(
+			"expected test-app, got %q",
+			mock.lastSpec.Name,
+		)
+	}
+
+	if mock.lastSpec.HostPort != 8082 {
+		t.Errorf(
+			"expected host port 8082, got %d",
+			mock.lastSpec.HostPort,
 		)
 	}
 
@@ -129,6 +167,10 @@ func TestDeployEndpoint(t *testing.T) {
 
 	if response.Status != "deployed" {
 		t.Errorf("expected deployed, got %q", response.Status)
+	}
+
+	if response.App != "test-app" {
+		t.Errorf("expected test-app, got %q", response.App)
 	}
 
 	if response.ContainerID != "test-container-123" {
@@ -289,6 +331,89 @@ func TestAppErrorResponses(t *testing.T) {
 					tt.expectedStatus,
 					rec.Code,
 					rec.Body.String(),
+				)
+			}
+		})
+	}
+}
+
+func TestInvalidDeployRequests(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "empty JSON body",
+			body: "",
+		},
+		{
+			name: "malformed JSON",
+			body: `{"name":`,
+		},
+		{
+			name: "missing application name",
+			body: `{
+				"image": "nginx:alpine",
+				"host_port": 8082,
+				"container_port": 80,
+				"memory_mb": 256,
+				"cpus": 0.5
+			}`,
+		},
+		{
+			name: "invalid host port",
+			body: `{
+				"name": "test-app",
+				"image": "nginx:alpine",
+				"host_port": 0,
+				"container_port": 80,
+				"memory_mb": 256,
+				"cpus": 0.5
+			}`,
+		},
+		{
+			name: "unknown JSON field",
+			body: `{
+				"name": "test-app",
+				"image": "nginx:alpine",
+				"host_port": 8082,
+				"container_port": 80,
+				"memory_mb": 256,
+				"cpus": 0.5,
+				"privileged": true
+			}`,
+		},
+		{
+			name: "multiple JSON objects",
+			body: `{} {}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock := &mockAppManager{}
+
+			req := httptest.NewRequest(
+				http.MethodPost,
+				"/deploy",
+				strings.NewReader(tt.body),
+			)
+
+			rec := httptest.NewRecorder()
+			newRouter(mock).ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf(
+					"expected 400, got %d: %s",
+					rec.Code,
+					rec.Body.String(),
+				)
+			}
+
+			if mock.lastOperation != "" {
+				t.Errorf(
+					"Docker manager should not be called; got %q",
+					mock.lastOperation,
 				)
 			}
 		})

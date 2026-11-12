@@ -313,6 +313,132 @@ func (m *Manager) DeleteApp(ctx context.Context, containerID string) error {
 	return nil
 }
 
+func (m *Manager) DeployFromSpec(
+	ctx context.Context,
+	spec DeploySpec,
+) (string, error) {
+
+	// Validate the deployment specification.
+	if err := spec.Validate(); err != nil {
+		return "", fmt.Errorf("invalid deployment: %w", err)
+	}
+
+	// Check if the application already exists.
+	_, err := m.client.ContainerInspect(
+		ctx,
+		spec.Name,
+		client.ContainerInspectOptions{},
+	)
+
+	if err == nil {
+		return "", fmt.Errorf(
+			"%w: application %s already exists",
+			ErrConflict,
+			spec.Name,
+		)
+	}
+
+	if !errdefs.IsNotFound(err) {
+		return "", fmt.Errorf("check existing application: %w", err)
+	}
+
+	// Configure the application's container port.
+	port := network.MustParsePort(
+		fmt.Sprintf("%d/tcp", spec.ContainerPort),
+	)
+
+	config := &container.Config{
+		Image: spec.Image,
+		Labels: map[string]string{
+			"atlas.managed": "true",
+			"atlas.app":     spec.Name,
+		},
+		ExposedPorts: network.PortSet{
+			port: struct{}{},
+		},
+	}
+
+	// Configure networking and resource limits.
+	hostConfig := &container.HostConfig{
+		PortBindings: network.PortMap{
+			port: []network.PortBinding{
+				{
+					HostIP: netip.MustParseAddr("127.0.0.1"),
+					HostPort: fmt.Sprintf(
+						"%d",
+						spec.HostPort,
+					),
+				},
+			},
+		},
+		Resources: container.Resources{
+			Memory:   spec.MemoryMB * 1024 * 1024,
+			NanoCPUs: int64(spec.CPUs * 1_000_000_000),
+		},
+	}
+
+	// Create the container.
+	result, err := m.client.ContainerCreate(
+		ctx,
+		client.ContainerCreateOptions{
+			Name:       spec.Name,
+			Config:     config,
+			HostConfig: hostConfig,
+		},
+	)
+	if err != nil {
+		if errdefs.IsConflict(err) {
+			return "", fmt.Errorf(
+				"%w: application %s already exists",
+				ErrConflict,
+				spec.Name,
+			)
+		}
+
+		return "", fmt.Errorf("create container: %w", err)
+	}
+
+	// Start the container.
+	_, err = m.client.ContainerStart(
+		ctx,
+		result.ID,
+		client.ContainerStartOptions{},
+	)
+	if err != nil {
+		// Clean up if the container fails to start.
+		cleanupCtx, cancel := context.WithTimeout(
+			context.Background(),
+			10*time.Second,
+		)
+		defer cancel()
+
+		_, cleanupErr := m.client.ContainerRemove(
+			cleanupCtx,
+			result.ID,
+			client.ContainerRemoveOptions{
+				Force: true,
+			},
+		)
+
+		if cleanupErr != nil {
+			return "", fmt.Errorf(
+				"start container %s: %w; cleanup failed: %v",
+				result.ID,
+				err,
+				cleanupErr,
+			)
+		}
+
+		return "", fmt.Errorf(
+			"start container %s: %w (created container removed)",
+			result.ID,
+			err,
+		)
+	}
+
+	return result.ID, nil
+}
+
 // ListApps returns only Atlas-managed containers.
 func (m *Manager) ListApps(ctx context.Context) ([]App, error) {
 	result, err := m.client.ContainerList(

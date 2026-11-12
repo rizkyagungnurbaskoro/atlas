@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"time"
@@ -10,7 +11,18 @@ import (
 	atlasdocker "github.com/rizkyagungnurbaskoro/atlas/internal/docker"
 )
 
-func newRouter(manager *atlasdocker.Manager) http.Handler {
+type AppManager interface {
+	ListApps(ctx context.Context) ([]atlasdocker.App, error)
+	DeployApp(ctx context.Context) (string, error)
+	StopApp(ctx context.Context, containerID string) error
+	StartApp(ctx context.Context, containerID string) error
+	RestartApp(ctx context.Context, containerID string) error
+	DeleteApp(ctx context.Context, containerID string) error
+}
+
+var _ AppManager = (*atlasdocker.Manager)(nil)
+
+func newRouter(manager AppManager) http.Handler {
 	mux := http.NewServeMux()
 
 	// Health endpoint
@@ -87,8 +99,7 @@ func newRouter(manager *atlasdocker.Manager) http.Handler {
 
 		if err := manager.StopApp(ctx, containerID); err != nil {
 			log.Printf("failed to stop application %s: %v", containerID, err)
-			writeJSON(w, http.StatusInternalServerError,
-				map[string]string{"error": "failed to stop application"})
+			writeAppError(w, err)
 			return
 		}
 
@@ -119,8 +130,7 @@ func newRouter(manager *atlasdocker.Manager) http.Handler {
 
 		if err := manager.StartApp(ctx, containerID); err != nil {
 			log.Printf("failed to start application %s: %v", containerID, err)
-			writeJSON(w, http.StatusInternalServerError,
-				map[string]string{"error": "failed to start application"})
+			writeAppError(w, err)
 			return
 		}
 
@@ -151,8 +161,7 @@ func newRouter(manager *atlasdocker.Manager) http.Handler {
 
 		if err := manager.RestartApp(ctx, containerID); err != nil {
 			log.Printf("failed to restart application %s: %v", containerID, err)
-			writeJSON(w, http.StatusInternalServerError,
-				map[string]string{"error": "failed to restart application"})
+			writeAppError(w, err)
 			return
 		}
 
@@ -183,8 +192,7 @@ func newRouter(manager *atlasdocker.Manager) http.Handler {
 
 		if err := manager.DeleteApp(ctx, containerID); err != nil {
 			log.Printf("failed to delete application %s: %v", containerID, err)
-			writeJSON(w, http.StatusInternalServerError,
-				map[string]string{"error": "failed to delete application"})
+			writeAppError(w, err)
 			return
 		}
 
@@ -195,6 +203,28 @@ func newRouter(manager *atlasdocker.Manager) http.Handler {
 	})
 
 	return mux
+}
+
+func writeAppError(w http.ResponseWriter, err error) {
+	var status int
+
+	switch {
+	case errors.Is(err, atlasdocker.ErrNotFound):
+		status = http.StatusNotFound
+
+	case errors.Is(err, atlasdocker.ErrUnmanaged):
+		status = http.StatusForbidden
+
+	case errors.Is(err, atlasdocker.ErrConflict):
+		status = http.StatusConflict
+
+	default:
+		status = http.StatusInternalServerError
+	}
+
+	writeJSON(w, status, map[string]string{
+		"error": http.StatusText(status),
+	})
 }
 
 // writeJSON sends a JSON response.

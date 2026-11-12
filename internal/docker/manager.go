@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 
+	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
@@ -108,12 +109,16 @@ func (m *Manager) StopApp(ctx context.Context, containerID string) error {
 		client.ContainerInspectOptions{},
 	)
 	if err != nil {
+		if errdefs.IsNotFound(err) {
+			return fmt.Errorf("%w: %s", ErrNotFound, containerID)
+		}
+
 		return fmt.Errorf("inspect container: %w", err)
 	}
 
 	if result.Container.Config == nil ||
 		result.Container.Config.Labels["atlas.managed"] != "true" {
-		return fmt.Errorf("container is not managed by Atlas")
+		return ErrUnmanaged
 	}
 
 	_, err = m.client.ContainerStop(
@@ -140,12 +145,16 @@ func (m *Manager) StartApp(ctx context.Context, containerID string) error {
 		client.ContainerInspectOptions{},
 	)
 	if err != nil {
+		if errdefs.IsNotFound(err) {
+			return fmt.Errorf("%w: %s", ErrNotFound, containerID)
+		}
+
 		return fmt.Errorf("inspect container: %w", err)
 	}
 
 	if result.Container.Config == nil ||
 		result.Container.Config.Labels["atlas.managed"] != "true" {
-		return fmt.Errorf("container is not managed by Atlas")
+		return ErrUnmanaged
 	}
 
 	_, err = m.client.ContainerStart(
@@ -172,13 +181,17 @@ func (m *Manager) RestartApp(ctx context.Context, containerID string) error {
 		client.ContainerInspectOptions{},
 	)
 	if err != nil {
+		if errdefs.IsNotFound(err) {
+			return fmt.Errorf("%w: %s", ErrNotFound, containerID)
+		}
+
 		return fmt.Errorf("inspect container: %w", err)
 	}
 
 	// Only allow Atlas-managed containers.
 	if result.Container.Config == nil ||
 		result.Container.Config.Labels["atlas.managed"] != "true" {
-		return fmt.Errorf("container is not managed by Atlas")
+		return ErrUnmanaged
 	}
 
 	// Restart the container.
@@ -206,13 +219,17 @@ func (m *Manager) DeleteApp(ctx context.Context, containerID string) error {
 		client.ContainerInspectOptions{},
 	)
 	if err != nil {
+		if errdefs.IsNotFound(err) {
+			return fmt.Errorf("%w: %s", ErrNotFound, containerID)
+		}
+
 		return fmt.Errorf("inspect container: %w", err)
 	}
 
 	// Only delete Atlas-managed containers.
 	if result.Container.Config == nil ||
 		result.Container.Config.Labels["atlas.managed"] != "true" {
-		return fmt.Errorf("container is not managed by Atlas")
+		return ErrUnmanaged
 	}
 
 	// Refuse to delete running containers.
@@ -221,7 +238,7 @@ func (m *Manager) DeleteApp(ctx context.Context, containerID string) error {
 	}
 
 	if result.Container.State.Running {
-		return fmt.Errorf("stop the application before deleting it")
+		return fmt.Errorf("%w: stop the application before deleting it", ErrConflict)
 	}
 
 	// Remove the stopped container.

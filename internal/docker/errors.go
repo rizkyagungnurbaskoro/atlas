@@ -1,0 +1,9 @@
+package docker
+
+import "errors"
+
+var (
+	ErrNotFound  = errors.New("Application not found")
+	ErrUnmanaged = errors.New("Container is not managed by Atlas")
+	ErrConflict  = errors.New("Application state conflict")
+)

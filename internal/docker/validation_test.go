@@ -212,3 +212,160 @@ func TestDeploySpecEnvironmentValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestDeploySpecVolumeValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		volumes []VolumeSpec
+		wantErr bool
+	}{
+		{
+			name:    "no volumes",
+			volumes: nil,
+			wantErr: false,
+		},
+		{
+			name: "valid named volume",
+			volumes: []VolumeSpec{
+				{
+					Name:          "atlas-data",
+					ContainerPath: "/data",
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "multiple valid volumes",
+			volumes: []VolumeSpec{
+				{
+					Name:          "atlas-data",
+					ContainerPath: "/data",
+				},
+				{
+					Name:          "atlas-logs",
+					ContainerPath: "/var/log/app",
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "read only volume",
+			volumes: []VolumeSpec{
+				{
+					Name:          "atlas-config",
+					ContainerPath: "/config",
+					ReadOnly:      true,
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "invalid volume name",
+			volumes: []VolumeSpec{
+				{
+					Name:          "../mydata",
+					ContainerPath: "/data",
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "relative container path",
+			volumes: []VolumeSpec{
+				{
+					Name:          "atlas-data",
+					ContainerPath: "data/files",
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "path traversal",
+			volumes: []VolumeSpec{
+				{
+					Name:          "atlas-data",
+					ContainerPath: "/data/../etc",
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "root mount",
+			volumes: []VolumeSpec{
+				{
+					Name:          "atlas-data",
+					ContainerPath: "/",
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "reserved system directory",
+			volumes: []VolumeSpec{
+				{
+					Name:          "atlas-data",
+					ContainerPath: "/proc",
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "reserved subdirectory",
+			volumes: []VolumeSpec{
+				{
+					Name:          "atlas-data",
+					ContainerPath: "/sys/kernel",
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "duplicate mount destination",
+			volumes: []VolumeSpec{
+				{
+					Name:          "atlas-data",
+					ContainerPath: "/data",
+				},
+				{
+					Name:          "atlas-backup",
+					ContainerPath: "/data",
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "non canonical path",
+			volumes: []VolumeSpec{
+				{
+					Name:          "atlas-data",
+					ContainerPath: "/data//files",
+				},
+			},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := DeploySpec{
+				Name:          "atlas-volume-test",
+				Image:         "nginx:stable-alpine",
+				HostPort:      8112,
+				ContainerPort: 80,
+				MemoryMB:      256,
+				CPUs:          0.5,
+				Volumes:       tt.volumes,
+			}
+
+			err := spec.Validate()
+
+			if tt.wantErr && err == nil {
+				t.Fatal("expected validation error, got nil")
+			}
+
+			if !tt.wantErr && err != nil {
+				t.Fatalf("unexpected validation error: %v", err)
+			}
+		})
+	}
+}

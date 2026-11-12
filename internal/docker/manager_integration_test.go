@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -232,4 +234,141 @@ func TestDeployEnvironmentVariables(t *testing.T) {
 	}
 
 	t.Log("PASS: Docker received all environment variables")
+}
+
+func TestVolumePersistsAcrossRecreation(t *testing.T) {
+	if os.Getenv("ATLAS_INTEGRATION_TEST") != "1" {
+		t.Skip("Docker integration tests disabled")
+	}
+
+	manager, err := NewManager()
+	if err != nil {
+		t.Fatalf("create Docker manager: %v", err)
+	}
+	defer manager.Close()
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		90*time.Second,
+	)
+	defer cancel()
+
+	// Use unique resource names.
+	id := time.Now().UnixNano()
+	volumeName := fmt.Sprintf("atlas-persist-it-%d", id)
+	nameA := fmt.Sprintf("atlas-persist-a-%d", id)
+	nameB := fmt.Sprintf("atlas-persist-b-%d", id)
+
+	// Clean up only resources belonging to this test.
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(
+			context.Background(),
+			15*time.Second,
+		)
+		defer cleanupCancel()
+
+		for _, name := range []string{nameA, nameB} {
+			_, err := manager.client.ContainerRemove(
+				cleanupCtx,
+				name,
+				client.ContainerRemoveOptions{Force: true},
+			)
+			if err != nil && !errdefs.IsNotFound(err) {
+				t.Errorf("cleanup container %s: %v", name, err)
+			}
+		}
+
+		_, err := manager.client.VolumeRemove(
+			cleanupCtx,
+			volumeName,
+			client.VolumeRemoveOptions{},
+		)
+		if err != nil && !errdefs.IsNotFound(err) {
+			t.Errorf("cleanup volume %s: %v", volumeName, err)
+		}
+	})
+
+	// Require an image already available locally.
+	_, err = manager.client.ImageInspect(
+		ctx,
+		"nginx:stable-alpine",
+	)
+	if err != nil {
+		t.Fatalf("test image unavailable: %v", err)
+	}
+
+	spec := DeploySpec{
+		Name:          nameA,
+		Image:         "nginx:stable-alpine",
+		HostPort:      8122,
+		ContainerPort: 80,
+		MemoryMB:      256,
+		CPUs:          0.5,
+		Volumes: []VolumeSpec{
+			{
+				Name:          volumeName,
+				ContainerPath: "/data",
+			},
+		},
+	}
+
+	// Deploy Container A.
+	if _, err := manager.DeployFromSpec(ctx, spec); err != nil {
+		t.Fatalf("deploy Container A: %v", err)
+	}
+
+	// Write persistent data.
+	output, err := exec.CommandContext(
+		ctx,
+		"docker", "exec", nameA,
+		"sh", "-c",
+		"printf atlas-persistence-ok > /data/checkpoint.txt",
+	).CombinedOutput()
+
+	if err != nil {
+		t.Fatalf("write data: %v: %s", err, output)
+	}
+
+	// Stop and delete Container A through Atlas.
+	if err := manager.StopApp(ctx, nameA); err != nil {
+		t.Fatalf("stop Container A: %v", err)
+	}
+
+	if err := manager.DeleteApp(ctx, nameA); err != nil {
+		t.Fatalf("delete Container A: %v", err)
+	}
+
+	// Verify the named volume survives deletion.
+	_, err = manager.client.VolumeInspect(
+		ctx,
+		volumeName,
+		client.VolumeInspectOptions{},
+	)
+	if err != nil {
+		t.Fatalf("volume disappeared: %v", err)
+	}
+
+	// Deploy Container B with the same volume.
+	spec.Name = nameB
+
+	if _, err := manager.DeployFromSpec(ctx, spec); err != nil {
+		t.Fatalf("deploy Container B: %v", err)
+	}
+
+	// Read the data written by Container A.
+	output, err = exec.CommandContext(
+		ctx,
+		"docker", "exec", nameB,
+		"cat", "/data/checkpoint.txt",
+	).CombinedOutput()
+
+	if err != nil {
+		t.Fatalf("read persistent data: %v: %s", err, output)
+	}
+
+	if strings.TrimSpace(string(output)) != "atlas-persistence-ok" {
+		t.Fatalf("unexpected persisted data: %q", output)
+	}
+
+	t.Log("PASS: data survived container deletion and recreation")
 }

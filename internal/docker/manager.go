@@ -9,6 +9,7 @@ import (
 
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 )
@@ -428,8 +429,24 @@ func (m *Manager) DeployFromSpecWithProgress(
 		},
 	}
 
+	// Convert Atlas volumes into Docker mount configurations.
+	var mounts []mount.Mount
+
+	for _, volume := range spec.Volumes {
+		mounts = append(mounts, mount.Mount{
+			Type:     mount.TypeVolume,
+			Source:   volume.Name,
+			Target:   volume.ContainerPath,
+			ReadOnly: volume.ReadOnly,
+		})
+	}
+
 	// Configure networking and resource limits.
+
+	// Configure networking, storage, and resource limits.
 	hostConfig := &container.HostConfig{
+		Mounts: mounts,
+
 		PortBindings: network.PortMap{
 			port: []network.PortBinding{
 				{
@@ -441,6 +458,7 @@ func (m *Manager) DeployFromSpecWithProgress(
 				},
 			},
 		},
+
 		Resources: container.Resources{
 			Memory:   spec.MemoryMB * 1024 * 1024,
 			NanoCPUs: int64(spec.CPUs * 1_000_000_000),

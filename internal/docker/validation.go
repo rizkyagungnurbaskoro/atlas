@@ -2,6 +2,7 @@ package docker
 
 import (
 	"fmt"
+	"path"
 	"regexp"
 	"strings"
 )
@@ -14,6 +15,12 @@ var appNamePattern = regexp.MustCompile(
 // or underscore and contain only letters, numbers, or underscores.
 var envNamePattern = regexp.MustCompile(
 	`^[A-Za-z_][A-Za-z0-9_]*$`,
+)
+
+// Atlas volume names use lowercase letters, numbers,
+// underscores, periods, and hyphens.
+var volumeNamePattern = regexp.MustCompile(
+	`^[a-z0-9][a-z0-9_.-]{0,63}$`,
 )
 
 // Validate checks whether the deployment specification is safe.
@@ -71,6 +78,70 @@ func (s DeploySpec) Validate() error {
 				key,
 			)
 		}
+	}
+
+	// Validate named volume configurations.
+	seenPaths := make(map[string]bool)
+
+	for _, volume := range s.Volumes {
+
+		// Validate volume name.
+		if !volumeNamePattern.MatchString(volume.Name) {
+			return fmt.Errorf(
+				"invalid volume name: %q",
+				volume.Name,
+			)
+		}
+
+		// Container paths must be absolute Linux paths.
+		if !path.IsAbs(volume.ContainerPath) {
+			return fmt.Errorf(
+				"volume %q requires an absolute container path",
+				volume.Name,
+			)
+		}
+
+		// Reject root mounts, non-canonical paths,
+		// and characters that complicate mount handling.
+		if volume.ContainerPath == "/" ||
+			path.Clean(volume.ContainerPath) != volume.ContainerPath ||
+			strings.ContainsAny(volume.ContainerPath, " \t\r\n\\:\x00") {
+			return fmt.Errorf(
+				"invalid container path for volume %q",
+				volume.Name,
+			)
+		}
+
+		// Prevent mounts over sensitive system directories.
+		for _, reserved := range []string{
+			"/proc",
+			"/sys",
+			"/dev",
+			"/run",
+			"/var/run",
+		} {
+			if volume.ContainerPath == reserved ||
+				strings.HasPrefix(
+					volume.ContainerPath,
+					reserved+"/",
+				) {
+				return fmt.Errorf(
+					"volume %q cannot mount to reserved path %q",
+					volume.Name,
+					volume.ContainerPath,
+				)
+			}
+		}
+
+		// Prevent duplicate mount destinations.
+		if seenPaths[volume.ContainerPath] {
+			return fmt.Errorf(
+				"duplicate volume container path: %q",
+				volume.ContainerPath,
+			)
+		}
+
+		seenPaths[volume.ContainerPath] = true
 	}
 
 	return nil

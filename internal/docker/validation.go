@@ -10,6 +10,12 @@ var appNamePattern = regexp.MustCompile(
 	`^[a-z][a-z0-9-]{0,39}$`,
 )
 
+// Environment variable names must start with a letter
+// or underscore and contain only letters, numbers, or underscores.
+var envNamePattern = regexp.MustCompile(
+	`^[A-Za-z_][A-Za-z0-9_]*$`,
+)
+
 // Validate checks whether the deployment specification is safe.
 func (s DeploySpec) Validate() error {
 	// Validate application name.
@@ -46,6 +52,25 @@ func (s DeploySpec) Validate() error {
 	// Validate CPU allocation.
 	if !(s.CPUs >= 0.1 && s.CPUs <= 4.0) {
 		return fmt.Errorf("CPUs must be between 0.1 and 4.0")
+	}
+
+	// Validate environment variables.
+	for key, value := range s.Env {
+		// Validate environment variable names.
+		if !envNamePattern.MatchString(key) {
+			return fmt.Errorf(
+				"invalid environment variable name: %q",
+				key,
+			)
+		}
+
+		// Environment variable values must not contain null bytes.
+		if strings.ContainsRune(value, '\x00') {
+			return fmt.Errorf(
+				"environment variable %q contains a null byte",
+				key,
+			)
+		}
 	}
 
 	return nil

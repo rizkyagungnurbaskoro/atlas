@@ -112,3 +112,103 @@ func TestDeploySpecValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestDeploySpecEnvironmentValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantErr bool
+	}{
+		{
+			name:    "no environment variables",
+			env:     nil,
+			wantErr: false,
+		},
+		{
+			name:    "empty environment map",
+			env:     map[string]string{},
+			wantErr: false,
+		},
+		{
+			name: "valid environment variables",
+			env: map[string]string{
+				"APP_ENV":   "production",
+				"LOG_LEVEL": "info",
+			},
+			wantErr: false,
+		},
+		{
+			name: "empty value allowed",
+			env: map[string]string{
+				"OPTIONAL_SETTING": "",
+			},
+			wantErr: false,
+		},
+		{
+			name: "underscore prefix allowed",
+			env: map[string]string{
+				"_DEBUG": "true",
+			},
+			wantErr: false,
+		},
+		{
+			name: "name starts with number",
+			env: map[string]string{
+				"2PORT": "3000",
+			},
+			wantErr: true,
+		},
+		{
+			name: "name contains hyphen",
+			env: map[string]string{
+				"APP-NAME": "atlas",
+			},
+			wantErr: true,
+		},
+		{
+			name: "name contains whitespace",
+			env: map[string]string{
+				"APP NAME": "atlas",
+			},
+			wantErr: true,
+		},
+		{
+			name: "value contains null byte",
+			env: map[string]string{
+				"APP_ENV": "production\x00debug",
+			},
+			wantErr: true,
+		},
+		{
+			name: "empty variable name",
+			env: map[string]string{
+				"": "value",
+			},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := DeploySpec{
+				Name:          "atlas-env-test",
+				Image:         "nginx:alpine",
+				HostPort:      8110,
+				ContainerPort: 80,
+				MemoryMB:      256,
+				CPUs:          0.5,
+				Env:           tt.env,
+			}
+
+			err := spec.Validate()
+
+			if tt.wantErr && err == nil {
+				t.Fatal("expected validation error, got nil")
+			}
+
+			if !tt.wantErr && err != nil {
+				t.Fatalf("unexpected validation error: %v", err)
+			}
+		})
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -124,4 +125,111 @@ func TestDeployCanceledAfterCreate(t *testing.T) {
 	}
 
 	t.Log("PASS: canceled deployment cleaned up its container")
+}
+
+func TestDeployEnvironmentVariables(t *testing.T) {
+	// Run only when integration testing is enabled.
+	if os.Getenv("ATLAS_INTEGRATION_TEST") != "1" {
+		t.Skip("Docker integration tests disabled")
+	}
+
+	manager, err := NewManager()
+	if err != nil {
+		t.Fatalf("create Docker manager: %v", err)
+	}
+
+	// Close the manager after container cleanup.
+	t.Cleanup(func() {
+		manager.Close()
+	})
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		90*time.Second,
+	)
+	defer cancel()
+
+	const imageName = "nginx:stable-alpine"
+
+	// Require a cached image for predictable testing.
+	_, err = manager.client.ImageInspect(ctx, imageName)
+	if err != nil {
+		t.Fatalf("required local image unavailable: %v", err)
+	}
+
+	name := fmt.Sprintf(
+		"atlas-env-it-%d",
+		time.Now().UnixNano(),
+	)
+
+	// Always remove the test container.
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(
+			context.Background(),
+			10*time.Second,
+		)
+		defer cleanupCancel()
+
+		_, err := manager.client.ContainerRemove(
+			cleanupCtx,
+			name,
+			client.ContainerRemoveOptions{
+				Force: true,
+			},
+		)
+
+		if err != nil && !errdefs.IsNotFound(err) {
+			t.Errorf("cleanup test container: %v", err)
+		}
+	})
+
+	spec := DeploySpec{
+		Name:          name,
+		Image:         imageName,
+		HostPort:      8111,
+		ContainerPort: 80,
+		MemoryMB:      256,
+		CPUs:          0.5,
+		Env: map[string]string{
+			"APP_ENV":    "production",
+			"LOG_LEVEL":  "debug",
+			"ATLAS_TEST": "hello-from-atlas",
+		},
+	}
+
+	// Deploy using the real Docker Manager.
+	_, err = manager.DeployFromSpec(ctx, spec)
+	if err != nil {
+		t.Fatalf("deploy application: %v", err)
+	}
+
+	// Inspect the created container.
+	result, err := manager.client.ContainerInspect(
+		ctx,
+		name,
+		client.ContainerInspectOptions{},
+	)
+	if err != nil {
+		t.Fatalf("inspect container: %v", err)
+	}
+
+	if result.Container.Config == nil {
+		t.Fatal("container configuration unavailable")
+	}
+
+	// Verify every requested environment variable.
+	envVars := result.Container.Config.Env
+
+	for key, value := range spec.Env {
+		expected := key + "=" + value
+
+		if !slices.Contains(envVars, expected) {
+			t.Errorf(
+				"environment variable %s was not configured correctly",
+				key,
+			)
+		}
+	}
+
+	t.Log("PASS: Docker received all environment variables")
 }

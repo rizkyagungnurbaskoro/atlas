@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"sort"
 	"time"
 
 	"github.com/containerd/errdefs"
@@ -405,8 +406,19 @@ func (m *Manager) DeployFromSpecWithProgress(
 		fmt.Sprintf("%d/tcp", spec.ContainerPort),
 	)
 
+	// Convert environment variables to Docker's KEY=VALUE format.
+	var envVars []string
+
+	for key, value := range spec.Env {
+		envVars = append(envVars, key+"="+value)
+	}
+
+	// Ensure deterministic ordering.
+	sort.Strings(envVars)
+
 	config := &container.Config{
 		Image: spec.Image,
+		Env:   envVars,
 		Labels: map[string]string{
 			"atlas.managed": "true",
 			"atlas.app":     spec.Name,

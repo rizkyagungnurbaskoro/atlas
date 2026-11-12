@@ -34,6 +34,17 @@ type AppManager interface {
 	DeleteApp(ctx context.Context, containerID string) error
 }
 
+var _ ProgressAppManager = (*atlasdocker.Manager)(nil)
+
+// ProgressAppManager supports deployment progress callbacks.
+type ProgressAppManager interface {
+	DeployFromSpecWithProgress(
+		ctx context.Context,
+		spec atlasdocker.DeploySpec,
+		reporter atlasdocker.ProgressReporter,
+	) (string, error)
+}
+
 var _ AppManager = (*atlasdocker.Manager)(nil)
 
 func newRouter(manager AppManager) http.Handler {
@@ -124,6 +135,136 @@ func newRouter(manager AppManager) http.Handler {
 			"status":       "deployed",
 			"app":          spec.Name,
 			"container_id": containerID,
+		})
+	})
+
+	// Deploy an application with live progress events.
+	mux.HandleFunc("POST /deploy/stream", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			writeJSON(w, http.StatusServiceUnavailable,
+				map[string]string{"error": "Docker manager unavailable"})
+			return
+		}
+
+		// Check whether the manager supports progress reporting.
+		progressManager, ok := manager.(ProgressAppManager)
+		if !ok {
+			writeJSON(w, http.StatusNotImplemented,
+				map[string]string{"error": "deployment streaming unavailable"})
+			return
+		}
+
+		// Apply the same input restrictions as POST /deploy.
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+
+		var spec atlasdocker.DeploySpec
+
+		if err := decoder.Decode(&spec); err != nil {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "invalid JSON request"})
+			return
+		}
+
+		var extra any
+		if err := decoder.Decode(&extra); err != io.EOF {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "request must contain one JSON object"})
+			return
+		}
+
+		if err := spec.Validate(); err != nil {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": err.Error()})
+			return
+		}
+
+		// Verify that the HTTP response supports streaming.
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			writeJSON(w, http.StatusInternalServerError,
+				map[string]string{"error": "HTTP streaming unsupported"})
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+		defer cancel()
+
+		// Configure the NDJSON response.
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+
+		encoder := json.NewEncoder(w)
+		streamFailed := false
+
+		// Send an event and flush it to the HTTP client.
+		emit := func(event atlasdocker.DeployEvent) {
+			if streamFailed {
+				return
+			}
+
+			if err := encoder.Encode(event); err != nil {
+				log.Printf("failed to stream deployment event: %v", err)
+				streamFailed = true
+				cancel()
+				return
+			}
+
+			flusher.Flush()
+		}
+
+		emit(atlasdocker.DeployEvent{
+			Type:    "progress",
+			Stage:   "deployment",
+			Message: "Deployment accepted",
+		})
+
+		if streamFailed {
+			return
+		}
+
+		// Execute deployment with progress reporting.
+		containerID, err := progressManager.DeployFromSpecWithProgress(
+			ctx,
+			spec,
+			emit,
+		)
+
+		if err != nil {
+			log.Printf("streaming deployment failed: %v", err)
+
+			message := "Deployment failed"
+
+			switch {
+			case errors.Is(err, atlasdocker.ErrImageNotFound):
+				message = "Docker image not found in registry"
+			case errors.Is(err, atlasdocker.ErrImagePullFailed):
+				message = "Failed to pull Docker image"
+			case errors.Is(err, atlasdocker.ErrConflict):
+				message = "Application state conflict"
+			case errors.Is(err, context.DeadlineExceeded):
+				message = "Deployment timed out"
+			case errors.Is(err, context.Canceled):
+				message = "Deployment canceled"
+			}
+
+			emit(atlasdocker.DeployEvent{
+				Type:    "error",
+				Stage:   "deployment",
+				Message: message,
+			})
+			return
+		}
+
+		// Report successful deployment.
+		emit(atlasdocker.DeployEvent{
+			Type:        "success",
+			Stage:       "deployment",
+			Message:     "Application deployed successfully",
+			ContainerID: containerID,
 		})
 	})
 

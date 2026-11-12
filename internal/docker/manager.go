@@ -313,14 +313,25 @@ func (m *Manager) DeleteApp(ctx context.Context, containerID string) error {
 	return nil
 }
 
+// DeployFromSpec preserves the existing deployment API.
 func (m *Manager) DeployFromSpec(
 	ctx context.Context,
 	spec DeploySpec,
 ) (string, error) {
+	return m.DeployFromSpecWithProgress(ctx, spec, nil)
+}
+
+// DeployFromSpecWithProgress deploys an application
+// and optionally reports progress.
+func (m *Manager) DeployFromSpecWithProgress(
+	ctx context.Context,
+	spec DeploySpec,
+	reporter ProgressReporter,
+) (string, error) {
 
 	// Validate the deployment specification.
-	if err := spec.Validate(); err != nil {
-		return "", fmt.Errorf("invalid deployment: %w", err)
+	if err := m.ensureImageWithProgress(ctx, spec.Image, reporter); err != nil {
+		return "", fmt.Errorf("prepare image: %w", err)
 	}
 
 	// Check if the application already exists.
@@ -381,6 +392,12 @@ func (m *Manager) DeployFromSpec(
 		},
 	}
 
+	reportProgress(
+		reporter,
+		"container",
+		"Creating container: "+spec.Name,
+	)
+
 	// Create the container.
 	result, err := m.client.ContainerCreate(
 		ctx,
@@ -408,6 +425,12 @@ func (m *Manager) DeployFromSpec(
 		result.ID,
 		client.ContainerStartOptions{},
 	)
+	reportProgress(
+		reporter,
+		"container",
+		"Starting container: "+spec.Name,
+	)
+
 	if err != nil {
 		// Clean up if the container fails to start.
 		cleanupCtx, cancel := context.WithTimeout(
@@ -439,6 +462,12 @@ func (m *Manager) DeployFromSpec(
 			err,
 		)
 	}
+
+	reportProgress(
+		reporter,
+		"container",
+		"Container started: "+spec.Name,
+	)
 
 	return result.ID, nil
 }

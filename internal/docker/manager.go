@@ -421,8 +421,9 @@ func (m *Manager) DeployFromSpecWithProgress(
 		Image: spec.Image,
 		Env:   envVars,
 		Labels: map[string]string{
-			"atlas.managed": "true",
-			"atlas.app":     spec.Name,
+			"atlas.managed":        "true",
+			"atlas.route.hostname": spec.Name + ".localhost",
+			"atlas.route.port":     fmt.Sprintf("%d", spec.ContainerPort),
 		},
 		ExposedPorts: network.PortSet{
 			port: struct{}{},
@@ -445,7 +446,8 @@ func (m *Manager) DeployFromSpecWithProgress(
 
 	// Configure networking, storage, and resource limits.
 	hostConfig := &container.HostConfig{
-		Mounts: mounts,
+		Mounts:      mounts,
+		NetworkMode: container.NetworkMode(atlasNetworkName),
 
 		PortBindings: network.PortMap{
 			port: []network.PortBinding{
@@ -475,6 +477,13 @@ func (m *Manager) DeployFromSpecWithProgress(
 	result, err := m.client.ContainerCreate(
 		ctx,
 		client.ContainerCreateOptions{
+
+			NetworkingConfig: &network.NetworkingConfig{
+				EndpointsConfig: map[string]*network.EndpointSettings{
+					atlasNetworkName: {},
+				},
+			},
+
 			Name:       spec.Name,
 			Config:     config,
 			HostConfig: hostConfig,
@@ -502,6 +511,15 @@ func (m *Manager) DeployFromSpecWithProgress(
 		"container",
 		"Container created: "+spec.Name,
 	)
+
+	// Ensure the shared Atlas network exists before creating
+	// the application container.
+	if err := m.ensureAtlasNetwork(ctx); err != nil {
+		return "", fmt.Errorf(
+			"prepare Atlas network: %w",
+			err,
+		)
+	}
 
 	// Start the container.
 	_, err = m.client.ContainerStart(

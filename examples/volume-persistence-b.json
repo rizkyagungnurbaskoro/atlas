@@ -1,0 +1,16 @@
+
+{
+  "name": "atlas-volume-b",
+  "image": "nginx:stable-alpine",
+  "host_port": 8121,
+  "container_port": 80,
+  "memory_mb": 256,
+  "cpus": 0.5,
+  "volumes": [
+    {
+      "name": "atlas-persist-test-data",
+      "container_path": "/data",
+      "read_only": false
+    }
+  ]
+}

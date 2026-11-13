@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	atlasdocker "github.com/rizkyagungnurbaskoro/atlas/internal/docker"
@@ -46,6 +48,46 @@ type ProgressAppManager interface {
 }
 
 var _ AppManager = (*atlasdocker.Manager)(nil)
+
+// ProxySyncManager supports automatic reverse proxy synchronization.
+type ProxySyncManager interface {
+	SyncProxyConfig(ctx context.Context) (string, error)
+}
+
+// Verify that the real Docker Manager supports proxy sync.
+var _ ProxySyncManager = (*atlasdocker.Manager)(nil)
+
+// Serialize proxy configuration updates within this Controller.
+var proxySyncMu sync.Mutex
+
+// syncProxyAfterChange updates Nginx after a successful
+// application lifecycle operation.
+func syncProxyAfterChange(manager AppManager) error {
+	proxyManager, ok := manager.(ProxySyncManager)
+	if !ok {
+		return fmt.Errorf("application manager does not support proxy sync")
+	}
+
+	// Prevent concurrent Controller requests from overwriting
+	// each other's generated proxy configurations.
+	proxySyncMu.Lock()
+	defer proxySyncMu.Unlock()
+
+	// Use an independent timeout because the container has
+	// already been created, even if the client disconnects.
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		60*time.Second,
+	)
+	defer cancel()
+
+	_, err := proxyManager.SyncProxyConfig(ctx)
+	if err != nil {
+		return fmt.Errorf("proxy synchronization failed: %w", err)
+	}
+
+	return nil
+}
 
 func newRouter(manager AppManager) http.Handler {
 	mux := http.NewServeMux()
@@ -129,6 +171,16 @@ func newRouter(manager AppManager) http.Handler {
 			log.Printf("deployment failed: %v", err)
 			writeAppError(w, err)
 			return
+		}
+
+		// The application was deployed successfully.
+		// Synchronize reverse proxy routes.
+		if err := syncProxyAfterChange(manager); err != nil {
+			log.Printf(
+				"WARNING: application %s deployed, but proxy sync failed: %v",
+				spec.Name,
+				err,
+			)
 		}
 
 		writeJSON(w, http.StatusCreated, map[string]string{
@@ -256,7 +308,18 @@ func newRouter(manager AppManager) http.Handler {
 				Stage:   "deployment",
 				Message: message,
 			})
+
 			return
+		}
+
+		// Synchronize routes only after the Docker deployment succeeds.
+		// A proxy failure must not change the completed deployment result.
+		if err := syncProxyAfterChange(manager); err != nil {
+			log.Printf(
+				"WARNING: application %s deployed, but proxy sync failed: %v",
+				spec.Name,
+				err,
+			)
 		}
 
 		// Report successful deployment.
@@ -293,6 +356,15 @@ func newRouter(manager AppManager) http.Handler {
 			return
 		}
 
+		// Correct: synchronization happens AFTER successful StopApp.
+		if err := syncProxyAfterChange(manager); err != nil {
+			log.Printf(
+				"WARNING: application %s stopped, but proxy sync failed: %v",
+				containerID,
+				err,
+			)
+		}
+
 		writeJSON(w, http.StatusOK, map[string]string{
 			"status":       "stopped",
 			"container_id": containerID,
@@ -322,6 +394,15 @@ func newRouter(manager AppManager) http.Handler {
 			log.Printf("failed to start application %s: %v", containerID, err)
 			writeAppError(w, err)
 			return
+		}
+
+		// Restore the application's proxy route after starting.
+		if err := syncProxyAfterChange(manager); err != nil {
+			log.Printf(
+				"WARNING: application %s started, but proxy sync failed: %v",
+				containerID,
+				err,
+			)
 		}
 
 		writeJSON(w, http.StatusOK, map[string]string{
@@ -355,6 +436,15 @@ func newRouter(manager AppManager) http.Handler {
 			return
 		}
 
+		// Refresh proxy routes after restarting the application.
+		if err := syncProxyAfterChange(manager); err != nil {
+			log.Printf(
+				"WARNING: application %s restarted, but proxy sync failed: %v",
+				containerID,
+				err,
+			)
+		}
+
 		writeJSON(w, http.StatusOK, map[string]string{
 			"status":       "restarted",
 			"container_id": containerID,
@@ -384,6 +474,15 @@ func newRouter(manager AppManager) http.Handler {
 			log.Printf("failed to delete application %s: %v", containerID, err)
 			writeAppError(w, err)
 			return
+		}
+
+		// Remove the deleted application's proxy route.
+		if err := syncProxyAfterChange(manager); err != nil {
+			log.Printf(
+				"WARNING: application %s deleted, but proxy sync failed: %v",
+				containerID,
+				err,
+			)
 		}
 
 		writeJSON(w, http.StatusOK, map[string]string{

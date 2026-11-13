@@ -1,0 +1,9 @@
+
+{
+  "name": "atlas-auto-final",
+  "image": "nginx:stable-alpine",
+  "host_port": 8127,
+  "container_port": 80,
+  "memory_mb": 256,
+  "cpus": 0.5
+}

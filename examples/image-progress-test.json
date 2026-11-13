@@ -1,0 +1,9 @@
+
+{
+  "name": "atlas-progress-test",
+  "image": "httpd:2.4-alpine",
+  "host_port": 8102,
+  "container_port": 80,
+  "memory_mb": 256,
+  "cpus": 0.5
+}

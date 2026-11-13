@@ -1,0 +1,9 @@
+
+{
+  "name": "atlas-pull-failure-test",
+  "image": "nginx:atlas-nonexistent-tag-20261112",
+  "host_port": 8096,
+  "container_port": 80,
+  "memory_mb": 256,
+  "cpus": 0.5
+}

@@ -1,0 +1,9 @@
+
+{
+  "name": "atlas-pull-test",
+  "image": "nginx:alpine",
+  "host_port": 8095,
+  "container_port": 80,
+  "memory_mb": 256,
+  "cpus": 0.5
+}

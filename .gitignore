@@ -30,3 +30,15 @@ Thumbs.db
 
 # Local development
 /tmp/
+# Local Atlas runtime configuration
+.atlas-local/
+
+# Local Atlas runtime configuration
+.atlas-local/
+
+# macOS Go build outputs
+/atlas
+/controller
+
+# Local Nginx configuration backups
+/infra/nginx/backup/

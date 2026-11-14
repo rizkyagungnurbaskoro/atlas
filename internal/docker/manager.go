@@ -26,11 +26,11 @@ type Manager struct {
 	client *client.Client
 }
 
-// NewManager creates the Docker client.
+// NewManager creates a Docker manager using the selected Docker endpoint.
 func NewManager() (*Manager, error) {
-	cli, err := client.New(client.FromEnv)
+	cli, err := NewClient()
 	if err != nil {
-		return nil, fmt.Errorf("create Docker client: %w", err)
+		return nil, err
 	}
 
 	return &Manager{client: cli}, nil

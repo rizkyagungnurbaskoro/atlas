@@ -7,10 +7,11 @@ import (
 	"time"
 
 	"github.com/moby/moby/client"
+	atlasdocker "github.com/rizkyagungnurbaskoro/atlas/internal/docker"
 )
 
 func main() {
-	cli, err := client.NewClientWithOpts(client.FromEnv)
+	cli, err := atlasdocker.NewClient()
 	if err != nil {
 		log.Fatalf("failed to create Docker client: %v", err)
 	}
@@ -20,7 +21,6 @@ func main() {
 		context.Background(),
 		10*time.Second,
 	)
-
 	defer cancel()
 
 	result, err := cli.ContainerList(ctx, client.ContainerListOptions{

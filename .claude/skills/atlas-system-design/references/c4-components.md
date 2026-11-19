@@ -76,8 +76,6 @@ no SDK seam, so Docker behavior is covered by integration tests only.
 - `proxySyncMu` is a package global: correct for one controller process only.
 - Proxy sync after deploy/lifecycle failure is logged, not retried or reconciled.
 - No authentication; safety relies on loopback binding.
-- `go test ./...` is not fully hermetic: `TestInspectAtlasProxyIntegration`
-  (`internal/docker/proxy_init_test.go`) runs if a daemon is reachable.
 
 ## Describing a change
 

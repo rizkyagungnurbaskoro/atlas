@@ -19,7 +19,8 @@ touch Docker, and the fakes available to reuse.
 | Handler unit | routes, status codes, JSON, NDJSON events, proxy-sync triggers | No (mock `AppManager`) | `cmd/controller/*_test.go` |
 | CLI unit | HTTP method/path, error output | No (`httptest.NewServer`) | `cmd/atlas/lifecycle_test.go` pattern |
 | Workflow unit | `atlas init` ordering and failure handling | No (`mockInitializationManager`) | `cmd/atlas/init_test.go` |
-| Integration | real Engine behavior, proxy create/start/validate | Yes, gated | `internal/docker/*_integration_test.go` |
+| Integration (isolated) | real Engine behavior on test-owned resources | Yes, `requireIntegration` | `*_integration_test.go` |
+| Integration (shared) | real `atlas-proxy`/`atlas-network`/port 8080/managed apps | Yes, `requireSharedAtlasEnv` | `*_integration_test.go` |
 
 Default to the lowest tier that can observe the behavior. Docker-only
 behavior (labels on real containers, cleanup after create, network
@@ -77,20 +78,32 @@ For handlers: `newRouter(&mockAppManager{err: atlasdocker.ErrConflict})`,
 
 Integration-level injection (gated): port conflict on start → created
 container removed; cancel via reporter after "Container created"
-(`TestDeployCanceledAfterCreate`); invalid candidate config →
+(`TestDeployCanceledAfterCreateIntegration`); invalid candidate config →
 `ValidateStagedProxyConfig` fails and active config unchanged.
 
 ## 4. Docker and Nginx integration tests — safety rules
 
-Every integration test must:
+Helpers: `internal/docker/integration_helpers_test.go`,
+`cmd/atlas/integration_helpers_test.go`. Every integration test must:
 
-- [ ] Begin with `if os.Getenv("ATLAS_INTEGRATION_TEST") != "1" { t.Skip(...) }`
-- [ ] Use unique names (`fmt.Sprintf("atlas-x-%d", time.Now().UnixNano())`) or `*-test` names, and **refuse to run** if the resource already exists (see `TestStartProxyWithOptionsIntegration`)
-- [ ] Never target production names `atlas-proxy`/`atlas-network` for mutation; use `proxyOptions` overrides
-- [ ] Register cleanup with `t.Cleanup` using a fresh `context.WithTimeout(context.Background(), …)`, removing only what the test created
-- [ ] Bind host ports on `127.0.0.1`; pick ports unlikely to collide
-- [ ] Require cached images (`ImageInspect` first) unless the test is about pulling
+- [ ] Live in `*_integration_test.go`, be named `Test…Integration` (so `-run 'Integration$'` selects it), and call exactly one gate as its **first statement**:
+  - `requireIntegration(t)` — `ATLAS_INTEGRATION_TEST=1`; only for tests that touch nothing but their own uniquely named resources
+  - `requireSharedAtlasEnv(t)` — also `ATLAS_INTEGRATION_SHARED=1`; anything reading/acting on `atlas-proxy`, `atlas-network`, port 8080, or `atlas.managed` containers (disposable daemon only)
+- [ ] Get the manager via `requireDocker(t)` (pings; **fails**, never skips, if Docker is unreachable; registers `Close` first so it runs after other cleanups)
+- [ ] Fail, not skip, on missing prerequisites: `requireEnv(t, envProxyConfig)`, `requireCachedImage(t, m, ref)`, missing `atlas-proxy` → `t.Fatal("… (run: atlas init)")`
+- [ ] Use per-run unique names for every resource (`uniqueName(t, base)` in new tests; the manager tests use equivalent `UnixNano` suffixes). Isolated-tier tests also **refuse to run** if a name already exists, and treat a non-NotFound inspect error as fatal
+- [ ] Never target production names `atlas-proxy`/`atlas-network` for mutation in the isolated tier; use `proxyOptions` overrides
+- [ ] Register cleanup with `t.Cleanup` using a fresh `context.WithTimeout(context.Background(), …)`, removing only by ID or generated unique name — never shared names or label filters
+- [ ] Bind host ports on `127.0.0.1`; use `freeHostPort(t)` (or `HostPort: "0"` for proxy options), never fixed ports
 - [ ] Bound the whole test with a context timeout
+
+CI runs a gating audit, a grep heuristic, not proof: (1) no test file
+outside `*_integration_test.go` may call `NewManager(`, `NewClient(`
+or `requireDocker(`; (2) every `*_integration_test.go` must call a gate.
+It cannot see indirect Docker access (for example a unit test reaching
+`initAtlas()` or `exec.Command("docker", …)`). The real backstop is CI's
+`DOCKER_HOST` pointing at a nonexistent socket: a test that needs Docker
+fails loudly there instead of passing.
 
 Nginx: test generation as pure unit tests (route sorting, empty routes,
 invalid route rejection); test `nginx -t` acceptance only through the
@@ -123,8 +136,9 @@ gated proxy validate/apply path.
 | Fast | `gofmt -l ./cmd ./internal` (empty) · `go vet ./...` · `go test ./...` · `go build ./...` | every change |
 | Race | `go test -race ./...` | concurrency, streaming, mocks, handlers |
 | Targeted | `go test -count=1 -run 'TestName' -v ./pkg` | while iterating; `-count=1` bypasses cache |
-| Integration | `ATLAS_INTEGRATION_TEST=1 go test -count=1 -v ./internal/docker/... ./cmd/atlas/...` | Docker/Nginx behavior changed, daemon available |
-| Proxy integration | add `ATLAS_PROXY_CONFIG=$PWD/infra/nginx/default.conf` | proxy create/start/validate tests; some skip unless `atlas-proxy` is running |
+| Hermetic proof | `DOCKER_HOST=unix:///tmp/atlas-nope.sock go test -count=1 ./...` | as CI does; unit tier must not need Docker |
+| Integration (isolated) | `ATLAS_INTEGRATION_TEST=1 go test -count=1 -v -run 'Integration$' ./internal/docker/... ./cmd/atlas/...` | Docker/Nginx behavior changed, daemon available; shared tests SKIP |
+| Integration (shared) | add `ATLAS_INTEGRATION_SHARED=1 ATLAS_PROXY_CONFIG=$PWD/infra/nginx/default.conf` | **disposable daemon only**, after `atlas init`; fails if Docker is unreachable or a prerequisite is missing (proxy and readiness tests need a running `atlas-proxy`; manager tests need `atlas-network`) |
 | Coverage (optional) | `go test -coverprofile=cover.out ./... && go tool cover -func=cover.out` | assessing gaps; keep `cover.out` out of Git |
 
 Report each command with its real result. A skipped integration test is

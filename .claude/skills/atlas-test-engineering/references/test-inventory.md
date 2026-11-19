@@ -2,7 +2,8 @@
 
 ```bash
 grep -rn "^func Test\|^func Benchmark" cmd internal
-grep -rLn "ATLAS_INTEGRATION_TEST" $(grep -rl "NewManager()" --include='*_test.go' cmd internal)
+grep -rn "requireIntegration(t)\|requireSharedAtlasEnv(t)" --include='*_integration_test.go' cmd internal
+find cmd internal -name '*_test.go' ! -name '*_integration_test.go' ! -name 'integration_helpers_test.go' -exec grep -lE 'NewManager\(|NewClient\(|requireDocker\(' {} +  # must print nothing
 ```
 
 ## Reusable fakes
@@ -20,20 +21,25 @@ None of these mocks is goroutine-safe.
 
 ## Docker-touching tests
 
-| Test | File | Gate | Extra requirement |
-|---|---|---|---|
-| `TestDeployCanceledAfterCreate` and 2 others | `internal/docker/manager_integration_test.go` | `ATLAS_INTEGRATION_TEST=1` | cached `nginx:stable-alpine`; host ports ~81xx |
-| `TestCreateProxyWithOptionsIntegration` | `proxy_create_integration_test.go` | env gate | isolated names |
-| `TestStartProxyWithOptionsIntegration` | `proxy_start_integration_test.go` | env gate | refuses if test resources exist |
-| `TestCreateAtlasProxyRejectsExisting` | `proxy_create_test.go` | env gate | `ATLAS_PROXY_CONFIG`; skips unless `atlas-proxy` running |
-| `TestStartAtlasProxyAlreadyRunning` | `proxy_start_test.go` | env gate | same |
-| `TestValidateAtlasProxyIntegration` | `proxy_validate_test.go` | env gate | `ATLAS_PROXY_CONFIG` |
-| `TestValidateRunningProxyIntegration` | `proxy_health_test.go` | env gate | running `atlas-proxy` |
-| readiness integration | `cmd/atlas/readiness_test.go` | env gate | — |
-| `TestInspectAtlasProxyIntegration` | `proxy_init_test.go` | **none** — skips only if Docker client fails | read-only inspect; runs during plain `go test ./...` when a daemon is reachable |
+All live in `*_integration_test.go`; gates and helpers are in
+`integration_helpers_test.go` per package. "isolated" = `requireIntegration`,
+"shared" = `requireSharedAtlasEnv` (also needs `ATLAS_INTEGRATION_SHARED=1`,
+disposable daemon). Unreachable Docker or missing prerequisites fail.
 
-Note: several Docker tests use plain `*_test.go` names rather than
-`*_integration_test.go`. Name new ones `*_integration_test.go`.
+| Test | File | Tier | Extra requirement |
+|---|---|---|---|
+| `TestDeployCanceledAfterCreateIntegration`, `TestDeployEnvironmentVariablesIntegration`, `TestVolumePersistsAcrossRecreationIntegration` | `internal/docker/manager_integration_test.go` | shared (deploys onto `atlas-network` with `atlas.managed`) | cached `nginx:stable-alpine`; `freeHostPort(t)`; volume test shells out to `docker exec` |
+| `TestCreateProxyWithOptionsIntegration` | `proxy_create_integration_test.go` | isolated | cached `nginx:stable-alpine`; unique names |
+| `TestStartProxyWithOptionsIntegration` | `proxy_start_integration_test.go` | isolated | same |
+| `TestCreateAtlasProxyRejectsExistingIntegration` | `proxy_create_existing_integration_test.go` | shared | `ATLAS_PROXY_CONFIG`; running `atlas-proxy` |
+| `TestStartAtlasProxyAlreadyRunningIntegration` | `proxy_start_existing_integration_test.go` | shared | same |
+| `TestValidateAtlasProxyIntegration` | `proxy_validate_integration_test.go` | shared | same |
+| `TestValidateRunningProxyIntegration` | `proxy_health_integration_test.go` | shared | running `atlas-proxy` |
+| `TestInspectAtlasProxyIntegration` | `proxy_init_integration_test.go` | shared | existing `atlas-proxy` (read-only) |
+| `TestWaitForProxyReadyIntegration` | `cmd/atlas/readiness_integration_test.go` | shared | Docker ping + running `atlas-proxy` checked before GET `127.0.0.1:8080` |
+
+`context_test.go` runs read-only `docker context` CLI commands and skips
+if the CLI is absent; it is not gated.
 
 ## Known gaps worth covering
 

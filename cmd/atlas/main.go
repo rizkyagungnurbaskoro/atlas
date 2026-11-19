@@ -39,7 +39,7 @@ type AppLogs struct {
 }
 
 func main() {
-	if len(os.Args) < 3 {
+	if len(os.Args) < 2 {
 		printUsage()
 		os.Exit(1)
 	}
@@ -47,60 +47,53 @@ func main() {
 	var err error
 
 	switch {
-	case os.Args[1] == "apps" &&
-		os.Args[2] == "list" &&
-		len(os.Args) == 3:
+	case len(os.Args) == 2 && os.Args[1] == "init":
+		err = initAtlas()
+
+	case len(os.Args) == 3 &&
+		os.Args[1] == "apps" &&
+		os.Args[2] == "list":
 		err = listApps()
 
-	case os.Args[1] == "apps" &&
-		os.Args[2] == "inspect" &&
-		len(os.Args) == 4:
+	case len(os.Args) == 4 &&
+		os.Args[1] == "apps" &&
+		os.Args[2] == "inspect":
 		err = inspectApp(os.Args[3])
 
-	case os.Args[1] == "apps" &&
-		os.Args[2] == "logs" &&
-		len(os.Args) == 4:
+	case len(os.Args) == 4 &&
+		os.Args[1] == "apps" &&
+		os.Args[2] == "logs":
 		err = getAppLogs(os.Args[3])
 
-	case os.Args[1] == "apps" &&
+	case len(os.Args) == 5 &&
+		os.Args[1] == "apps" &&
 		os.Args[2] == "deploy" &&
-		len(os.Args) == 5 &&
 		os.Args[3] == "--file":
-
 		err = deployApp(os.Args[4])
 
-	case os.Args[1] == "apps" &&
-		os.Args[2] == "stop" &&
-		len(os.Args) == 4:
-
+	case len(os.Args) == 4 &&
+		os.Args[1] == "apps" &&
+		os.Args[2] == "stop":
 		err = appAction(os.Args[3], "stop")
 
-	case os.Args[1] == "apps" &&
-		os.Args[2] == "start" &&
-		len(os.Args) == 4:
-
+	case len(os.Args) == 4 &&
+		os.Args[1] == "apps" &&
+		os.Args[2] == "start":
 		err = appAction(os.Args[3], "start")
 
-	case os.Args[1] == "apps" &&
-		os.Args[2] == "restart" &&
-		len(os.Args) == 4:
-
+	case len(os.Args) == 4 &&
+		os.Args[1] == "apps" &&
+		os.Args[2] == "restart":
 		err = appAction(os.Args[3], "restart")
 
-	case os.Args[1] == "apps" &&
+	case len(os.Args) == 5 &&
+		os.Args[1] == "apps" &&
 		os.Args[2] == "delete" &&
-		len(os.Args) == 5 &&
 		os.Args[4] == "--yes":
-
 		err = appAction(os.Args[3], "delete")
 
 	default:
 		printUsage()
-		fmt.Println("  atlas apps deploy --file <path>  Deploy an application")
-		fmt.Println("  atlas apps stop <name>       Stop an application")
-		fmt.Println("  atlas apps start <name>      Start an application")
-		fmt.Println("  atlas apps restart <name>    Restart an application")
-		fmt.Println("  atlas apps delete <name> --yes   Delete a stopped application")
 		os.Exit(1)
 	}
 
@@ -247,11 +240,18 @@ func getAppLogs(name string) error {
 }
 
 // printUsage displays available Atlas CLI commands.
+
 func printUsage() {
 	fmt.Println("Atlas — Self-Hosted PaaS")
 	fmt.Println()
 	fmt.Println("Usage:")
+	fmt.Println("  atlas init                   Initialize Atlas infrastructure")
 	fmt.Println("  atlas apps list              List applications")
 	fmt.Println("  atlas apps inspect <name>    Inspect an application")
 	fmt.Println("  atlas apps logs <name>       View application logs")
+	fmt.Println("  atlas apps deploy --file <path>  Deploy an application")
+	fmt.Println("  atlas apps stop <name>       Stop an application")
+	fmt.Println("  atlas apps start <name>      Start an application")
+	fmt.Println("  atlas apps restart <name>    Restart an application")
+	fmt.Println("  atlas apps delete <name> --yes   Delete a stopped application")
 }

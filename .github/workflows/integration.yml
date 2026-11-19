@@ -1,0 +1,113 @@
+name: integration
+
+# Docker/Nginx integration tests on the runner's own, throwaway Docker
+# daemon. Kept separate from ci.yml, which proves the unit tier needs no
+# Docker. See docs/testing-integration.md.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  integration:
+    name: integration tests (disposable runner daemon)
+    # GitHub-hosted, ephemeral runners ONLY. The job reconfigures dockerd
+    # with sudo and runs tests that create and remove Docker resources;
+    # never point this job at a self-hosted runner.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go version
+        run: go version
+
+      - name: shellcheck
+        # warning and above fail the job; style/info notes do not.
+        run: shellcheck --severity=warning scripts/integration-test.sh
+
+      # Before the daemon is marked, both guards must refuse it. A pass
+      # here means a guard is broken, so it is treated as an error.
+      - name: Guard self-test (unmarked daemon must be refused)
+        run: |
+          set +e
+          ATLAS_TEST_DOCKER_HOST=unix:///var/run/docker.sock \
+            scripts/integration-test.sh all >"$RUNNER_TEMP/script-refusal.log" 2>&1
+          script_rc=$?
+          ATLAS_INTEGRATION_TEST=1 ATLAS_TEST_DOCKER_HOST=unix:///var/run/docker.sock \
+            go test -count=1 -run 'CreateProxyWithOptionsIntegration$' ./internal/docker \
+            >"$RUNNER_TEMP/go-refusal.log" 2>&1
+          go_rc=$?
+          set -e
+          cat "$RUNNER_TEMP/script-refusal.log" "$RUNNER_TEMP/go-refusal.log"
+          failed=0
+          if [ "$script_rc" -ne 3 ]; then
+            echo "::error::script exited $script_rc on an unmarked daemon (want 3)"
+            failed=1
+          fi
+          if ! grep -q refusing "$RUNNER_TEMP/script-refusal.log"; then
+            echo "::error::script refusal output lacks 'refusing'"
+            failed=1
+          fi
+          if [ "$go_rc" -eq 0 ]; then
+            echo "::error::go test passed against an unmarked daemon (want failure)"
+            failed=1
+          fi
+          if ! grep -q refusing "$RUNNER_TEMP/go-refusal.log"; then
+            echo "::error::go test output lacks 'refusing'"
+            failed=1
+          fi
+          exit "$failed"
+
+      - name: Mark runner daemon as disposable
+        run: |
+          [ -f /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json >/dev/null
+          new="$RUNNER_TEMP/daemon.json.new"
+          sudo jq '.labels = ((.labels // []) + ["atlas.test.disposable=true"] | unique)' \
+            /etc/docker/daemon.json >"$new"
+          sudo tee /etc/docker/daemon.json <"$new" >/dev/null
+          sudo systemctl reload docker || sudo systemctl restart docker
+          for _ in $(seq 1 60); do
+            if docker info --format '{{json .Labels}}' 2>/dev/null | grep -q '"atlas.test.disposable=true"'; then
+              docker info --format 'daemon {{.ID}} {{.Name}} labels={{json .Labels}}'
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::daemon did not report the disposable marker within 60s"
+          exit 1
+
+      - name: Integration tests (isolated + shared)
+        env:
+          ATLAS_TEST_DOCKER_HOST: unix:///var/run/docker.sock
+        run: scripts/integration-test.sh all
+
+      # The script already printed the tail of each test log and the
+      # atlas-proxy logs before its cleanup removed them; this shows what
+      # is left on the daemon (leaks) afterwards. Read-only.
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          docker ps -a || true
+          docker network ls || true
+          docker logs atlas-proxy || true
+          tail -n 50 "$RUNNER_TEMP/script-refusal.log" "$RUNNER_TEMP/go-refusal.log" 2>/dev/null || true

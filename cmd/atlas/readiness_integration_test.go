@@ -2,15 +2,13 @@ package main
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 )
 
 func TestWaitForProxyReadyIntegration(t *testing.T) {
-	if os.Getenv("ATLAS_INTEGRATION_TEST") != "1" {
-		t.Skip("set ATLAS_INTEGRATION_TEST=1 to enable")
-	}
+	// Verifies Docker and atlas-proxy before any request to 127.0.0.1:8080.
+	requireSharedAtlasEnv(t)
 
 	ctx, cancel := context.WithTimeout(
 		context.Background(),

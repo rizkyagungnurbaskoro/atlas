@@ -2,7 +2,6 @@ package docker
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -10,21 +9,12 @@ import (
 	"github.com/moby/moby/client"
 )
 
-func TestCreateAtlasProxyRejectsExisting(t *testing.T) {
-	if os.Getenv("ATLAS_INTEGRATION_TEST") != "1" {
-		t.Skip("set ATLAS_INTEGRATION_TEST=1 to enable")
-	}
+func TestCreateAtlasProxyRejectsExistingIntegration(t *testing.T) {
+	requireSharedAtlasEnv(t)
 
-	configPath := os.Getenv("ATLAS_PROXY_CONFIG")
-	if configPath == "" {
-		t.Fatal("ATLAS_PROXY_CONFIG must be set")
-	}
+	configPath := requireEnv(t, envProxyConfig)
 
-	manager, err := NewManager()
-	if err != nil {
-		t.Fatalf("create Docker manager: %v", err)
-	}
-	defer manager.Close()
+	manager := requireDocker(t)
 
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
@@ -38,7 +28,7 @@ func TestCreateAtlasProxyRejectsExisting(t *testing.T) {
 	}
 
 	if !before.Exists || !before.Running {
-		t.Skip("requires an existing running atlas-proxy")
+		t.Fatal("atlas-proxy must exist and be running (run: atlas init)")
 	}
 
 	_, err = manager.CreateAtlasProxy(ctx, configPath)

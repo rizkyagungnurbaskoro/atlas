@@ -2,21 +2,14 @@ package docker
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 )
 
 func TestValidateRunningProxyIntegration(t *testing.T) {
-	if os.Getenv("ATLAS_INTEGRATION_TEST") != "1" {
-		t.Skip("set ATLAS_INTEGRATION_TEST=1 to enable")
-	}
+	requireSharedAtlasEnv(t)
 
-	manager, err := NewManager()
-	if err != nil {
-		t.Fatalf("create Docker manager: %v", err)
-	}
-	defer manager.Close()
+	manager := requireDocker(t)
 
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
@@ -30,7 +23,7 @@ func TestValidateRunningProxyIntegration(t *testing.T) {
 	}
 
 	if !status.Exists || !status.Running {
-		t.Skip("requires an existing running atlas-proxy")
+		t.Fatal("atlas-proxy must exist and be running (run: atlas init)")
 	}
 
 	if err := manager.ValidateRunningProxy(ctx); err != nil {

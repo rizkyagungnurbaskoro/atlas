@@ -23,7 +23,9 @@ None of these mocks is goroutine-safe, except `fakeEngine`, whose request log is
 ## Docker-touching tests
 
 All live in `*_integration_test.go`; gates and helpers are in
-`integration_helpers_test.go` per package. "isolated" = `requireIntegration`,
+`integration_helpers_test.go` per package, backed by the daemon guard in
+`internal/testenv`. Run them with `scripts/integration-test.sh`
+(`docs/testing-integration.md`); CI: `.github/workflows/integration.yml`. "isolated" = `requireIntegration`,
 "shared" = `requireSharedAtlasEnv` (also needs `ATLAS_INTEGRATION_SHARED=1`,
 disposable daemon). Unreachable Docker or missing prerequisites fail.
 
@@ -32,7 +34,7 @@ disposable daemon). Unreachable Docker or missing prerequisites fail.
 | `TestDeployCanceledAfterCreateIntegration`, `TestDeployEnvironmentVariablesIntegration`, `TestVolumePersistsAcrossRecreationIntegration` | `internal/docker/manager_integration_test.go` | shared (deploys onto `atlas-network` with `atlas.managed`) | cached `nginx:stable-alpine`; `freeHostPort(t)`; volume test shells out to `docker exec` |
 | `TestCreateProxyWithOptionsIntegration` | `proxy_create_integration_test.go` | isolated | cached `nginx:stable-alpine`; unique names |
 | `TestStartProxyWithOptionsIntegration` | `proxy_start_integration_test.go` | isolated | same |
-| `TestCreateAtlasProxyRejectsExistingIntegration` | `proxy_create_existing_integration_test.go` | shared | `ATLAS_PROXY_CONFIG`; running `atlas-proxy` |
+| `TestCreateAtlasProxyRejectsExistingIntegration` | `proxy_create_existing_integration_test.go` | shared | `ATLAS_PROXY_CONFIG` (= `$ATLAS_HOME/.atlas-local/nginx/default.conf`, set by the script); running `atlas-proxy` |
 | `TestStartAtlasProxyAlreadyRunningIntegration` | `proxy_start_existing_integration_test.go` | shared | same |
 | `TestValidateAtlasProxyIntegration` | `proxy_validate_integration_test.go` | shared | same |
 | `TestValidateRunningProxyIntegration` | `proxy_health_integration_test.go` | shared | running `atlas-proxy` |

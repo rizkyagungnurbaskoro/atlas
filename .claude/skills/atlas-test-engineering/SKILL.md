@@ -84,7 +84,12 @@ container removed; cancel via reporter after "Container created"
 ## 4. Docker and Nginx integration tests — safety rules
 
 Helpers: `internal/docker/integration_helpers_test.go`,
-`cmd/atlas/integration_helpers_test.go`. Every integration test must:
+`cmd/atlas/integration_helpers_test.go`; the daemon guard is
+`internal/testenv` (`ATLAS_TEST_DOCKER_HOST` unix socket, engine label
+`atlas.test.disposable=true`, Docker Desktop always refused,
+`ATLAS_TEST_DAEMON_ID` pin; refusals say `refusing`). Run integration
+tests only via `scripts/integration-test.sh` (contract, exit codes and
+local setup: `docs/testing-integration.md`). Every integration test must:
 
 - [ ] Live in `*_integration_test.go`, be named `Test…Integration` (so `-run 'Integration$'` selects it), and call exactly one gate as its **first statement**:
   - `requireIntegration(t)` — `ATLAS_INTEGRATION_TEST=1`; only for tests that touch nothing but their own uniquely named resources
@@ -96,6 +101,8 @@ Helpers: `internal/docker/integration_helpers_test.go`,
 - [ ] Register cleanup with `t.Cleanup` using a fresh `context.WithTimeout(context.Background(), …)`, removing only by ID or generated unique name — never shared names or label filters
 - [ ] Bind host ports on `127.0.0.1`; use `freeHostPort(t)` (or `HostPort: "0"` for proxy options), never fixed ports
 - [ ] Bound the whole test with a context timeout
+- [ ] Not call `t.Parallel()` (the guard uses `t.Setenv`); create files to bind-mount under `t.TempDir()` (the script points `TMPDIR` at a daemon-visible path)
+- [ ] Leave nothing behind: the script fails (exit 4) on any new container/network/volume except the IDs `atlas init` created, and fails (exit 1) on unexpected SKIP or zero PASS
 
 CI runs a gating audit, a grep heuristic, not proof: (1) no test file
 outside `*_integration_test.go` may call `NewManager(`, `NewClient(`
@@ -137,8 +144,8 @@ gated proxy validate/apply path.
 | Race | `go test -race ./...` | concurrency, streaming, mocks, handlers |
 | Targeted | `go test -count=1 -run 'TestName' -v ./pkg` | while iterating; `-count=1` bypasses cache |
 | Hermetic proof | `DOCKER_HOST=unix:///tmp/atlas-nope.sock go test -count=1 ./...` | as CI does; unit tier must not need Docker |
-| Integration (isolated) | `ATLAS_INTEGRATION_TEST=1 go test -count=1 -v -run 'Integration$' ./internal/docker/... ./cmd/atlas/...` | Docker/Nginx behavior changed, daemon available; shared tests SKIP |
-| Integration (shared) | add `ATLAS_INTEGRATION_SHARED=1 ATLAS_PROXY_CONFIG=$PWD/infra/nginx/default.conf` | **disposable daemon only**, after `atlas init`; fails if Docker is unreachable or a prerequisite is missing (proxy and readiness tests need a running `atlas-proxy`; manager tests need `atlas-network`) |
+| Integration (isolated) | `ATLAS_TEST_DOCKER_HOST=unix://… scripts/integration-test.sh isolated` | Docker/Nginx behavior changed; **marked disposable daemon only**; shared tests SKIP |
+| Integration (shared + isolated) | `ATLAS_TEST_DOCKER_HOST=unix://… scripts/integration-test.sh all` | script runs `atlas init` and sets `ATLAS_INTEGRATION_SHARED=1`, `ATLAS_PROXY_CONFIG=$ATLAS_HOME/.atlas-local/nginx/default.conf`, `ATLAS_TEST_DAEMON_ID`; CI runs this in `.github/workflows/integration.yml` |
 | Coverage (optional) | `go test -coverprofile=cover.out ./... && go tool cover -func=cover.out` | assessing gaps; keep `cover.out` out of Git |
 
 Report each command with its real result. A skipped integration test is

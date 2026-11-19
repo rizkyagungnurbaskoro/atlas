@@ -63,3 +63,9 @@ func (m *Manager) ensureAtlasNetwork(ctx context.Context) error {
 
 	return nil
 }
+
+// EnsureAtlasNetwork ensures that the shared Atlas bridge
+// network exists without recreating a valid existing network.
+func (m *Manager) EnsureAtlasNetwork(ctx context.Context) error {
+	return m.ensureAtlasNetwork(ctx)
+}

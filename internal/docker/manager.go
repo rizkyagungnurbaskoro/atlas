@@ -402,6 +402,15 @@ func (m *Manager) DeployFromSpecWithProgress(
 		return "", fmt.Errorf("prepare image: %w", err)
 	}
 
+	// Ensure the shared Atlas network exists before the container
+	// is created, so a network failure cannot orphan a container.
+	if err := m.ensureAtlasNetwork(ctx); err != nil {
+		return "", fmt.Errorf(
+			"prepare Atlas network: %w",
+			err,
+		)
+	}
+
 	// Configure the application's container port.
 	port := network.MustParsePort(
 		fmt.Sprintf("%d/tcp", spec.ContainerPort),
@@ -511,15 +520,6 @@ func (m *Manager) DeployFromSpecWithProgress(
 		"container",
 		"Container created: "+spec.Name,
 	)
-
-	// Ensure the shared Atlas network exists before creating
-	// the application container.
-	if err := m.ensureAtlasNetwork(ctx); err != nil {
-		return "", fmt.Errorf(
-			"prepare Atlas network: %w",
-			err,
-		)
-	}
 
 	// Start the container.
 	_, err = m.client.ContainerStart(

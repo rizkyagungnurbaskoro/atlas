@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -209,7 +208,7 @@ func TestDeployEnvironmentVariablesIntegration(t *testing.T) {
 }
 
 func TestVolumePersistsAcrossRecreationIntegration(t *testing.T) {
-	requireSharedAtlasEnv(t)
+	d := requireSharedAtlasEnv(t)
 
 	manager := requireDocker(t)
 
@@ -278,9 +277,9 @@ func TestVolumePersistsAcrossRecreationIntegration(t *testing.T) {
 	}
 
 	// Write persistent data.
-	output, err := exec.CommandContext(
-		ctx,
-		"docker", "exec", nameA,
+	output, err := d.DockerCmd(
+		ctx, t,
+		"exec", nameA,
 		"sh", "-c",
 		"printf atlas-persistence-ok > /data/checkpoint.txt",
 	).CombinedOutput()
@@ -316,9 +315,9 @@ func TestVolumePersistsAcrossRecreationIntegration(t *testing.T) {
 	}
 
 	// Read the data written by Container A.
-	output, err = exec.CommandContext(
-		ctx,
-		"docker", "exec", nameB,
+	output, err = d.DockerCmd(
+		ctx, t,
+		"exec", nameB,
 		"cat", "/data/checkpoint.txt",
 	).CombinedOutput()
 

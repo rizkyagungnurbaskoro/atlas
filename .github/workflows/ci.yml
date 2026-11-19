@@ -1,0 +1,95 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: format, vet, build, unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+      # Point Docker at a nonexistent socket so unit tests provably do
+      # not depend on the runner's Docker daemon. ATLAS_INTEGRATION_TEST
+      # is intentionally unset; gated integration tests skip.
+      DOCKER_HOST: unix:///tmp/atlas-ci-no-docker.sock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go version
+        run: go version
+
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l ./cmd ./internal)"
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go mod verify
+        run: go mod verify
+
+      - name: go mod tidy
+        run: go mod tidy -diff
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go build
+        run: go build ./...
+
+      - name: Gating audit
+        # Heuristic check (the DOCKER_HOST override above is the real
+        # backstop): direct Docker access must live in
+        # *_integration_test.go, and every such file must call a gate.
+        # integration_helpers_test.go defines the helpers themselves.
+        run: |
+          offenders=""
+          for f in $(find cmd internal -name '*_test.go' \
+              ! -name '*_integration_test.go' \
+              ! -name 'integration_helpers_test.go'); do
+            if grep -qE 'NewManager\(|NewClient\(|requireDocker\(' "$f"; then
+              offenders="$offenders $f"
+            fi
+          done
+
+          ungated=""
+          for f in $(find cmd internal -name '*_integration_test.go'); do
+            if ! grep -qE 'require(Integration|SharedAtlasEnv)\(t\)' "$f"; then
+              ungated="$ungated $f"
+            fi
+          done
+
+          if [ -n "$offenders" ] || [ -n "$ungated" ]; then
+            [ -n "$offenders" ] && echo "Direct Docker access outside *_integration_test.go:$offenders"
+            [ -n "$ungated" ] && echo "Integration test files without a gate:$ungated"
+            exit 1
+          fi
+          echo "Gating audit passed."
+
+      - name: go test
+        run: go test -count=1 -shuffle=on ./...
+
+      - name: go test -race
+        run: go test -race -count=1 ./...

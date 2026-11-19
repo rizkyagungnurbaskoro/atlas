@@ -1,4 +1,3 @@
-
 package main
 
 import (
@@ -59,4 +58,3 @@ func TestAtlasNginxConfigPath(t *testing.T) {
 		t.Fatalf("expected %q, got %q", expected, actual)
 	}
 }
-

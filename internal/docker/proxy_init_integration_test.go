@@ -7,11 +7,9 @@ import (
 )
 
 func TestInspectAtlasProxyIntegration(t *testing.T) {
-	manager, err := NewManager()
-	if err != nil {
-		t.Skipf("Docker client unavailable: %v", err)
-	}
-	defer manager.Close()
+	requireSharedAtlasEnv(t)
+
+	manager := requireDocker(t)
 
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
@@ -25,7 +23,7 @@ func TestInspectAtlasProxyIntegration(t *testing.T) {
 	}
 
 	if !status.Exists {
-		t.Skip("atlas-proxy does not exist")
+		t.Fatal("atlas-proxy does not exist (run: atlas init)")
 	}
 
 	if status.Image == "" {

@@ -8,25 +8,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 )
 
 func TestCreateProxyWithOptionsIntegration(t *testing.T) {
-	if os.Getenv("ATLAS_INTEGRATION_TEST") != "1" {
-		t.Skip("set ATLAS_INTEGRATION_TEST=1 to enable")
-	}
+	requireIntegration(t)
 
-	const (
-		testContainer = "atlas-proxy-test"
-		testNetwork   = "atlas-proxy-test-network"
-	)
+	testContainer := uniqueName(t, "atlas-proxy-test")
+	testNetwork := uniqueName(t, "atlas-proxy-test-network")
 
-	manager, err := NewManager()
-	if err != nil {
-		t.Fatalf("create Docker manager: %v", err)
-	}
-	defer manager.Close()
+	manager := requireDocker(t)
+	requireCachedImage(t, manager, atlasProxyImage)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -48,6 +42,9 @@ func TestCreateProxyWithOptionsIntegration(t *testing.T) {
 	)
 	if err == nil {
 		t.Fatal("test network already exists; refusing to modify it")
+	}
+	if !errdefs.IsNotFound(err) {
+		t.Fatalf("inspect test network: %v", err)
 	}
 
 	netResult, err := manager.client.NetworkCreate(

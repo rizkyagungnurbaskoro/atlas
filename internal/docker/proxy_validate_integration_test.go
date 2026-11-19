@@ -2,33 +2,22 @@ package docker
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestValidateAtlasProxyIntegration(t *testing.T) {
-	if os.Getenv("ATLAS_INTEGRATION_TEST") != "1" {
-		t.Skip("set ATLAS_INTEGRATION_TEST=1 to enable")
-	}
+	requireSharedAtlasEnv(t)
 
-	configPath := os.Getenv("ATLAS_PROXY_CONFIG")
-
-	if configPath == "" {
-		t.Fatal("ATLAS_PROXY_CONFIG must be set")
-	}
+	configPath := requireEnv(t, envProxyConfig)
 
 	absolutePath, err := filepath.Abs(configPath)
 	if err != nil {
 		t.Fatalf("resolve config path: %v", err)
 	}
 
-	manager, err := NewManager()
-	if err != nil {
-		t.Fatalf("create Docker manager: %v", err)
-	}
-	defer manager.Close()
+	manager := requireDocker(t)
 
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
@@ -42,7 +31,7 @@ func TestValidateAtlasProxyIntegration(t *testing.T) {
 	}
 
 	if !status.Exists {
-		t.Fatal("atlas-proxy does not exist")
+		t.Fatal("atlas-proxy does not exist (run: atlas init)")
 	}
 
 	if !status.Running {

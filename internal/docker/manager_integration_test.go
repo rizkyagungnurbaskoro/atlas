@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -15,28 +14,15 @@ import (
 	"github.com/moby/moby/client"
 )
 
-func TestDeployCanceledAfterCreate(t *testing.T) {
-	// Only run when explicitly requested.
-	if os.Getenv("ATLAS_INTEGRATION_TEST") != "1" {
-		t.Skip("Docker integration tests disabled")
-	}
+func TestDeployCanceledAfterCreateIntegration(t *testing.T) {
+	requireSharedAtlasEnv(t)
 
-	manager, err := NewManager()
-	if err != nil {
-		t.Fatalf("create Docker manager: %v", err)
-	}
-	defer manager.Close()
+	manager := requireDocker(t)
 
 	const imageName = "nginx:stable-alpine"
 
 	// Require the image to be cached to avoid downloading.
-	_, err = manager.client.ImageInspect(
-		context.Background(),
-		imageName,
-	)
-	if err != nil {
-		t.Fatalf("required local image unavailable: %v", err)
-	}
+	requireCachedImage(t, manager, imageName)
 
 	name := fmt.Sprintf(
 		"atlas-cancel-%d",
@@ -63,7 +49,7 @@ func TestDeployCanceledAfterCreate(t *testing.T) {
 	spec := DeploySpec{
 		Name:          name,
 		Image:         imageName,
-		HostPort:      8107,
+		HostPort:      freeHostPort(t),
 		ContainerPort: 80,
 		MemoryMB:      256,
 		CPUs:          0.5,
@@ -84,7 +70,7 @@ func TestDeployCanceledAfterCreate(t *testing.T) {
 		}
 	}
 
-	_, err = manager.DeployFromSpecWithProgress(
+	_, err := manager.DeployFromSpecWithProgress(
 		ctx,
 		spec,
 		reporter,
@@ -129,21 +115,10 @@ func TestDeployCanceledAfterCreate(t *testing.T) {
 	t.Log("PASS: canceled deployment cleaned up its container")
 }
 
-func TestDeployEnvironmentVariables(t *testing.T) {
-	// Run only when integration testing is enabled.
-	if os.Getenv("ATLAS_INTEGRATION_TEST") != "1" {
-		t.Skip("Docker integration tests disabled")
-	}
+func TestDeployEnvironmentVariablesIntegration(t *testing.T) {
+	requireSharedAtlasEnv(t)
 
-	manager, err := NewManager()
-	if err != nil {
-		t.Fatalf("create Docker manager: %v", err)
-	}
-
-	// Close the manager after container cleanup.
-	t.Cleanup(func() {
-		manager.Close()
-	})
+	manager := requireDocker(t)
 
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
@@ -154,10 +129,7 @@ func TestDeployEnvironmentVariables(t *testing.T) {
 	const imageName = "nginx:stable-alpine"
 
 	// Require a cached image for predictable testing.
-	_, err = manager.client.ImageInspect(ctx, imageName)
-	if err != nil {
-		t.Fatalf("required local image unavailable: %v", err)
-	}
+	requireCachedImage(t, manager, imageName)
 
 	name := fmt.Sprintf(
 		"atlas-env-it-%d",
@@ -188,7 +160,7 @@ func TestDeployEnvironmentVariables(t *testing.T) {
 	spec := DeploySpec{
 		Name:          name,
 		Image:         imageName,
-		HostPort:      8111,
+		HostPort:      freeHostPort(t),
 		ContainerPort: 80,
 		MemoryMB:      256,
 		CPUs:          0.5,
@@ -200,7 +172,7 @@ func TestDeployEnvironmentVariables(t *testing.T) {
 	}
 
 	// Deploy using the real Docker Manager.
-	_, err = manager.DeployFromSpec(ctx, spec)
+	_, err := manager.DeployFromSpec(ctx, spec)
 	if err != nil {
 		t.Fatalf("deploy application: %v", err)
 	}
@@ -236,16 +208,10 @@ func TestDeployEnvironmentVariables(t *testing.T) {
 	t.Log("PASS: Docker received all environment variables")
 }
 
-func TestVolumePersistsAcrossRecreation(t *testing.T) {
-	if os.Getenv("ATLAS_INTEGRATION_TEST") != "1" {
-		t.Skip("Docker integration tests disabled")
-	}
+func TestVolumePersistsAcrossRecreationIntegration(t *testing.T) {
+	requireSharedAtlasEnv(t)
 
-	manager, err := NewManager()
-	if err != nil {
-		t.Fatalf("create Docker manager: %v", err)
-	}
-	defer manager.Close()
+	manager := requireDocker(t)
 
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
@@ -289,18 +255,12 @@ func TestVolumePersistsAcrossRecreation(t *testing.T) {
 	})
 
 	// Require an image already available locally.
-	_, err = manager.client.ImageInspect(
-		ctx,
-		"nginx:stable-alpine",
-	)
-	if err != nil {
-		t.Fatalf("test image unavailable: %v", err)
-	}
+	requireCachedImage(t, manager, "nginx:stable-alpine")
 
 	spec := DeploySpec{
 		Name:          nameA,
 		Image:         "nginx:stable-alpine",
-		HostPort:      8122,
+		HostPort:      freeHostPort(t),
 		ContainerPort: 80,
 		MemoryMB:      256,
 		CPUs:          0.5,

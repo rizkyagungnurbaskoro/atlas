@@ -1,0 +1,145 @@
+---
+name: atlas-test-engineering
+description: Atlas test workflow — choose the right test tier, write table-driven Go tests with the existing mocks and httptest patterns, gate Docker/Nginx integration tests safely, inject failures (errors, cancellation, client disconnect, invalid Nginx config), run race detection, and define acceptance criteria with tiered verification commands. Use when adding or fixing tests, writing a regression test for an Atlas bug, testing Docker or Nginx behavior, verifying a change before review, or asked "how should we test X" in Atlas.
+argument-hint: "[change, bug, or package to test]"
+---
+
+# Atlas test engineering
+
+Target: $ARGUMENTS
+
+See `references/test-inventory.md` for what exists today, which tests
+touch Docker, and the fakes available to reuse.
+
+## 1. Pick the tier
+
+| Tier | Use for | Docker? | Location / naming |
+|---|---|---|---|
+| Pure unit | validation, Nginx generation, mount checks, arg parsing | No | `internal/docker/*_test.go`, `cmd/atlas/*_test.go` |
+| Handler unit | routes, status codes, JSON, NDJSON events, proxy-sync triggers | No (mock `AppManager`) | `cmd/controller/*_test.go` |
+| CLI unit | HTTP method/path, error output | No (`httptest.NewServer`) | `cmd/atlas/lifecycle_test.go` pattern |
+| Workflow unit | `atlas init` ordering and failure handling | No (`mockInitializationManager`) | `cmd/atlas/init_test.go` |
+| Integration | real Engine behavior, proxy create/start/validate | Yes, gated | `internal/docker/*_integration_test.go` |
+
+Default to the lowest tier that can observe the behavior. Docker-only
+behavior (labels on real containers, cleanup after create, network
+attach, `nginx -t` in `atlas-proxy`) needs integration.
+
+## 2. Table-driven unit tests
+
+Follow `validation_test.go` / `proxy_validate_unit_test.go`:
+
+```go
+tests := []struct {
+    name    string
+    modify  func(*DeploySpec) // mutate a known-valid base
+    wantErr string            // substring; "" means success
+}{
+    {name: "valid"},
+    {name: "uppercase name", modify: func(s *DeploySpec) { s.Name = "Bad" }, wantErr: "name"},
+}
+for _, tt := range tests {
+    t.Run(tt.name, func(t *testing.T) {
+        spec := validSpec
+        if tt.modify != nil { tt.modify(&spec) }
+        err := spec.Validate()
+        // assert wantErr / nil
+    })
+}
+```
+
+Rules: start from a valid base and change one thing per case; assert
+error *class* (`errors.Is`) or a stable substring, not full messages;
+use `t.TempDir()` for files and `t.Setenv` for `ATLAS_HOME`/`DOCKER_*`
+(not with `t.Parallel`); name cases by behavior.
+
+For handlers: `newRouter(&mockAppManager{err: atlasdocker.ErrConflict})`,
+`httptest.NewRequest` + `NewRecorder`, then assert status, JSON body,
+`mock.lastOperation`/`lastID`, and whether proxy sync ran.
+
+## 3. Failure injection catalog
+
+| Failure | How to inject (no Docker) | Assert |
+|---|---|---|
+| Domain errors (NotFound/Unmanaged/Conflict/Image*) | `mockAppManager.err` | status 404/403/409/422/502; NDJSON `type:"error"` message |
+| Wrapped errors | `fmt.Errorf("x: %w", ErrConflict)` | mapping still works (`errors.Is`) |
+| Step N of init fails | `mockInitializationManager.errors["create"]` | later steps not called (`calls` slice); error surfaced |
+| Proxy sync fails after deploy | mock implementing `ProxySyncManager` returning error | deploy still reports success; warning path taken |
+| Deadline applied | probe mock records `ctx.Deadline()` (`deadlineProbeManager`) | handler bounds the request ctx |
+| Request cancel | probe mock waits on `<-ctx.Done()` (`cancellationProbeManager`) | cancellation reaches the manager |
+| Timeout error message | mock returns `context.DeadlineExceeded` | NDJSON error "Deployment timed out" |
+| Client disconnect mid-stream | cancel the client ctx (`TestDeployStreamClientDisconnect`) | manager sees cancel; handler exits |
+| Stream write failure | `ResponseWriter`+`Flusher` whose `Write` fails after N bytes | `emit` stops, ctx canceled, no panic |
+| Bad request body | oversize (>1 MiB), unknown field, two JSON objects | 400 before manager is called |
+| Hostile names/hostnames | `../x`, `a;b`, uppercase, 41+ chars | rejected by `Validate` / generator; never reaches Nginx text |
+| Controller down / 5xx | `httptest.NewServer` returning 500 or closed server | CLI returns error, non-zero exit path |
+| Readiness never ready | stub `checkReady` returning false/error | bounded wait, clear error |
+
+Integration-level injection (gated): port conflict on start → created
+container removed; cancel via reporter after "Container created"
+(`TestDeployCanceledAfterCreate`); invalid candidate config →
+`ValidateStagedProxyConfig` fails and active config unchanged.
+
+## 4. Docker and Nginx integration tests — safety rules
+
+Every integration test must:
+
+- [ ] Begin with `if os.Getenv("ATLAS_INTEGRATION_TEST") != "1" { t.Skip(...) }`
+- [ ] Use unique names (`fmt.Sprintf("atlas-x-%d", time.Now().UnixNano())`) or `*-test` names, and **refuse to run** if the resource already exists (see `TestStartProxyWithOptionsIntegration`)
+- [ ] Never target production names `atlas-proxy`/`atlas-network` for mutation; use `proxyOptions` overrides
+- [ ] Register cleanup with `t.Cleanup` using a fresh `context.WithTimeout(context.Background(), …)`, removing only what the test created
+- [ ] Bind host ports on `127.0.0.1`; pick ports unlikely to collide
+- [ ] Require cached images (`ImageInspect` first) unless the test is about pulling
+- [ ] Bound the whole test with a context timeout
+
+Nginx: test generation as pure unit tests (route sorting, empty routes,
+invalid route rejection); test `nginx -t` acceptance only through the
+gated proxy validate/apply path.
+
+## 5. Concurrency testing
+
+- Run `go test -race` on any package where goroutines, `proxySyncMu`,
+  streaming, or shared mocks are involved.
+- Existing mocks are **not** goroutine-safe; add a `sync.Mutex` to a copy
+  or the mock before calling the router from multiple goroutines.
+- Concurrent-request test shape: N goroutines + `sync.WaitGroup` hitting
+  the router; assert final state and that sync calls were serialized
+  (track max in-flight with an atomic counter).
+- Repeat flaky-prone tests: `go test -race -count=20 -run TestX ./pkg`.
+- Never use `time.Sleep` for synchronization; use channels or `ctx`.
+
+## 6. Regression tests for bugs
+
+1. Write the failing test first, named for the behavior
+   (`TestDeleteRefusesUnmanagedContainer`), at the lowest tier that reproduces it.
+2. Run it and capture the failure output.
+3. Fix; run it again and show it passing.
+4. Add a one-line comment linking the bug/issue if one exists.
+
+## 7. Verification tiers
+
+| Tier | Commands | When |
+|---|---|---|
+| Fast | `gofmt -l ./cmd ./internal` (empty) · `go vet ./...` · `go test ./...` · `go build ./...` | every change |
+| Race | `go test -race ./...` | concurrency, streaming, mocks, handlers |
+| Targeted | `go test -count=1 -run 'TestName' -v ./pkg` | while iterating; `-count=1` bypasses cache |
+| Integration | `ATLAS_INTEGRATION_TEST=1 go test -count=1 -v ./internal/docker/... ./cmd/atlas/...` | Docker/Nginx behavior changed, daemon available |
+| Proxy integration | add `ATLAS_PROXY_CONFIG=$PWD/infra/nginx/default.conf` | proxy create/start/validate tests; some skip unless `atlas-proxy` is running |
+| Coverage (optional) | `go test -coverprofile=cover.out ./... && go tool cover -func=cover.out` | assessing gaps; keep `cover.out` out of Git |
+
+Report each command with its real result. A skipped integration test is
+"not run", not "passed" — check `-v` output for `SKIP`.
+
+## 8. Acceptance criteria template
+
+```
+Given <state, e.g. running managed app "demo">
+When  <action, e.g. DELETE /apps/demo while running>
+Then  <observable: status 409, body {"error": …}, container still exists,
+       proxy sync not triggered>
+Verified by: <test name> at tier <unit|integration>
+```
+
+Done when: every criterion maps to a named test, all fast-tier commands
+pass, race tier passes if applicable, integration tier was run or is
+explicitly listed as not run with reason.

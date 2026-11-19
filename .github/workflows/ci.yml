@@ -64,6 +64,9 @@ jobs:
         # backstop): direct Docker access must live in
         # *_integration_test.go, and every such file must call a gate.
         # integration_helpers_test.go defines the helpers themselves.
+        # Production packages must not depend on internal/testenv, and
+        # test files must not exec the docker CLI directly (use
+        # testenv.Daemon.DockerCmd); context_test.go only reads contexts.
         run: |
           offenders=""
           for f in $(find cmd internal -name '*_test.go' \
@@ -81,12 +84,45 @@ jobs:
             fi
           done
 
-          if [ -n "$offenders" ] || [ -n "$ungated" ]; then
+          testenv_pkg="github.com/rizkyagungnurbaskoro/atlas/internal/testenv"
+          prod_pkgs="$(go list ./... | grep -vxF "$testenv_pkg")"
+          # shellcheck disable=SC2086 # word splitting of package list is intended
+          testenv_users="$(go list -f '{{.ImportPath}}{{range .Deps}} {{.}}{{end}}' $prod_pkgs \
+            | awk -v p="$testenv_pkg" '{ for (i = 2; i <= NF; i++) if ($i == p) print $1 }')"
+
+          docker_exec=""
+          for f in $(find cmd internal -name '*_test.go' \
+              ! -path 'internal/docker/context_test.go'); do
+            # Join lines so multi-line exec.Command(...) calls are seen;
+            # allow one level of nested parens, e.g. context.Background().
+            if tr '\n' ' ' < "$f" | grep -qE 'exec\.Command(Context)?\(([^()]|\([^()]*\))*"docker"'; then
+              docker_exec="$docker_exec $f"
+            fi
+          done
+
+          if [ -n "$offenders" ] || [ -n "$ungated" ] || [ -n "$testenv_users" ] || [ -n "$docker_exec" ]; then
             [ -n "$offenders" ] && echo "Direct Docker access outside *_integration_test.go:$offenders"
             [ -n "$ungated" ] && echo "Integration test files without a gate:$ungated"
+            [ -n "$testenv_users" ] && echo "Production packages depending on $testenv_pkg:" $testenv_users
+            [ -n "$docker_exec" ] && echo "Raw docker CLI exec in test files (use Daemon.DockerCmd):$docker_exec"
             exit 1
           fi
           echo "Gating audit passed."
+
+      - name: shellcheck
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            echo "shellcheck is not installed on this runner"
+            exit 1
+          fi
+          shopt -s nullglob
+          scripts=(scripts/*.sh)
+          if [ "${#scripts[@]}" -eq 0 ]; then
+            echo "no scripts/*.sh found"
+            exit 1
+          fi
+          # warning and above: style/info notes must not block CI.
+          shellcheck --severity=warning "${scripts[@]}"
 
       - name: go test
         run: go test -count=1 -shuffle=on ./...

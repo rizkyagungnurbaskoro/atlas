@@ -87,10 +87,14 @@ func runServer(
 	case <-ctx.Done():
 		log.Printf("shutting down: draining in-flight requests for up to %s", timeouts.drain)
 		drainServer(server, handlers, timeouts)
-		<-serveErr // Serve returns ErrServerClosed as soon as Shutdown starts.
+		// Serve returns ErrServerClosed as soon as Shutdown starts. Keep
+		// any other error: it may have raced with the signal.
+		if e := <-serveErr; e != nil && !errors.Is(e, http.ErrServerClosed) {
+			err = fmt.Errorf("serve: %w", e)
+		}
 
-	case serveErr := <-serveErr:
-		err = fmt.Errorf("serve: %w", serveErr)
+	case e := <-serveErr:
+		err = fmt.Errorf("serve: %w", e)
 		log.Printf("shutting down: %v", err)
 		if closeErr := server.Close(); closeErr != nil {
 			log.Printf("close server: %v", closeErr)
@@ -98,11 +102,20 @@ func runServer(
 		handlers.wait(timeouts.handlerExit)
 	}
 
+	// Stopping the syncer also cancels attempts started by Trigger from a
+	// handler that outlived the forced close, so wait for those handlers
+	// too, within the same bound.
 	stopSync()
+	stopDeadline := time.After(timeouts.syncerStop)
 	select {
 	case <-syncDone:
-	case <-time.After(timeouts.syncerStop):
+	case <-stopDeadline:
 		log.Printf("proxy syncer did not stop within %s", timeouts.syncerStop)
+	}
+	select {
+	case <-handlers.idleChan():
+	case <-stopDeadline:
+		log.Printf("request handlers still running after the proxy syncer stopped")
 	}
 
 	log.Printf("HTTP server stopped")
@@ -175,6 +188,13 @@ func (t *handlerTracker) finish() {
 }
 
 // wait waits up to timeout for every running handler to return.
+// idleChan returns a channel that is closed when no handler is running.
+func (t *handlerTracker) idleChan() <-chan struct{} {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.idle
+}
+
 func (t *handlerTracker) wait(timeout time.Duration) {
 	t.mu.Lock()
 	idle := t.idle

@@ -606,3 +606,46 @@ func TestDefaultShutdownTimeouts(t *testing.T) {
 		t.Errorf("shutdown budget %v must stay below the documented 90s stop timeout", total)
 	}
 }
+
+// TestRunServerContextCanceledBeforeServe covers a signal that arrives
+// before Serve starts: runServer must return nil promptly, release the
+// listener and stop the syncer.
+func TestRunServerContextCanceledBeforeServe(t *testing.T) {
+	f := newFakeReconciler()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := ln.Addr().String()
+
+	syncCtx, stopSync := context.WithCancel(context.Background())
+	defer stopSync()
+	syncer := newTestSyncer(f)
+	syncer.base = syncCtx
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- runServer(ctx, ln, newServer(f, authDisabled(), syncer), syncer, stopSync, gracefulTimeouts)
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runServer = %v, want nil for a signal before Serve", err)
+		}
+	case <-time.After(2 * testWait):
+		t.Fatal("runServer did not return for a context canceled before Serve")
+	}
+
+	if syncCtx.Err() == nil {
+		t.Fatal("syncer base context not canceled")
+	}
+	if conn, err := net.DialTimeout("tcp", addr, testWait); err == nil {
+		conn.Close()
+		t.Fatal("listener still accepting connections after runServer returned")
+	}
+}

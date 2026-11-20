@@ -105,7 +105,7 @@ catalog to walk through:
 | Deploy OK, proxy sync fails | | | currently logged only; no reconcile loop |
 | Candidate Nginx config invalid | | | never activate; keep previous |
 | Nginx reload fails after activation | | | rollback trap in `ActivateStagedProxyConfig` |
-| Concurrent requests mutate same app / proxy | | | `proxySyncMu` is per-process only |
+| Concurrent requests mutate same app / proxy | | | `proxySyncer` lock is per-process only |
 | Controller restarts mid-operation | | | state re-derived from Docker |
 | Unmanaged container with same name/labels | | | `atlas.managed` ownership check |
 | Hostile input (names, env, volumes → Nginx/shell) | | | `DeploySpec.Validate`, name regexes |

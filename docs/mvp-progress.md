@@ -67,7 +67,7 @@ Use merge commits (not squash), so the stacked branches keep their SHAs.
 |---|---|---|---|---|---|
 | M1 Reboot-safe runtime | review fixes applied; awaiting owner merge | `mvp/m1-reboot-safe-runtime` | [#9](https://github.com/rizkyagungnurbaskoro/atlas/pull/9) | `aa2f769` `b4ae8bb` `6eb4dc9` `6d23cf5` `7b7e831` + review fixes | local suite pass; CI standard + integration pass (15/15 shared); reviewer: approve with minor changes, P2 fixed |
 | M7 Deployment identity & concurrency | review fixes applied; awaiting owner merge (after #9) | `mvp/m7-deployment-identity` (base: M1 branch) | [#10](https://github.com/rizkyagungnurbaskoro/atlas/pull/10) | `b661fdc` `6c4b599` `c93d17a` `8529087` + review fixes | local suite pass; CI standard + integration pass (16/16 shared); reviewer: approve with minor changes, P2s fixed. Note: intermediate commit `b661fdc` does not build alone (tip does) |
-| M3 Proxy reconciliation | pending | — | — | — | — |
+| M3 Proxy reconciliation | in review | `mvp/m3-proxy-reconciliation` (base: M7 branch) | pending | see PR | local suite pass; CI and review pending |
 | M4 Graceful shutdown | pending | — | — | — | — |
 | M5b Controller/CLI configuration | pending | — | — | — | — |
 | M6 Application reachability | pending | — | — | — | — |
@@ -90,8 +90,7 @@ None yet.
 
 ## Next implementation task
 
-Finish M7 (CI + review), then M3 (stacked on M7): startup and periodic
-proxy reconciliation, skip invalid routes instead of failing the whole
-sync, drift repair, bounded sync lock, sync status reporting, recovery
-after proxy recreation, removal of the production test hook in
-`proxy_apply.go`.
+Finish M3 (CI + review), then M4 (stacked on M3): signal-aware controller
+lifecycle (`signal.NotifyContext`), `http.Server.Shutdown` with a bounded
+drain, cancel the proxy syncer base context, bounded cleanup for
+in-flight deploys, regression tests for interrupted operations.

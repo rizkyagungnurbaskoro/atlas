@@ -99,11 +99,11 @@ of this:
 |---|---|---|
 | `502 Bad Gateway` for one app | App stopped, crashing, or deleted | `atlas apps inspect <app>` / `docker ps -a`; `atlas apps start <app>` or check `atlas apps logs <app>` |
 | `502` right after an app restarted | DNS answer still cached (up to 10s), or app not listening yet | Wait a few seconds and retry |
-| `404` for an app hostname | Proxy routes are older than the app (sync failed or never ran) | Run any lifecycle command for the app (for example `atlas apps restart <app>`) to resync routes |
+| `404` for an app hostname | Proxy routes are older than the app, or the app was skipped | Check `GET /proxy/status` (see [reconciliation.md](reconciliation.md)); routes reconcile within about 30s |
 | Proxy not running after reboot | Docker not started at boot, or a pre-upgrade proxy with the old policy and static upstreams | Start Docker; run `atlas init`; check `docker logs atlas-proxy` for `host not found in upstream` (old config): start the missing app so the proxy can start (a sync cannot run while the proxy is down) |
 | App keeps restarting | The app's process exits | `atlas apps logs <app>`; stop it with `atlas apps stop <app>` to stop the loop |
 
-After a daemon restart, Atlas does not resync proxy routes by itself.
-If an app was removed outside Atlas, its route stays (returning `502`)
-until the next Atlas operation triggers a sync. Automatic
-reconciliation is planned for milestone M3.
+After a daemon restart, the controller reconciles proxy routes on its
+own: at startup and then every 30 seconds (see
+[reconciliation.md](reconciliation.md)). An app removed outside Atlas
+loses its route within about 30 seconds.

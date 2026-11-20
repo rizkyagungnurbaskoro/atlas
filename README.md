@@ -104,6 +104,11 @@ Once enabled, a refused daemon or a missing prerequisite fails the
 test; it does not skip. Never export these variables in your shell
 profile.
 
+## Security
+
+The Controller listens on `127.0.0.1:9000` without authentication. It rejects requests with non-local `Host` headers, browser `Origin`/`Sec-Fetch-Site` headers, or non-JSON request bodies to block CSRF and DNS rebinding.
+These checks are not authentication. See [docs/security.md](docs/security.md) for the threat model and residual risks.
+
 ## Documentation
 
 Detailed planning and engineering notes are available in the `docs/` directory.

@@ -156,6 +156,90 @@ Use the same `ATLAS_PROXY_ADDR` for later `atlas init` and
 `atlas apps deploy` runs. To go back, repeat the procedure with the old
 address (or with the variable unset for `127.0.0.1:8080`).
 
+## Application readiness
+
+Since M8 ([ADR-0008](adr/0008-readiness.md)), deploy, start and restart
+check whether the application actually serves after Docker starts it.
+The check only reads: it inspects the container and sends one HTTP
+request from `atlas-proxy` to the app's `atlas-network` address with a
+fixed `nc` command. It never stops, removes or recreates anything, and
+a not-ready app is still deployed (`success` event, HTTP 201, CLI exit
+code 0) — the result is a report, not a gate.
+
+An app is **ready** when it is running, has not restarted during the
+check, has been up for at least 3 seconds, and either its Docker health
+check reports `healthy` or the HTTP probe got a response (any HTTP
+status without `readiness.path`; 2xx or 3xx with it). Redirects are not
+followed.
+
+| `readiness` | `readiness_reason` | Meaning |
+|---|---|---|
+| `ready` | (empty) | Running, stable, answered HTTP or reports healthy |
+| `not_ready` | `exited` | The container exited; the message includes the exit code |
+| `not_ready` | `oom_killed` | The process was killed for exceeding `memory_mb` |
+| `not_ready` | `restarting` | Docker restarted it during the check (crash loop) |
+| `not_ready` | `unhealthy` | The image's Docker health check reports unhealthy |
+| `not_ready` | `timeout` | The probe ran but got no HTTP response before the timeout |
+| `not_ready` | `http_status` | `readiness.path` kept answering 4xx/5xx; the message includes the status |
+| `unknown` | `proxy_unavailable` | `atlas-proxy` is missing, not labeled `atlas.proxy=true`, or stopped (run `atlas init`) |
+| `unknown` | `probe_unavailable` | `nc` is not available in the proxy image |
+| `unknown` | `invalid_route_metadata` | The app's route labels are invalid or its port is not exposed |
+| `unknown` | `not_on_network` | The app has no usable `atlas-network` address |
+| `unknown` | `docker_unavailable` | The Docker Engine did not answer |
+| `unknown` | `canceled` | The request was canceled or the container was removed during the check |
+
+`not_ready` is only reported with positive evidence. A crash is still
+detected when the probe cannot run (for example while the proxy is
+down).
+
+Timeouts: deploys wait up to 30 seconds by default
+(`readiness.timeout_seconds`, 1-120; values below 4 are raised to 4 so
+the stability window fits), inside the 5-minute deploy budget. Start
+and restart wait up to 10 seconds with the default probe on the app's
+route port. Readiness runs before the proxy sync, so a not-ready app's
+route is synchronized up to the timeout later (or by the periodic
+reconcile).
+
+Spec example:
+
+```json
+{
+  "name": "web",
+  "image": "nginx:stable-alpine",
+  "host_port": 8082,
+  "container_port": 80,
+  "memory_mb": 256,
+  "cpus": 0.5,
+  "readiness": {
+    "path": "/healthz",
+    "timeout_seconds": 60
+  }
+}
+```
+
+`readiness.path` must start with `/` and use at most 256 URL path or
+query characters (no spaces, control characters or `#`). Omit
+`readiness` to accept any HTTP response on `/` within 30 seconds.
+
+Output: the deploy stream prints `[READINESS]` progress lines (a
+heartbeat at most every 10 seconds), then `Readiness:` in the result.
+For `not_ready` or `unknown` the CLI adds a warning line such as
+`Warning: application is not ready (exited); check: atlas apps logs web`.
+`atlas apps start|restart` print `Readiness:` the same way, and
+`atlas apps inspect` shows `Restarts:` and, when the image defines a
+health check, `Health:`.
+
+Debugging a not-ready app:
+
+1. `atlas apps logs <app>` — why the process exited or what it logged.
+2. `atlas apps inspect <app>` — `State`, `Restarts`, `Health`.
+3. `timeout`: check that the app listens on `container_port` on all
+   interfaces (`0.0.0.0`), not only on `127.0.0.1` inside the container.
+4. `http_status`: request the path yourself through the proxy, e.g.
+   `curl -i http://<app>.localhost:8080/healthz`.
+5. `unknown`: check `atlas-proxy` (`docker ps`, `atlas init`) and the
+   controller log, which records the detailed cause.
+
 ## Upgrading an existing installation
 
 1. Update Atlas and run `atlas init` again. If `atlas-proxy` already
@@ -269,6 +353,7 @@ for example `ATLAS_CONTROLLER_URL=http://127.0.0.1:19000`.
 | `404` for an app hostname | Proxy routes are older than the app, or the app was skipped | Check `GET /proxy/status` (see [reconciliation.md](reconciliation.md)); routes reconcile within about 30s |
 | Proxy not running after reboot | Docker not started at boot, or a pre-upgrade proxy with the old policy and static upstreams | Start Docker; run `atlas init`; check `docker logs atlas-proxy` for `host not found in upstream` (old config): start the missing app so the proxy can start (a sync cannot run while the proxy is down) |
 | App keeps restarting | The app's process exits | `atlas apps logs <app>`; stop it with `atlas apps stop <app>` to stop the loop |
+| Deploy prints `Readiness:    not_ready` or `unknown` | The app crashed, does not answer HTTP, or the check could not run | See [Application readiness](#application-readiness) |
 | `atlas init`: `proxy port binding mismatch: expected …, got …` | `ATLAS_PROXY_ADDR` differs from the existing proxy's binding | Unset it or set it to the "got" address, or follow [Changing the proxy address](#changing-the-proxy-address) |
 | `atlas init`: `not labeled atlas.proxy=true` | A container named `atlas-proxy` that Atlas did not create | Rename or remove that container yourself after checking what it is; Atlas never touches it |
 | `404` for every app after changing `ATLAS_BASE_DOMAIN` | Apps carry the old hostname label | Redeploy them, or restore the old value (see [Changing the base domain](#changing-the-base-domain)) |

@@ -71,7 +71,7 @@ Use merge commits (not squash), so the stacked branches keep their SHAs.
 | M4 Graceful shutdown | review fixes applied; awaiting owner merge (after #9, #10, #11) | `mvp/m4-graceful-shutdown` (base: M3 branch) | [#12](https://github.com/rizkyagungnurbaskoro/atlas/pull/12) | `98c3ba3` `3c31db6` + review fixes | local suite pass; CI standard + integration pass (18/18 shared); reviewer: approve (P3 only; F1, F3, F4, F5 applied) |
 | M5b Controller/CLI configuration | review fixes applied; awaiting owner merge (after #9-#12) and owner decision on ADR-0006 deviations | `mvp/m5b-configuration` (base: M4 branch) | [#13](https://github.com/rizkyagungnurbaskoro/atlas/pull/13) | `77ad146` `df2ae2c` `834b2c0` `cb3bd8f` + review fixes | local suite pass; CI standard + integration pass (18/18 shared); reviewer: approve with minor changes (P3 only; all four applied) |
 | M6 Application reachability (loopback-only scope) | review fixes applied; awaiting owner merge (after #9-#13) and owner decisions (non-loopback opt-in blocked) | `mvp/m6-app-reachability` (base: M5b branch) | [#14](https://github.com/rizkyagungnurbaskoro/atlas/pull/14) | `7adbb35` `4391fb1` `cebe970` `b081dbe` `054397c` `0310699` + review fixes | local suite pass; CI standard + integration pass (19/19 shared); reviewer: approve with minor changes (P3-1..P3-5 applied) |
-| M8 Readiness | pending | — | — | — | — |
+| M8 Readiness | in review | `mvp/m8-readiness` (base: M6 branch) | pending | see PR | local suite pass; CI and review pending |
 | M9 Redeploy & rollback | pending | — | — | — | — |
 | M10 Packaging & install | pending | — | — | — | — |
 | M11 Docs & end-to-end validation | pending | — | — | — | — |
@@ -100,13 +100,21 @@ None yet.
   `URL:` line and `base_domain` log line; `atlas init` refuses proxy
   binding changes (manual documented procedure; `--recreate-proxy`
   deferred to M10); proxy validation now requires `atlas.proxy=true`.
+- M8 readiness choices (ADR-0008, "Owner decisions"): not-ready deploys
+  still report success in M8; the M9 policy for `unknown` is open;
+  optional spec field `readiness {path, timeout_seconds}` (default 30s,
+  max 120s); start/restart wait up to 10s (at least 3s) and the CLI
+  lifecycle timeout is 4m; the probe relies on busybox `nc` in the
+  unpinned `nginx:stable-alpine` (verified by CI integration tests,
+  degrades to `unknown`); `--require-ready` deferred to M9.
 - Optional: making `ATLAS_API_TOKEN` mandatory (follow-up to M5a).
 - Optional: migrating or removing the unlabeled development volume
   `atlas-persist-test-data` (see `docs/volumes.md`).
 
 ## Next implementation task
 
-Finish M6 (CI + review), then M8 (stacked on M6): application readiness —
-after deploy/start/restart, verify the app is reachable through the proxy
-(`appaddr.AppURL`, Host-header probe) with a bounded wait, report the
-result additively, and keep the proxy 404-for-unknown-host invariant.
+Finish M8 (CI + review), then M9 (stacked on M8): redeploy and rollback —
+ADR and state machine first. Start the new version alongside the old,
+gate on `WaitForReady`, switch the proxy only when ready, keep the old
+version until success, never delete persistent data, and roll back by
+keeping the old container when the new one is not ready.

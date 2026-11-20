@@ -141,6 +141,7 @@ Detailed planning and engineering notes are available in the `docs/` directory.
 - [Roadmap](docs/05-roadmap.md)
 - [Runtime behavior after restarts](docs/runtime.md) (restart policy, log rotation, upgrade steps; [ADR-0002](docs/adr/0002-reboot-safe-runtime.md))
 - [Proxy reconciliation](docs/reconciliation.md) (desired vs observed routes, `GET /proxy/status`, skipped containers; [ADR-0004](docs/adr/0004-proxy-reconciliation.md))
+- [Application readiness](docs/runtime.md#application-readiness) (`readiness` spec field, statuses and reasons; [ADR-0008](docs/adr/0008-readiness.md))
 
 *Documentation links will become active as the corresponding files are created.*
 

@@ -16,7 +16,8 @@ import (
 
 // deployApp deploys an application using a JSON file.
 // deployTimeout bounds a streaming deployment. The controller allows the
-// deploy itself up to 5 minutes, then may wait 10s for the proxy-sync lock
+// deploy itself, including the readiness check (at most 120s plus 5s
+// slack), up to 5 minutes, then may wait 10s for the proxy-sync lock
 // and run up to two 60s sync attempts before the final event, so the CLI
 // waits longer than that worst case (about 7m10s).
 const deployTimeout = 8 * time.Minute

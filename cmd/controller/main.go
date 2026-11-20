@@ -602,13 +602,9 @@ func main() {
 	}
 	defer manager.Close()
 
-	server := &http.Server{
-		Addr:              "127.0.0.1:9000",
-		Handler:           newRouter(manager),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
+	server := newServer(manager)
 
-	log.Println("Atlas Controller listening on 127.0.0.1:9000")
+	log.Printf("Atlas Controller listening on %s", server.Addr)
 
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)

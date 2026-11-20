@@ -208,6 +208,9 @@ func (m *Manager) createProxyWithOptions(
 				ReadOnly: true,
 			},
 		},
+		// Survive crashes and daemon/host restarts; bound log growth.
+		RestartPolicy: runtimeRestartPolicy(),
+		LogConfig:     runtimeLogConfig(),
 	}
 
 	result, err := m.client.ContainerCreate(

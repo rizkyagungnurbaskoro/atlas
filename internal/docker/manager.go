@@ -501,6 +501,10 @@ func (m *Manager) DeployFromSpecWithProgress(
 			Memory:   spec.MemoryMB * 1024 * 1024,
 			NanoCPUs: int64(spec.CPUs * 1_000_000_000),
 		},
+
+		// Survive crashes and daemon/host restarts; bound log growth.
+		RestartPolicy: runtimeRestartPolicy(),
+		LogConfig:     runtimeLogConfig(),
 	}
 
 	reportProgress(

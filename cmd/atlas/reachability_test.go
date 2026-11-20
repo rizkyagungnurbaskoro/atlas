@@ -112,6 +112,9 @@ func TestDeployValidReachabilitySucceeds(t *testing.T) {
 // with a different error.
 func TestInitInvalidProxyAddrFailsBeforeDocker(t *testing.T) {
 	t.Setenv("DOCKER_HOST", "unix:///nonexistent/atlas-test-docker.sock")
+	// DOCKER_CONTEXT takes precedence over DOCKER_HOST; clear it so a
+	// regression can never reach a real daemon.
+	t.Setenv("DOCKER_CONTEXT", "")
 	t.Setenv("ATLAS_HOME", t.TempDir())
 
 	for _, value := range []string{"0.0.0.0:8080", "192.168.1.10:8080", "", "127.0.0.1:0"} {

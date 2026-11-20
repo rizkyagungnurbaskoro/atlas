@@ -79,6 +79,21 @@ func (m *mockInitializationManager) StartAtlasProxy(
 	return nil
 }
 
+func (m *mockInitializationManager) EnsureAtlasProxyRestartPolicy(
+	ctx context.Context,
+) error {
+	m.record("restart-policy")
+	if err := m.failure("restart-policy"); err != nil {
+		return err
+	}
+
+	if !m.status.Exists {
+		return fmt.Errorf("proxy does not exist")
+	}
+
+	return nil
+}
+
 func (m *mockInitializationManager) ValidateRunningProxy(
 	ctx context.Context,
 ) error {
@@ -121,6 +136,7 @@ func TestInitializeInfrastructureScenarios(t *testing.T) {
 				"network",
 				"inspect",
 				"start",
+				"restart-policy",
 				"validate",
 				"readiness",
 			},
@@ -135,6 +151,7 @@ func TestInitializeInfrastructureScenarios(t *testing.T) {
 				"inspect",
 				"create",
 				"start",
+				"restart-policy",
 				"validate",
 				"readiness",
 			},
@@ -150,6 +167,7 @@ func TestInitializeInfrastructureScenarios(t *testing.T) {
 				"network",
 				"inspect",
 				"start",
+				"restart-policy",
 				"validate",
 				"readiness",
 			},
@@ -236,6 +254,19 @@ func TestInitializeInfrastructureFailures(t *testing.T) {
 			},
 		},
 		{
+			name: "proxy restart-policy failure",
+			initialStatus: atlasdocker.ProxyStatus{
+				Exists: true,
+			},
+			failAt: "restart-policy",
+			expectedCalls: []string{
+				"network",
+				"inspect",
+				"start",
+				"restart-policy",
+			},
+		},
+		{
 			name: "Nginx validation failure",
 			initialStatus: atlasdocker.ProxyStatus{
 				Exists: true,
@@ -245,6 +276,7 @@ func TestInitializeInfrastructureFailures(t *testing.T) {
 				"network",
 				"inspect",
 				"start",
+				"restart-policy",
 				"validate",
 			},
 		},
@@ -258,6 +290,7 @@ func TestInitializeInfrastructureFailures(t *testing.T) {
 				"network",
 				"inspect",
 				"start",
+				"restart-policy",
 				"validate",
 				"readiness",
 			},

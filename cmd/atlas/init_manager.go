@@ -28,6 +28,8 @@ type initializationManager interface {
 		configPath string,
 	) error
 
+	EnsureAtlasProxyRestartPolicy(ctx context.Context) error
+
 	ValidateRunningProxy(ctx context.Context) error
 }
 

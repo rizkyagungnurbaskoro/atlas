@@ -78,6 +78,15 @@ func initializeInfrastructure(
 	fmt.Println("✓ Atlas proxy configuration is valid")
 	fmt.Println("✓ Atlas proxy is running")
 
+	// Upgrade proxies created before restart policies were applied.
+	// Runs after StartAtlasProxy validated the container, so only a
+	// verified Atlas proxy is ever updated.
+	if err := manager.EnsureAtlasProxyRestartPolicy(ctx); err != nil {
+		return fmt.Errorf("ensure Atlas proxy restart-policy: %w", err)
+	}
+
+	fmt.Println("✓ Atlas proxy restart policy is unless-stopped")
+
 	if err := manager.ValidateRunningProxy(ctx); err != nil {
 		return fmt.Errorf("Atlas proxy health check failed: %w", err)
 	}

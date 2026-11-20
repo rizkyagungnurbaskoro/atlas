@@ -1,0 +1,101 @@
+# Atlas runtime behavior after restarts
+
+This guide explains what happens to Atlas apps and the `atlas-proxy`
+when a container crashes, the Docker daemon restarts, or the host
+reboots. The design and its tradeoffs are in
+[ADR-0002](adr/0002-reboot-safe-runtime.md).
+
+## Summary
+
+| Event | Apps | `atlas-proxy` | Routes |
+|---|---|---|---|
+| App process exits or crashes | Restarted by Docker (back-off starts at 100ms) | Unaffected | Nginx finds the app again at its new IP within 10s |
+| Docker daemon restart / host reboot | Running apps come back | Comes back | The last active `atlas-routes.conf` is reused |
+| `atlas apps stop <app>` then daemon restart | Stays stopped | Comes back | Requests for the stopped app return `502` |
+| Routed app deleted outside Atlas | Gone | Starts normally | That hostname returns `502` until the next proxy sync |
+
+Host reboots are only covered if the Docker service itself starts at
+boot. Docker Desktop and Colima start only when you open them (or
+enable "start at login").
+
+## Restart policy
+
+Atlas creates app containers and `atlas-proxy` with the Docker restart
+policy `unless-stopped`:
+
+- Docker restarts the container whenever its main process exits, with
+  any exit code, and after a daemon restart.
+- A container stopped intentionally (`atlas apps stop <app>`, which uses
+  `docker stop`) stays stopped, including across daemon restarts and
+  reboots. Start it again with `atlas apps start <app>`.
+- A container that keeps crashing is restarted with an increasing delay
+  and shows as `Restarting` in `docker ps`. Check its logs with
+  `atlas apps logs <app>`.
+
+Check a container's policy (read-only):
+
+```bash
+docker inspect --format '{{.HostConfig.RestartPolicy.Name}} restarts={{.RestartCount}}' <app>
+```
+
+## Log rotation
+
+New app containers and a newly created `atlas-proxy` use the `json-file`
+log driver with `max-size=10m` and `max-file=3`, so each container keeps
+at most about 30 MB of logs. Older lines are discarded. `atlas apps logs` and
+`docker logs` only show what is still retained.
+
+## Routing when an app is down
+
+Each generated Nginx server block resolves its app at request time
+through Docker's embedded DNS (`resolver 127.0.0.11 valid=10s`). Because
+of this:
+
+- The proxy starts and reloads even if a routed app is stopped or
+  missing.
+- A request for a stopped or missing app returns `502 Bad Gateway`
+  (after at most 5s if DNS does not answer). Other apps keep working.
+- `nginx -t` no longer reports unresolvable app names. A missing app is
+  a runtime `502`, not a configuration error. App names, hostnames, and
+  ports are still validated before Atlas writes any configuration.
+
+## Upgrading an existing installation
+
+1. Update Atlas and run `atlas init` again. If `atlas-proxy` already
+   exists, init validates it, then sets its restart policy to
+   `unless-stopped` in place (`docker update`). It does not restart or
+   recreate the proxy. Running init again changes nothing.
+2. The proxy's routes file switches to the new format on the next proxy
+   sync, which runs after any `atlas apps deploy`, `start`, `stop`,
+   `restart`, or `delete`. Until then, the proxy keeps the old static
+   upstreams and fails to restart if a routed app is down.
+3. Apps deployed before this change are not modified automatically.
+   Optionally, enable restarts for each one yourself:
+
+   ```bash
+   docker update --restart unless-stopped <app>
+   ```
+
+   Only run this on Atlas apps (`docker inspect --format '{{index .Config.Labels "atlas.managed"}}' <app>`
+   prints `true`).
+4. Docker cannot change the log configuration of an existing container.
+   Pre-upgrade apps and a pre-upgrade `atlas-proxy` keep their old,
+   unrotated logs until they are recreated: `atlas apps delete <app> --yes` then
+   `atlas apps deploy --file <path>` for an app. Recreating `atlas-proxy` means removing it,
+   which needs explicit owner approval. Named volumes survive an app
+   redeploy (see [volumes.md](volumes.md)).
+
+## Troubleshooting
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| `502 Bad Gateway` for one app | App stopped, crashing, or deleted | `atlas apps inspect <app>` / `docker ps -a`; `atlas apps start <app>` or check `atlas apps logs <app>` |
+| `502` right after an app restarted | DNS answer still cached (up to 10s), or app not listening yet | Wait a few seconds and retry |
+| `404` for an app hostname | Proxy routes are older than the app (sync failed or never ran) | Run any lifecycle command for the app (for example `atlas apps restart <app>`) to resync routes |
+| Proxy not running after reboot | Docker not started at boot, or a pre-upgrade proxy with the old policy and static upstreams | Start Docker; run `atlas init`; check `docker logs atlas-proxy` for `host not found in upstream` (old config): start the missing app or trigger a sync |
+| App keeps restarting | The app's process exits | `atlas apps logs <app>`; stop it with `atlas apps stop <app>` to stop the loop |
+
+After a daemon restart, Atlas does not resync proxy routes by itself.
+If an app was removed outside Atlas, its route stays (returning `502`)
+until the next Atlas operation triggers a sync. Automatic
+reconciliation is planned for milestone M3.

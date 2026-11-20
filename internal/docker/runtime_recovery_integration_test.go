@@ -187,8 +187,12 @@ func TestRuntimeAppCrashRecoveryIntegration(t *testing.T) {
 		if c.State == nil {
 			return false, "no state"
 		}
-		return c.RestartCount >= before.RestartCount+1 && c.State.Running,
-			fmt.Sprintf("RestartCount=%d Running=%t Status=%s", c.RestartCount, c.State.Running, c.State.Status)
+		// Docker sets Running=true while a container waits in restart
+		// back-off, so require the running state without Restarting.
+		return c.RestartCount >= before.RestartCount+1 &&
+				c.State.Status == container.StateRunning && !c.State.Restarting,
+			fmt.Sprintf("RestartCount=%d Running=%t Restarting=%t Status=%s",
+				c.RestartCount, c.State.Running, c.State.Restarting, c.State.Status)
 	})
 	if !ok {
 		t.Fatalf("%s was not restarted by its restart policy within 30s; last: %s", name, last)

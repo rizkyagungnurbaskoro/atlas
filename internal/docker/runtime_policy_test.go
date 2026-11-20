@@ -292,9 +292,16 @@ func TestEnsureAtlasProxyRestartPolicy(t *testing.T) {
 				}
 				var body struct {
 					RestartPolicy container.RestartPolicy
+					Memory        int64
+					NanoCpus      int64
+					CPUShares     int64
 				}
 				if err := json.Unmarshal(req.Body, &body); err != nil {
 					t.Fatalf("decode update body: %v", err)
+				}
+				if body.Memory != 0 || body.NanoCpus != 0 || body.CPUShares != 0 {
+					t.Errorf("update changes resource limits: Memory=%d NanoCpus=%d CPUShares=%d, want all 0 (unchanged)",
+						body.Memory, body.NanoCpus, body.CPUShares)
 				}
 				if body.RestartPolicy.Name != container.RestartPolicyUnlessStopped {
 					t.Errorf("update RestartPolicy = %+v, want unless-stopped", body.RestartPolicy)

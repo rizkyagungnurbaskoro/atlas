@@ -153,6 +153,11 @@ ExecStart=/usr/local/bin/atlas-controller
 TimeoutStopSec=90
 ```
 
+`User=atlas` needs access to the Docker socket (for example membership of
+the `docker` group), or the service fails when it connects to Docker.
+That access is equivalent to root on the host; see
+[security.md](security.md).
+
 An invalid value stops the service at startup with
 `configuration error: invalid ATLAS_CONTROLLER_ADDR: …` (or
 `… ATLAS_API_TOKEN …`) in the journal, before Docker is contacted. A

@@ -79,7 +79,7 @@ configurable, but only to loopback. The rules are in
 | Variable | Used by | Default | Accepted values |
 |---|---|---|---|
 | `ATLAS_CONTROLLER_ADDR` | Controller | `127.0.0.1:9000` | `host:port` with host exactly `127.0.0.1`, `[::1]` or `localhost` (normalized to `127.0.0.1`) and port `1`-`65535` |
-| `ATLAS_CONTROLLER_URL` | CLI | `http://127.0.0.1:9000` | `http://host:port` with host exactly `127.0.0.1`, `[::1]` or `localhost`, an explicit port, and no credentials, path, query or fragment |
+| `ATLAS_CONTROLLER_URL` | CLI | `http://127.0.0.1:9000` | `http://host:port` with host exactly `127.0.0.1`, `[::1]` or `localhost`, an explicit port, and no credentials, path, query or fragment (`localhost` is normalized to `127.0.0.1`) |
 
 - **Fail closed.** A set but invalid value, including an empty one, is
   an error; neither side falls back to the default. The Controller exits

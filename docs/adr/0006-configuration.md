@@ -83,10 +83,11 @@ set, behaviour must be exactly as before.
    `[::1]` or `localhost`, an explicit canonical port, and no
    credentials, path (other than `/`), query or fragment; `https` is
    refused because the Controller serves plain HTTP. It is normalized to
-   `http://host:port` with a lowercase host and no trailing slash. As
-   defence in depth, `newControllerRequest` refuses to build a request
-   that would carry the token to anything but an `http` URL with a
-   loopback host (`refusing to send API token to non-loopback controller
+   `http://host:port` with a lowercase host, `localhost` replaced by
+   `127.0.0.1` (so the token never depends on name resolution) and no
+   trailing slash. As defence in depth, `newControllerRequest` refuses to
+   build a request that would carry the token to anything but an `http`
+   URL whose host is the literal `127.0.0.1` or `::1` (`refusing to send API token to non-loopback controller
    URL`).
 4. **Precedence.** Environment variable, else the default
    (`127.0.0.1:9000`, `http://127.0.0.1:9000`). A set but invalid value,

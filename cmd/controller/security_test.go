@@ -477,7 +477,7 @@ func TestSecurityNewHandlerNilManagerServesHealth(t *testing.T) {
 // its own server, so reviewers must keep main calling newServer.
 func TestSecurityServerIsHardenedAndLoopback(t *testing.T) {
 	manager := &recordingManager{}
-	server := newServer(manager, authDisabled(), newProxySyncer(context.Background(), manager))
+	server := newServer(defaultListenAddr(), manager, authDisabled(), newProxySyncer(context.Background(), manager))
 
 	if server.Addr != "127.0.0.1:9000" {
 		t.Fatalf("server.Addr = %q, want loopback 127.0.0.1:9000", server.Addr)

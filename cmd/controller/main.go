@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rizkyagungnurbaskoro/atlas/internal/apiauth"
+	"github.com/rizkyagungnurbaskoro/atlas/internal/controladdr"
 	atlasdocker "github.com/rizkyagungnurbaskoro/atlas/internal/docker"
 )
 
@@ -578,20 +579,64 @@ func main() {
 	}
 }
 
-// run starts the Controller and blocks until it has shut down. It returns
-// errors instead of exiting so deferred cleanup always runs.
-func run() error {
-	// Load the API token before touching Docker so a bad token fails fast.
-	// The error and log text never include the token or its length.
-	auth, err := loadAuthConfig(os.LookupEnv)
+// controllerConfig is the Controller's startup configuration, loaded from
+// the environment before Docker is touched.
+type controllerConfig struct {
+	auth        authConfig
+	addr        listenAddr
+	addrFromEnv bool
+}
+
+// loadControllerConfig reads the API token and then the listen address
+// through lookup (normally os.LookupEnv), so a bad token is reported
+// first. Errors never contain the token or the configured address.
+func loadControllerConfig(lookup func(string) (string, bool)) (controllerConfig, error) {
+	auth, err := loadAuthConfig(lookup)
 	if err != nil {
-		return fmt.Errorf("configuration error: %w", err)
+		return controllerConfig{}, err
 	}
-	if auth.enabled {
+
+	addr, fromEnv, err := loadListenAddr(lookup)
+	if err != nil {
+		return controllerConfig{}, err
+	}
+
+	return controllerConfig{auth: auth, addr: addr, addrFromEnv: fromEnv}, nil
+}
+
+// logControllerConfig logs the effective configuration once at startup.
+// It never logs the token or its length.
+func logControllerConfig(cfg controllerConfig) {
+	source := "default"
+	if cfg.addrFromEnv {
+		source = controladdr.EnvAddr
+	}
+
+	authState := "disabled"
+	if cfg.auth.enabled {
+		authState = "enabled"
+	}
+
+	log.Printf("configuration: listen=%s (source=%s) auth=%s", cfg.addr, source, authState)
+
+	if cfg.auth.enabled {
 		log.Printf("API authentication enabled")
 	} else {
 		log.Printf("WARNING: API authentication disabled: %s is not set; any local process can use the controller", apiauth.EnvToken)
 	}
+}
+
+// run starts the Controller and blocks until it has shut down. It returns
+// errors instead of exiting so deferred cleanup always runs.
+func run() error {
+	// Load the configuration before touching Docker so a bad token or
+	// listen address fails fast. The error and log text never include the
+	// token or its length.
+	cfg, err := loadControllerConfig(os.LookupEnv)
+	if err != nil {
+		return fmt.Errorf("configuration error: %w", err)
+	}
+	logControllerConfig(cfg)
 
 	manager, err := atlasdocker.NewManager()
 	if err != nil {
@@ -616,14 +661,14 @@ func run() error {
 	defer stopSync()
 
 	syncer := newProxySyncer(syncCtx, manager)
-	server := newServer(manager, auth, syncer)
+	server := newServer(cfg.addr, manager, cfg.auth, syncer)
 
 	ln, err := net.Listen("tcp", server.Addr)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", server.Addr, err)
 	}
 
-	log.Printf("Atlas Controller listening on %s", server.Addr)
+	log.Printf("Atlas Controller listening on %s", ln.Addr())
 
 	return runServer(ctx, ln, server, syncer, stopSync, defaultShutdownTimeouts())
 }

@@ -143,7 +143,7 @@ func startRunServer(t *testing.T, manager AppManager, timeouts shutdownTimeouts,
 	}
 
 	ctx, shutdown := context.WithCancel(context.Background())
-	server := newServer(manager, authDisabled(), syncer)
+	server := newServer(defaultListenAddr(), manager, authDisabled(), syncer)
 
 	rs := &runningServer{
 		url:      "http://" + inner.Addr().String(),
@@ -558,7 +558,7 @@ func TestRunServerServeErrorStopsSyncer(t *testing.T) {
 	// ctx is never canceled: only the serve error ends runServer.
 	done := make(chan error, 1)
 	go func() {
-		done <- runServer(context.Background(), ln, newServer(f, authDisabled(), syncer), syncer, stopSync, gracefulTimeouts)
+		done <- runServer(context.Background(), ln, newServer(defaultListenAddr(), f, authDisabled(), syncer), syncer, stopSync, gracefulTimeouts)
 	}()
 
 	select {
@@ -580,7 +580,7 @@ func TestRunServerServeErrorStopsSyncer(t *testing.T) {
 
 func TestNewServerTimeouts(t *testing.T) {
 	m := &recordingManager{}
-	server := newServer(m, authDisabled(), newProxySyncer(context.Background(), m))
+	server := newServer(defaultListenAddr(), m, authDisabled(), newProxySyncer(context.Background(), m))
 
 	if server.Addr != "127.0.0.1:9000" {
 		t.Errorf("Addr = %q, want loopback 127.0.0.1:9000", server.Addr)
@@ -629,7 +629,7 @@ func TestRunServerContextCanceledBeforeServe(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- runServer(ctx, ln, newServer(f, authDisabled(), syncer), syncer, stopSync, gracefulTimeouts)
+		done <- runServer(ctx, ln, newServer(defaultListenAddr(), f, authDisabled(), syncer), syncer, stopSync, gracefulTimeouts)
 	}()
 
 	select {

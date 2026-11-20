@@ -12,13 +12,43 @@ import (
 	"time"
 
 	"github.com/rizkyagungnurbaskoro/atlas/internal/apiauth"
+	"github.com/rizkyagungnurbaskoro/atlas/internal/controladdr"
 )
 
-// controllerAddr is the Controller's listen address. It must remain a
-// loopback address: the request checks below are a browser defence, and
-// the API token is a single shared secret, not a substitute for network
-// isolation.
-const controllerAddr = "127.0.0.1:9000"
+// listenAddr is the Controller's validated listen address. It is always a
+// loopback address (127.0.0.1 or [::1]): the request checks below are a
+// browser defence, and the API token is a single shared secret, not a
+// substitute for network isolation.
+//
+// Build it only with loadListenAddr or defaultListenAddr: the zero value
+// makes newServer panic, so a forgotten configuration cannot silently
+// bind an unchecked address.
+type listenAddr struct {
+	addr string
+}
+
+// defaultListenAddr is the address used when ATLAS_CONTROLLER_ADDR is
+// unset.
+func defaultListenAddr() listenAddr {
+	return listenAddr{addr: controladdr.DefaultAddr}
+}
+
+// loadListenAddr reads ATLAS_CONTROLLER_ADDR through lookup (normally
+// os.LookupEnv). fromEnv reports whether the variable was set. Its error
+// never contains the configured value.
+func loadListenAddr(lookup func(string) (string, bool)) (addr listenAddr, fromEnv bool, err error) {
+	value, fromEnv, err := controladdr.LoadListenAddr(lookup)
+	if err != nil {
+		return listenAddr{}, false, err
+	}
+
+	return listenAddr{addr: value}, fromEnv, nil
+}
+
+// String returns the address in host:port form.
+func (a listenAddr) String() string {
+	return a.addr
+}
 
 // authConfig is the Controller's API token configuration. Build it only
 // with newAuthConfig, loadAuthConfig or authDisabled: the zero value is not
@@ -75,9 +105,16 @@ func (a authConfig) matches(token string) bool {
 //
 // syncer is the proxy syncer main runs in the background; handlers
 // trigger it after application changes.
-func newServer(manager AppManager, auth authConfig, syncer *proxySyncer) *http.Server {
+//
+// It panics on a listenAddr not built by loadListenAddr or
+// defaultListenAddr; that is a programming error caught at startup.
+func newServer(addr listenAddr, manager AppManager, auth authConfig, syncer *proxySyncer) *http.Server {
+	if addr.addr == "" {
+		panic("controller: listenAddr must come from loadListenAddr or defaultListenAddr")
+	}
+
 	return &http.Server{
-		Addr:              controllerAddr,
+		Addr:              addr.addr,
 		Handler:           newHandlerWithSyncer(manager, auth, syncer),
 		ReadHeaderTimeout: 5 * time.Second,
 		// IdleTimeout closes idle keep-alive connections. There is no

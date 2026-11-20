@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/containerd/errdefs"
 )
 
 // Deployment identity tests (M7) run DeployFromSpecWithProgress against
@@ -51,6 +53,13 @@ type identityEngine struct {
 	// cancelOnCreate, when set, is called after the create is stored;
 	// the handler then holds the response until the client gives up.
 	cancelOnCreate context.CancelFunc
+	// cleanupInspectStatus, when non-zero, fails every container inspect
+	// made after a create request (the post-failure ownership check).
+	cleanupInspectStatus int
+	// removeStatus, when non-zero, fails every container DELETE. A 404
+	// models a container removed concurrently: it is dropped from the
+	// store before answering.
+	removeStatus int
 
 	networkExists bool
 	networkDriver string
@@ -117,7 +126,12 @@ func (e *identityEngine) handle(w http.ResponseWriter, r *http.Request, path str
 		ref := strings.TrimSuffix(strings.TrimPrefix(path, "/containers/"), "/json")
 		e.mu.Lock()
 		c, ok := e.byIDOrName(ref)
+		afterCreate := len(e.createLabels) > 0
 		e.mu.Unlock()
+		if afterCreate && e.cleanupInspectStatus != 0 {
+			writeEngineError(w, e.cleanupInspectStatus)
+			return true
+		}
 		if !ok {
 			writeEngineError(w, http.StatusNotFound)
 			return true
@@ -150,8 +164,16 @@ func (e *identityEngine) handle(w http.ResponseWriter, r *http.Request, path str
 			writeEngineError(w, http.StatusNotFound)
 			return true
 		}
-		delete(e.containers, c.Name)
-		w.WriteHeader(http.StatusNoContent)
+		switch e.removeStatus {
+		case 0:
+			delete(e.containers, c.Name)
+			w.WriteHeader(http.StatusNoContent)
+		case http.StatusNotFound:
+			delete(e.containers, c.Name)
+			writeEngineError(w, http.StatusNotFound)
+		default:
+			writeEngineError(w, e.removeStatus)
+		}
 
 	case r.Method == http.MethodGet && path == "/networks/"+atlasNetworkName:
 		e.mu.Lock()
@@ -369,16 +391,24 @@ func TestDeployCreateFailureCleanup(t *testing.T) {
 	beforeCreate := []string{reqContainerInspect, reqImageInspect, reqNetworkInspect, reqContainerCreate}
 
 	tests := []struct {
-		name         string
-		mode         createMode
-		createStatus int
-		cancel       bool // cancel the deploy while create is in flight
+		name                 string
+		mode                 createMode
+		createStatus         int
+		cleanupInspectStatus int
+		removeStatus         int
+		cancel               bool // cancel the deploy while create is in flight
 
 		wantErr     string
 		wantErrIs   error
 		wantCleanup bool // ownership inspect by name after create
 		wantRemoved bool // the stored container was force-removed by ID
-		wantRemains bool // a container named name still exists afterwards
+		// wantDeleteTry: exactly one forced DELETE of the stored ID was
+		// attempted but did not succeed.
+		wantDeleteTry bool
+		// wantCleanupFailed: the error reports a cleanup failure, which
+		// must stay %v-formatted (not reachable via errors.Is/errdefs).
+		wantCleanupFailed bool
+		wantRemains       bool // a container named name still exists afterwards
 	}{
 		{
 			name:        "canceled create with matching nonce is removed by inspected id",
@@ -421,6 +451,49 @@ func TestDeployCreateFailureCleanup(t *testing.T) {
 			wantRemoved:  true,
 		},
 		{
+			name:                 "canceled create with failing cleanup inspect reports it unwrapped",
+			mode:                 createNormal,
+			cancel:               true,
+			cleanupInspectStatus: http.StatusInternalServerError,
+			wantErrIs:            context.Canceled,
+			wantCleanup:          true,
+			wantCleanupFailed:    true,
+			wantRemains:          true,
+		},
+		{
+			name:              "canceled create whose forced remove fails reports it unwrapped",
+			mode:              createNormal,
+			cancel:            true,
+			removeStatus:      http.StatusInternalServerError,
+			wantErrIs:         context.Canceled,
+			wantCleanup:       true,
+			wantDeleteTry:     true,
+			wantCleanupFailed: true,
+			wantRemains:       true,
+		},
+		{
+			name:          "server error whose forced remove fails reports it unwrapped",
+			mode:          createNormal,
+			createStatus:  http.StatusInternalServerError,
+			removeStatus:  http.StatusInternalServerError,
+			wantErr:       "create container: Error response from daemon",
+			wantCleanup:   true,
+			wantDeleteTry: true,
+			// The create error is itself a 500: it must stay reachable
+			// via errdefs.IsInternal.
+			wantCleanupFailed: true,
+			wantRemains:       true,
+		},
+		{
+			name:          "canceled create whose container vanished before remove is not a cleanup failure",
+			mode:          createNormal,
+			cancel:        true,
+			removeStatus:  http.StatusNotFound,
+			wantErrIs:     context.Canceled,
+			wantCleanup:   true,
+			wantDeleteTry: true,
+		},
+		{
 			name:        "create conflict maps to ErrConflict without cleanup",
 			mode:        createConflict,
 			wantErr:     "application cleanup-demo already exists",
@@ -434,6 +507,8 @@ func TestDeployCreateFailureCleanup(t *testing.T) {
 			store := newIdentityEngine(t)
 			store.createMode = tt.mode
 			store.createStatus = tt.createStatus
+			store.cleanupInspectStatus = tt.cleanupInspectStatus
+			store.removeStatus = tt.removeStatus
 			engine := &fakeEngine{handle: store.handle}
 			m := newFakeEngineManager(t, engine)
 
@@ -463,6 +538,22 @@ func TestDeployCreateFailureCleanup(t *testing.T) {
 			if !tt.wantRemoved && strings.Contains(err.Error(), "removed") {
 				t.Errorf("deploy error = %q claims a removal that must not happen", err)
 			}
+			if got := strings.Contains(err.Error(), "cleanup check failed"); got != tt.wantCleanupFailed {
+				t.Errorf("deploy error = %q, reports cleanup failure = %v, want %v", err, got, tt.wantCleanupFailed)
+			}
+			if tt.wantCleanupFailed {
+				// The cleanup error is context only; it must not change
+				// how callers classify the deploy error.
+				if errors.Is(err, ErrNotFound) {
+					t.Errorf("errors.Is(%v, ErrNotFound) = true, want false", err)
+				}
+				if tt.createStatus == 0 && errdefs.IsInternal(err) {
+					t.Errorf("errdefs.IsInternal(%v) = true; cleanup error must not be wrapped", err)
+				}
+				if tt.createStatus == http.StatusInternalServerError && !errdefs.IsInternal(err) {
+					t.Errorf("errdefs.IsInternal(%v) = false; original create error must stay wrapped", err)
+				}
+			}
 
 			requests := engine.log()
 			wantOrder := append([]string(nil), beforeCreate...)
@@ -474,7 +565,7 @@ func TestDeployCreateFailureCleanup(t *testing.T) {
 			store.mu.Lock()
 			createdID := fmt.Sprintf("%064x", 0xc0de0000+store.nextID)
 			store.mu.Unlock()
-			if tt.wantRemoved {
+			if tt.wantRemoved || tt.wantDeleteTry {
 				wantOrder = append(wantOrder, "DELETE /containers/"+createdID)
 			}
 			if got := requestOrder(requests); !reflect.DeepEqual(got, wantOrder) {
@@ -488,6 +579,10 @@ func TestDeployCreateFailureCleanup(t *testing.T) {
 				}
 				if !strings.Contains(err.Error(), createdID) {
 					t.Errorf("deploy error = %q, want removed id %s", err, createdID)
+				}
+			} else if tt.wantDeleteTry {
+				if !reflect.DeepEqual(deletes, []string{"/containers/" + createdID}) {
+					t.Errorf("DELETEs = %q, want exactly one attempt on /containers/%s", deletes, createdID)
 				}
 			} else if len(deletes) != 0 {
 				t.Errorf("DELETEs = %q, want none", deletes)

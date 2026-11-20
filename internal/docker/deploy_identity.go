@@ -107,6 +107,11 @@ func (m *Manager) removeInFlightContainer(
 		c.ID,
 		client.ContainerRemoveOptions{Force: true},
 	); err != nil {
+		if errdefs.IsNotFound(err) {
+			// Already gone (removed concurrently): nothing left to clean.
+			return "", nil
+		}
+
 		return "", fmt.Errorf("remove container %s: %w", c.ID, err)
 	}
 

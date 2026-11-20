@@ -30,8 +30,12 @@ func (m *Manager) StageProxyConfig(ctx context.Context) error {
 		return fmt.Errorf("generate proxy config: %w", err)
 	}
 
-	content := []byte(config)
+	return m.stageProxyContent(ctx, []byte(config))
+}
 
+// stageProxyContent copies content to the candidate file inside the
+// proxy. It does not modify the active configuration or reload Nginx.
+func (m *Manager) stageProxyContent(ctx context.Context, content []byte) error {
 	// Docker's copy API requires a TAR archive.
 	var archive bytes.Buffer
 	writer := tar.NewWriter(&archive)
@@ -55,7 +59,7 @@ func (m *Manager) StageProxyConfig(ctx context.Context) error {
 	}
 
 	// Stage only. Do not overwrite the live Nginx config.
-	_, err = m.client.CopyToContainer(
+	_, err := m.client.CopyToContainer(
 		ctx,
 		atlasProxyContainer,
 		client.CopyToContainerOptions{
@@ -204,12 +208,6 @@ func (m *Manager) ActivateStagedProxyConfig(
 
 # Replace the managed configuration.
 mv -f "$pending" "$active"
-
-# TEMPORARY TEST HOOK — remove after rollback verification.
-if [ -f /tmp/atlas-dev-fail-after-install ]; then
-    echo "Simulated failure after installation" >&2
-    exit 97
-fi
 
 # Validate the complete live Nginx configuration.
 nginx -t

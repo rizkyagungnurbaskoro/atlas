@@ -16,8 +16,9 @@ find cmd internal -name '*_test.go' ! -name '*_integration_test.go' ! -name 'int
 | `deadlineProbeManager`, `cancellationProbeManager` | `cmd/controller/deploy_timeout_test.go` | `AppManager` | records `ctx.Deadline()` / waits on `ctx.Done()` |
 | `mockInitializationManager` | `cmd/atlas/init_test.go` | `initializationManager` | `status`, `errors[op]`; records `calls` |
 | `httptest.NewServer` controllers | `cmd/atlas/lifecycle_test.go`, `readiness_unit_test.go` | HTTP | handler func per test |
+| `fakeEngine` (fake Docker Engine API) | `internal/docker/deploy_cleanup_test.go` | Engine HTTP API for a real `client.Client` (`WithHost` tcp + `WithAPIVersion(client.MaxAPIVersion)`, no `FromEnv`) → `&Manager{client: cli}` | `engineScript` statuses per endpoint; records ordered requests; unknown routes fail the test. Use it for unit-tier Docker call ordering and cleanup assertions without a daemon |
 
-None of these mocks is goroutine-safe.
+None of these mocks is goroutine-safe, except `fakeEngine`, whose request log is mutex-protected.
 
 ## Docker-touching tests
 

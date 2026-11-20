@@ -91,7 +91,8 @@ unset keeps `http://<name>.localhost:8080`. The rules are in
   records or edits hosts files. `*.localhost` resolves to loopback in
   most browsers and resolvers. For another base, point the names at the
   proxy address yourself, for example in `/etc/hosts`
-  (`127.0.0.1 demo.apps.home.arpa`) or a local DNS server. Prefer
+  (`127.0.0.1 demo.apps.home.arpa`, or `::1 demo.apps.home.arpa` if the
+  proxy is published on `[::1]`) or a local DNS server. Prefer
   `localhost`, a `.test` domain or a `home.arpa` subdomain. Do not use
   `.local`: it is reserved for mDNS and resolves unpredictably.
 - **Ports below 1024.** `ATLAS_PROXY_ADDR=127.0.0.1:80` gives URLs
@@ -132,15 +133,18 @@ publishes a different address than `ATLAS_PROXY_ADDR`, init stops with
 nothing. To move the proxy (this removes it, so it needs owner
 approval):
 
-1. Verify that the container is the Atlas proxy. This must print `true`;
-   if it does not, stop and do not remove the container:
+1. Verify that the container is the Atlas proxy. The output must be the
+   container ID followed by `true`; if it is not, stop and do not remove
+   the container:
 
    ```bash
-   docker inspect atlas-proxy --format '{{index .Config.Labels "atlas.proxy"}}'
+   docker inspect atlas-proxy --format '{{.Id}} {{index .Config.Labels "atlas.proxy"}}'
    ```
 
+   Note the container ID it prints; step 3 removes that exact container.
+
 2. Set the new address, for example `export ATLAS_PROXY_ADDR=127.0.0.1:18080`.
-3. Remove only the proxy: `docker rm -f atlas-proxy`. Apps, volumes and
+3. Remove only that proxy, by the ID from step 1: `docker rm -f <id>`. Apps, volumes and
    `atlas-network` are not affected; apps are unreachable until step 4
    completes.
 4. Run `atlas init` with the same `ATLAS_HOME` as before. It creates the

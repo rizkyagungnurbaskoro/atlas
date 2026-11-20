@@ -164,7 +164,7 @@ without a new Atlas component.
 | Docker daemon restarts / host reboots | Containers return to `running` (a daemon-restart start may not increment `RestartCount`) | Automatic for apps and proxy with `unless-stopped`; intentionally stopped apps stay stopped |
 | App process crashes or exits | `docker inspect` shows `RestartCount` increasing | Automatic restart with back-off; Nginx re-resolves the new IP within 10s |
 | Routed app stopped/deleted, proxy restarts | Requests for that hostname return 502; Nginx logs `could not be resolved` | Start the app, or run any Atlas operation to resync routes; other routes unaffected |
-| Proxy is not `atlas.proxy=true` during init | `atlas init` fails at "ensure Atlas proxy restart-policy" (after `StartAtlasProxy` validation) | Nothing is updated; investigate the conflicting container manually |
+| Proxy is not `atlas.proxy=true` during init | `atlas init` fails at "ensure Atlas proxy restart-policy" (after `StartAtlasProxy` validation). Amended by [ADR-0007](0007-app-reachability.md) (f): it now fails earlier, in `StartAtlasProxy` validation, with `ErrUnmanaged`, before any start | Nothing is updated; investigate the conflicting container manually |
 | `ContainerUpdate` fails during init | `atlas init` exits non-zero with the Docker error | The proxy keeps running with its old policy; re-run `atlas init` |
 | Docker embedded DNS slow/unavailable | 502 after up to 5s per request | Transient; restart Docker if persistent |
 | Context canceled during init | Error returned by inspect/update | The update is a single atomic API call; re-running init converges |

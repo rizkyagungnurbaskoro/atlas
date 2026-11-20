@@ -90,6 +90,13 @@ func (m *Manager) ValidateStagedProxyConfig(
 
 // execProxyCommand executes a shell command inside atlas-proxy.
 // It captures output and verifies the actual process exit code.
+//
+// The hijacked output stream is not bound to ctx by the Docker client,
+// so it is closed when ctx ends; the call then returns an error that
+// wraps ctx.Err() (errors.Is works for context.DeadlineExceeded and
+// context.Canceled). Closing the stream does NOT stop the process
+// inside the container: a cancelled activation may still be running,
+// including its rollback trap and an Nginx reload, after this returns.
 func (m *Manager) execProxyCommand(
 	ctx context.Context,
 	command string,
@@ -118,8 +125,15 @@ func (m *Manager) execProxyCommand(
 	}
 	defer attached.Close()
 
+	// Unblock the read below when ctx ends.
+	stop := context.AfterFunc(ctx, attached.Close)
+	defer stop()
+
 	output, err := io.ReadAll(attached.Reader)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", fmt.Errorf("read proxy command output: %w", ctxErr)
+		}
 		return "", fmt.Errorf("read proxy command output: %w", err)
 	}
 

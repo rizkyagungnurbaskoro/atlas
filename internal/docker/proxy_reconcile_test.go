@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
@@ -40,6 +41,9 @@ type execResult struct {
 	exitCode     int
 	stdout       string
 	stderr       string
+	// hang makes exec start complete the upgrade and then neither
+	// write nor close the stream, like a stuck nginx -t or reload.
+	hang bool
 }
 
 type reconcileEngine struct {
@@ -56,6 +60,10 @@ type reconcileEngine struct {
 	byID   map[string]execRecord
 	kinds  []string // exec kinds in creation order
 	staged [][]byte // staged candidate contents
+
+	// release unblocks hung exec streams; closed at test cleanup.
+	release     chan struct{}
+	releaseOnce sync.Once
 }
 
 type execRecord struct {
@@ -69,6 +77,7 @@ func newReconcileEngine() *reconcileEngine {
 		proxyLabels: map[string]string{"atlas.proxy": "true"},
 		execs:       map[string]execResult{},
 		byID:        map[string]execRecord{},
+		release:     make(chan struct{}),
 	}
 }
 
@@ -214,6 +223,12 @@ func (e *reconcileEngine) serveExecStart(w http.ResponseWriter, rec execRecord, 
 	}
 	fmt.Fprintf(buf, "HTTP/1.1 101 UPGRADED\r\nContent-Type: %s\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n", mediaType)
 
+	if result.hang {
+		_ = buf.Flush()
+		<-e.release
+		return
+	}
+
 	if rec.tty {
 		buf.WriteString(result.stdout + result.stderr)
 	} else {
@@ -248,7 +263,11 @@ func untarCandidate(body []byte) ([]byte, error) {
 func newReconcileManager(t *testing.T, e *reconcileEngine) (*Manager, *fakeEngine) {
 	t.Helper()
 	engine := &fakeEngine{handle: e.handle}
-	return newFakeEngineManager(t, engine), engine
+	manager := newFakeEngineManager(t, engine)
+	// Registered after the server's cleanup, so it runs first and no
+	// hung handler outlives the test.
+	t.Cleanup(func() { e.releaseOnce.Do(func() { close(e.release) }) })
+	return manager, engine
 }
 
 // appSummary returns a running managed container on atlas-network with
@@ -710,6 +729,7 @@ func TestReconcileProxyConfigFailures(t *testing.T) {
 			name:    "proxy not running",
 			setup:   func(e *reconcileEngine) { e.proxyStopped = true },
 			wantErr: "not running",
+			wantIs:  ErrProxyNotRunning,
 			noList:  true,
 		},
 		{
@@ -805,5 +825,62 @@ func TestSyncProxyConfigAlwaysActivates(t *testing.T) {
 	}
 	if staged := e.stagedContents(); len(staged) != 1 || string(staged[0]) != desired {
 		t.Fatalf("staged = %q", staged)
+	}
+}
+
+// TestReconcileProxyConfigHungExecHonorsDeadline is the P2-1
+// regression test: the Docker client does not bind a hijacked exec
+// stream to ctx, so a stuck nginx -t or reload used to block the
+// caller (and the controller's single sync slot) forever.
+func TestReconcileProxyConfigHungExecHonorsDeadline(t *testing.T) {
+	for _, kind := range []string{execRead, execValidate, execActivate} {
+		t.Run(kind, func(t *testing.T) {
+			e, _ := reconcileFixture(t)
+			e.execs[execRead] = execResult{stdout: "stale routes\n"}
+			e.execs[kind] = execResult{hang: true}
+			manager, _ := newReconcileManager(t, e)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+
+			type outcome struct {
+				result ProxyReconcileResult
+				err    error
+			}
+			done := make(chan outcome, 1)
+			go func() {
+				result, err := manager.ReconcileProxyConfig(ctx)
+				done <- outcome{result, err}
+			}()
+
+			select {
+			case got := <-done:
+				if !errors.Is(got.err, context.DeadlineExceeded) {
+					t.Fatalf("error = %v, want errors.Is context.DeadlineExceeded", got.err)
+				}
+				if got.result.Changed {
+					t.Fatal("Changed = true after a timed-out exec")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("ReconcileProxyConfig still blocked 5s after a 200ms deadline (hung %s exec)", kind)
+			}
+		})
+	}
+}
+
+func TestExecProxyReadStdoutOverflow(t *testing.T) {
+	e := newReconcileEngine()
+	e.execs[execRead] = execResult{stdout: "0123456789", stderr: "warn"}
+	manager, _ := newReconcileManager(t, e)
+
+	out, err := manager.execProxyRead(context.Background(), readActiveRoutesCommand, 4)
+	if err != nil {
+		t.Fatalf("execProxyRead: %v", err)
+	}
+	if string(out.stdout) != "0123" || !out.stdoutOverflow {
+		t.Fatalf("stdout = %q overflow=%t, want \"0123\" true", out.stdout, out.stdoutOverflow)
+	}
+	if out.stderr != "warn" || out.exitCode != 0 {
+		t.Fatalf("stderr = %q exit=%d, want \"warn\" 0", out.stderr, out.exitCode)
 	}
 }

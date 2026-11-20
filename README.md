@@ -106,8 +106,10 @@ profile.
 
 ## Security
 
-The Controller listens on `127.0.0.1:9000` without authentication. It rejects requests with non-local `Host` headers, browser `Origin`/`Sec-Fetch-Site` headers, or non-JSON request bodies to block CSRF and DNS rebinding.
-These checks are not authentication. See [docs/security.md](docs/security.md) for the threat model and residual risks.
+The Controller listens on `127.0.0.1:9000`. It rejects requests with non-local `Host` headers, browser `Origin`/`Sec-Fetch-Site` headers, or non-JSON request bodies to block CSRF and DNS rebinding.
+These checks are not authentication.
+
+To require authentication, set the same `ATLAS_API_TOKEN` (32-512 characters, for example `openssl rand -hex 32`) for the Controller and the `atlas` CLI. Every request must then send `Authorization: Bearer <token>`, otherwise the Controller answers `401`. If `ATLAS_API_TOKEN` is unset, authentication is disabled and the Controller logs a warning at startup. See [docs/security.md](docs/security.md) for the threat model and residual risks.
 
 ## Documentation
 

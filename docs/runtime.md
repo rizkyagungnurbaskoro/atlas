@@ -43,7 +43,10 @@ docker inspect --format '{{.HostConfig.RestartPolicy.Name}} restarts={{.RestartC
 New app containers and a newly created `atlas-proxy` use the `json-file`
 log driver with `max-size=10m` and `max-file=3`, so each container keeps
 at most about 30 MB of logs. Older lines are discarded. `atlas apps logs` and
-`docker logs` only show what is still retained.
+`docker logs` only show what is still retained. Atlas sets this driver
+explicitly, so it overrides any default `log-driver` configured in the
+daemon's `daemon.json` (for example `journald` or `local`) for Atlas
+containers.
 
 ## Routing when an app is down
 
@@ -64,11 +67,16 @@ of this:
 1. Update Atlas and run `atlas init` again. If `atlas-proxy` already
    exists, init validates it, then sets its restart policy to
    `unless-stopped` in place (`docker update`). It does not restart or
-   recreate the proxy. Running init again changes nothing.
+   recreate the proxy. Running init again changes nothing. A proxy that
+   was set to `always` is also changed to `unless-stopped`, so an
+   intentional `docker stop atlas-proxy` survives a reboot.
 2. The proxy's routes file switches to the new format on the next proxy
    sync, which runs after any `atlas apps deploy`, `start`, `stop`,
    `restart`, or `delete`. Until then, the proxy keeps the old static
-   upstreams and fails to restart if a routed app is down.
+   upstreams and fails to restart if a routed app is down. After
+   upgrading, run `atlas init`, then one lifecycle command (for example
+   `atlas apps restart <app>`) while every routed app is running, so the
+   new routes file is written before the next reboot.
 3. Apps deployed before this change are not modified automatically.
    Optionally, enable restarts for each one yourself:
 
@@ -92,7 +100,7 @@ of this:
 | `502 Bad Gateway` for one app | App stopped, crashing, or deleted | `atlas apps inspect <app>` / `docker ps -a`; `atlas apps start <app>` or check `atlas apps logs <app>` |
 | `502` right after an app restarted | DNS answer still cached (up to 10s), or app not listening yet | Wait a few seconds and retry |
 | `404` for an app hostname | Proxy routes are older than the app (sync failed or never ran) | Run any lifecycle command for the app (for example `atlas apps restart <app>`) to resync routes |
-| Proxy not running after reboot | Docker not started at boot, or a pre-upgrade proxy with the old policy and static upstreams | Start Docker; run `atlas init`; check `docker logs atlas-proxy` for `host not found in upstream` (old config): start the missing app or trigger a sync |
+| Proxy not running after reboot | Docker not started at boot, or a pre-upgrade proxy with the old policy and static upstreams | Start Docker; run `atlas init`; check `docker logs atlas-proxy` for `host not found in upstream` (old config): start the missing app so the proxy can start (a sync cannot run while the proxy is down) |
 | App keeps restarting | The app's process exits | `atlas apps logs <app>`; stop it with `atlas apps stop <app>` to stop the loop |
 
 After a daemon restart, Atlas does not resync proxy routes by itself.

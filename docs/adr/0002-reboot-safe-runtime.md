@@ -91,7 +91,11 @@ unchanged, and an intentional `atlas apps stop` must stay meaningful.
    `set $atlas_upstream http://<name>:<port>;` with
    `proxy_pass $atlas_upstream;`. The variable has no URI part, so
    Nginx passes the original request URI unchanged, the same as the
-   previous static form. Name, hostname, and port validation before
+   previous static form. One difference: with a variable `proxy_pass`,
+   Nginx no longer applies the implicit `proxy_redirect default`
+   rewrite of `Location: http://<name>:<port>/...` headers. Apps receive
+   the original `Host` header and normally build redirects from it, so
+   this rarely matters. Name, hostname, and port validation before
    templating is unchanged (`proxyAppNamePattern`,
    `hostname == name + ".localhost"`, non-zero port).
 

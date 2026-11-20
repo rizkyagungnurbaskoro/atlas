@@ -65,7 +65,7 @@ Use merge commits (not squash), so the stacked branches keep their SHAs.
 
 | Milestone | Status | Branch | PR | Commits | Verification |
 |---|---|---|---|---|---|
-| M1 Reboot-safe runtime | in progress | `mvp/m1-reboot-safe-runtime` | — | — | — |
+| M1 Reboot-safe runtime | review fixes applied; awaiting owner merge | `mvp/m1-reboot-safe-runtime` | [#9](https://github.com/rizkyagungnurbaskoro/atlas/pull/9) | `aa2f769` `b4ae8bb` `6eb4dc9` `6d23cf5` `7b7e831` + review fixes | local suite pass; CI standard + integration pass (15/15 shared); reviewer: approve with minor changes, P2 fixed |
 | M7 Deployment identity & concurrency | pending | — | — | — | — |
 | M3 Proxy reconciliation | pending | — | — | — | — |
 | M4 Graceful shutdown | pending | — | — | — | — |
@@ -90,7 +90,7 @@ None yet.
 
 ## Next implementation task
 
-M1: restart policies, log rotation, runtime Nginx upstream resolution,
-`atlas init` restart-policy update for an existing proxy, and
-integration tests for crash recovery and proxy restart with a stopped
-upstream.
+M7 (stacked on M1): versioned deployment label schema, per-deployment
+identity nonce, ownership-aware cleanup after create-in-flight
+cancellation, NetworkCreate conflict re-inspect, deterministic
+concurrency tests.

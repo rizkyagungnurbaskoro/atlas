@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/rizkyagungnurbaskoro/atlas/internal/appaddr"
 )
 
 // deployApp deploys an application using a JSON file.
@@ -29,6 +31,13 @@ func deployApp(filePath string) error {
 }
 
 func deployAppAt(baseURL, filePath string) error {
+	// Resolve where the application will be reachable before sending
+	// anything, so an invalid value fails with zero requests.
+	reach, err := loadReachability(os.LookupEnv)
+	if err != nil {
+		return err
+	}
+
 	file, err := os.Open(filePath)
 	if err != nil {
 		return fmt.Errorf("open deployment file: %w", err)
@@ -108,5 +117,30 @@ func deployAppAt(baseURL, filePath string) error {
 
 	// Decode NDJSON events as they arrive.
 	// Process streaming deployment events.
-	return readDeploymentStream(resp.Body, payload)
+	return readDeploymentStream(os.Stdout, resp.Body, payload, reach)
+}
+
+// reachability is where deployed applications are reached through the
+// proxy: <name>.<baseDomain> on proxyPort.
+type reachability struct {
+	baseDomain string
+	proxyPort  uint16
+}
+
+// loadReachability reads ATLAS_BASE_DOMAIN and ATLAS_PROXY_ADDR through
+// lookup. It must agree with the controller's base domain and the
+// address atlas init published the proxy on. Errors never contain the
+// configured values.
+func loadReachability(lookup func(string) (string, bool)) (reachability, error) {
+	base, _, err := appaddr.LoadBaseDomain(lookup)
+	if err != nil {
+		return reachability{}, err
+	}
+
+	addr, _, err := appaddr.LoadProxyAddr(lookup)
+	if err != nil {
+		return reachability{}, err
+	}
+
+	return reachability{baseDomain: base, proxyPort: addr.Port()}, nil
 }

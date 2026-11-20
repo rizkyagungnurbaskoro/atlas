@@ -261,7 +261,7 @@ func TestRuntimeProxyRestartWithStoppedUpstreamIntegration(t *testing.T) {
 			return false, fmt.Sprintf("Status=%s ExitCode=%d", c.State.Status, c.State.ExitCode)
 		}
 		// Unknown hostnames hit the default 404 server once Nginx listens.
-		status, err := proxyStatus(waitCtx, "atlas-readiness-check.invalid")
+		status, err := proxyStatus(waitCtx, "atlas_readiness_check.invalid")
 		if err != nil {
 			return false, err.Error()
 		}

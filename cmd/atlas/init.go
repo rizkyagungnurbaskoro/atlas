@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rizkyagungnurbaskoro/atlas/internal/appaddr"
 	atlasdocker "github.com/rizkyagungnurbaskoro/atlas/internal/docker"
 )
 
@@ -15,6 +16,12 @@ const initializationTimeout = 120 * time.Second
 
 // initAtlas is the CLI entry point for infrastructure initialization.
 func initAtlas() error {
+	// Fail fast, before Docker is contacted, on an invalid proxy address.
+	proxyAddr, _, err := appaddr.LoadProxyAddr(os.LookupEnv)
+	if err != nil {
+		return fmt.Errorf("configuration error: %w", err)
+	}
+
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
 		initializationTimeout,
@@ -24,7 +31,7 @@ func initAtlas() error {
 	fmt.Println("Initializing Atlas...")
 	writeAtlasHomeNotice(os.Stderr)
 
-	manager, err := atlasdocker.NewManager()
+	manager, err := atlasdocker.NewManagerWithConfig(atlasdocker.Config{ProxyAddr: proxyAddr})
 	if err != nil {
 		return fmt.Errorf("connect to Docker: %w", err)
 	}
@@ -39,7 +46,9 @@ func initAtlas() error {
 		ctx,
 		manager,
 		configPath,
-		waitForProxyReady,
+		func(ctx context.Context) error {
+			return waitForProxyReadyAt(ctx, proxyReadinessURL(proxyAddr))
+		},
 	)
 }
 

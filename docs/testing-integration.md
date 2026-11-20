@@ -1,0 +1,179 @@
+# Integration testing on a disposable Docker daemon
+
+Atlas integration tests create, start, and remove real containers and
+networks. Shared-tier tests also run `atlas init`, use the fixed names
+`atlas-proxy` and `atlas-network`, and bind `127.0.0.1:8080`. On a
+developer's Docker daemon those names, that port, and the
+`atlas.managed` containers are the developer's real Atlas installation.
+Integration tests therefore run **only** against a daemon that exists
+for testing and can be thrown away. A test guard and a runner script
+enforce this. See ADR [0001](adr/0001-disposable-integration-daemon.md).
+
+## Contract
+
+| Item | Value |
+|---|---|
+| Daemon selection | `ATLAS_TEST_DOCKER_HOST=unix:///path/to/docker.sock` (required; only `unix://` accepted; `DOCKER_HOST` and Docker contexts are ignored for selection) |
+| Disposable marker | engine label exactly `atlas.test.disposable=true` (dockerd `"labels"` in `daemon.json`) |
+| Always refused | `Name` `docker-desktop` or `OperatingSystem` `Docker Desktop`, even when marked. No override exists |
+| Daemon pin | `ATLAS_TEST_DAEMON_ID` (exported by the script from `docker info`; the Go guard requires it for the shared tier) |
+| Refusal output | always contains `refusing` |
+| Isolated tier | `ATLAS_INTEGRATION_TEST=1`; test-owned, uniquely named resources only; shared tests SKIP, and every SKIP must come from the shared-tier gate (message contains `ATLAS_INTEGRATION_SHARED=1`) |
+| Shared tier | adds `ATLAS_INTEGRATION_SHARED=1` and `ATLAS_PROXY_CONFIG=$ATLAS_HOME/.atlas-local/nginx/default.conf` (the file `atlas init` bind-mounts; `cmd/atlas/paths.go`, checked by `validateProxyMount`) |
+| Temp root | `ATLAS_TEST_TMP_ROOT` (optional; default `$TMPDIR` or `/tmp`): an existing, writable directory the daemon can bind-mount from. The run dir `atlas-it.XXXXXX` is created there |
+
+Two layers enforce the contract:
+
+- **Go guard** (`internal/testenv`): each gated test checks the daemon
+  through `ATLAS_TEST_DOCKER_HOST` before it touches anything and fails
+  (it does not skip) with a `refusing` message.
+- **Runner** (`scripts/integration-test.sh [isolated|shared|all] [--keep]`):
+  in order, it:
+  1. Validates the host before any docker call.
+  2. Isolates the environment: unsets `DOCKER_CONTEXT`/TLS variables,
+     uses an empty `DOCKER_CONFIG`, and clears inherited `ATLAS_*`
+     variables.
+  3. Checks the marker and the Desktop denylist with one read-only
+     `docker info`.
+  4. Refuses a daemon that already has `atlas-proxy`, `atlas-network`,
+     or any `atlas.managed`/`atlas.proxy` resource.
+  5. Snapshots container, network, and volume IDs.
+  6. Pulls `nginx:stable-alpine`, retrying up to 3 times.
+  7. Proves that the daemon can bind-mount host paths under the run
+     directory.
+  8. Runs `atlas init` for the shared tier.
+  9. Runs the tests with `-count=1 -p 1 -timeout 15m -v`.
+  10. Checks that the run was not vacuous against `go test -list`:
+      the shared phase needs PASS == listed and zero SKIP; the isolated
+      phase needs PASS ∪ SKIP == listed, at least one PASS, and only
+      shared-tier gate SKIPs.
+  11. Fails on any new container, network, or volume except the
+      recorded init IDs. This check runs on every exit after the
+      snapshot, including early failures and interrupts.
+
+  On exit, including SIGINT and SIGTERM, the script first stops the
+  running child process tree (`atlas init`, `go test`, or a docker
+  call). If `atlas init` had started, it records the IDs of
+  `atlas-proxy` and `atlas-network`, keeping only IDs absent from the
+  pre-run snapshot. It re-verifies the daemon ID and marker, then
+  removes **only** those recorded IDs, never anything by name or label
+  filter.
+
+Exit codes: `0` ok, `1` tests failed or vacuous, `2` usage or
+prerequisite, `3` daemon refused or unreachable, `4` leftover or leaked
+resources, `130` SIGINT, `143` SIGTERM. A leak (`4`) takes precedence
+over every other code. `all` runs the
+isolated phase on a clean daemon, then `atlas init` and the shared
+phase.
+
+The test process sees `TMPDIR=$RUN_DIR/tmp` (so `t.TempDir()` bind
+mounts come from a daemon-visible path) and `ATLAS_HOME=$RUN_DIR/home`.
+The daemon must forward ports it publishes on `127.0.0.1` to the host's
+loopback, because proxy tests send HTTP GETs to `127.0.0.1:<port>`.
+
+## CI
+
+`.github/workflows/integration.yml`, separate from `ci.yml`, runs on
+`ubuntu-24.04` with `contents: read` and no `pull_request_target`:
+
+1. **Guard self-test on the unmarked runner daemon.** The script must
+   exit 3, and `go test -run 'CreateProxyWithOptionsIntegration$'
+   ./internal/docker` must fail. Both outputs must contain `refusing`.
+   A pass is treated as an error.
+2. **Mark the daemon.** jq merges `atlas.test.disposable=true` into
+   `/etc/docker/daemon.json`, reloads dockerd (or restarts it), and
+   polls `docker info` for up to 60s.
+3. **Run the tests.** `scripts/integration-test.sh all` with
+   `ATLAS_TEST_DOCKER_HOST=unix:///var/run/docker.sock`. On failure,
+   read-only diagnostics are printed.
+
+The runner VM is destroyed after the job, which is what makes it
+disposable.
+
+## Running locally
+
+Never mark Docker Desktop. The guard refuses it anyway, so marking it
+achieves nothing except confusing the next reader.
+
+### (a) Recommended: a disposable Linux VM
+
+Use any throwaway VM (multipass, UTM, a cloud VM) with Docker Engine,
+Go, and the repository checked out inside the VM:
+
+```bash
+echo '{"labels":["atlas.test.disposable=true"]}' | sudo tee /etc/docker/daemon.json  # merge if the file exists
+sudo systemctl restart docker
+ATLAS_TEST_DOCKER_HOST=unix:///var/run/docker.sock scripts/integration-test.sh all
+```
+
+Everything runs in one kernel, so paths and loopback match and no extra
+constraints apply. Recreate the VM, or at least its Docker data, when a
+run leaves resources behind.
+
+### (b) Colima or Lima from macOS (alongside Docker Desktop)
+
+This works with constraints. Use a dedicated profile so the dev
+daemon's state is never shared:
+
+```bash
+colima start atlas-it   # then edit ~/.colima/atlas-it/colima.yaml:
+#   docker:
+#     labels: ["atlas.test.disposable=true"]
+colima restart atlas-it
+mkdir -p "$HOME/.cache/atlas-it"   # ATLAS_TEST_TMP_ROOT must exist
+ATLAS_TEST_DOCKER_HOST=unix://$HOME/.colima/atlas-it/docker.sock \
+ATLAS_TEST_TMP_ROOT=$HOME/.cache/atlas-it \
+scripts/integration-test.sh isolated
+```
+
+- The marker goes in the Colima daemon config, never in Docker Desktop.
+- `ATLAS_TEST_TMP_ROOT` must be under a directory the VM mounts. By
+  default that is your home directory; macOS `$TMPDIR` (`/var/folders`)
+  is not mounted. The bind-mount probe catches this case.
+- **Shared tier:** Lima forwards the VM's `127.0.0.1:8080` to the Mac's
+  `127.0.0.1:8080`, where the dev `atlas-proxy` normally listens. Stop
+  the dev proxy first (`docker stop atlas-proxy` on the Desktop
+  context, an owner decision). Otherwise the script refuses with exit 2.
+- Delete and recreate the profile (`colima delete atlas-it`) to get a
+  clean daemon.
+
+### (c) docker:dind on the dev daemon: owner-approved only, not recommended
+
+A `docker:dind` container needs `--privileged` on the development
+daemon. That conflicts with the project's least-privilege rule, so it
+requires explicit owner approval. If approved:
+
+- The tests and the script must run **inside the dind container's
+  network namespace**, for example from a second container started with
+  `--network container:<dind>`. Loopback ports published by dind are
+  not on the Mac's loopback.
+- The checkout and the temp root must be mounted at **identical paths**
+  into dind and into the test container, so that `t.TempDir()` paths
+  resolve in both.
+- Do not publish the dind port 8080 (or the dind Docker API) to the
+  host. Expose the inner daemon only as a unix socket on a shared
+  volume (`ATLAS_TEST_DOCKER_HOST=unix:///shared/docker.sock`).
+- Start dind with `--label atlas.test.disposable=true` as a dockerd
+  argument.
+- Removing the dind container and its volume is a destructive action on
+  the dev daemon, so it needs owner approval too.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| exit 3, `lacks engine label atlas.test.disposable=true` | daemon not marked | add the label to that daemon's `daemon.json`/Colima config and restart it; confirm with `docker info --format '{{json .Labels}}'` |
+| exit 3, `is Docker Desktop` | pointed at Desktop | use a VM or Colima profile; Desktop is never accepted |
+| exit 3, `cannot reach daemon` | wrong socket or daemon stopped | check the socket path in `ATLAS_TEST_DOCKER_HOST` |
+| exit 2, `must be a unix:// socket path` | tcp/ssh/npipe host | use the daemon's unix socket (forward it locally if remote) |
+| exit 2, `127.0.0.1:8080 is already accepting connections` | dev `atlas-proxy` or another service | `lsof -nP -iTCP:8080 -sTCP:LISTEN` (macOS) / `ss -ltnp` (Linux); free the port or run `isolated` |
+| exit 2, `bind-mount probe failed` | daemon cannot see the temp path | set `ATLAS_TEST_TMP_ROOT` under a path shared with the daemon |
+| exit 2, `cannot create run dir under …` | `ATLAS_TEST_TMP_ROOT` missing or not writable | `mkdir -p` it first; nothing is created elsewhere |
+| exit 2, `docker pull ... failed 3 times` | Docker Hub rate limit or no network | wait, or `docker login` inside the disposable environment (the script itself uses an empty `DOCKER_CONFIG`; pre-pull the image instead) |
+| exit 4, `daemon is not clean` | leftover `atlas-*` resources from an earlier run or real use | recreate the disposable daemon. The script never removes them |
+| exit 4, `LEAKED resources` | a test did not clean up | fix the test's `t.Cleanup` (by ID); recreate the daemon |
+| exit 1, `unexpected SKIP` / `zero PASS` / `SKIP not caused by the shared-tier gate` / set diff | gate or prerequisite skipped a test, or a test was renamed | read the `-v` log; every listed `…Integration` test must actually run, and isolated-tier skips must come from `requireSharedAtlasEnv` |
+| exit 130 / 143 | interrupted (Ctrl-C, CI cancel) | the child was stopped and recorded init IDs removed; tests killed mid-run can leak (then exit 4): recreate the daemon |
+| `refusing … CLI and SDK target different daemons` | docker CLI resolves to another daemon or context | the script pins `--host` and `DOCKER_CONFIG`; check for a `docker` wrapper or alias on `PATH` |
+| client/server API version error | old docker CLI against a newer daemon (or the reverse) | the script prints CLI and server versions; upgrade the CLI in the disposable environment |
+| panic `test using t.Setenv … can not use t.Parallel` | the guard sets `DOCKER_HOST` via `t.Setenv` | integration tests must not call `t.Parallel()` |

@@ -60,43 +60,49 @@ Containerized Application
 
 ## Testing
 
-Tests run in three tiers. CI (`.github/workflows/ci.yml`) runs only the
-unit tier, with `DOCKER_HOST` pointed at a nonexistent socket.
+Tests run in three tiers. CI runs the unit tier in `.github/workflows/ci.yml`,
+with `DOCKER_HOST` pointed at a nonexistent socket. It runs both
+integration tiers in `.github/workflows/integration.yml`, on the
+runner's throwaway daemon.
 
 | Tier | Needs | Files |
 |---|---|---|
 | Unit | nothing (no Docker) | `*_test.go` |
-| Isolated integration | reachable Docker; creates only uniquely named test resources | `*_integration_test.go` using `requireIntegration` |
-| Shared Atlas | reachable Docker with `atlas init` done; uses the real `atlas-proxy`, `atlas-network`, host port 8080 and `atlas.managed` containers | `*_integration_test.go` using `requireSharedAtlasEnv` |
+| Isolated integration | disposable, marked daemon; creates only uniquely named test resources | `*_integration_test.go` using `requireIntegration` |
+| Shared Atlas | disposable, marked daemon after `atlas init`; uses `atlas-proxy`, `atlas-network`, host port 8080 and `atlas.managed` containers | `*_integration_test.go` using `requireSharedAtlasEnv` |
 
 ```bash
 # Unit (default, hermetic)
 go test ./...
 go test -race ./...
 
-# Isolated integration
-ATLAS_INTEGRATION_TEST=1 go test -count=1 -v -run 'Integration$' ./internal/docker/... ./cmd/atlas/...
-
-# Shared Atlas (disposable Docker daemon only)
-ATLAS_INTEGRATION_TEST=1 ATLAS_INTEGRATION_SHARED=1 \
-ATLAS_PROXY_CONFIG=$PWD/infra/nginx/default.conf \
-go test -count=1 -v -run 'Integration$' ./internal/docker/... ./cmd/atlas/...
+# Integration (isolated, shared, or all): disposable daemon only
+ATLAS_TEST_DOCKER_HOST=unix:///path/to/disposable/docker.sock \
+scripts/integration-test.sh all
 ```
+
+Integration tests run only against a daemon reached through
+`ATLAS_TEST_DOCKER_HOST` (a `unix://` socket). That daemon must carry the
+engine label `atlas.test.disposable=true`. Docker Desktop is always
+refused. Run the tests through `scripts/integration-test.sh`. It
+verifies the daemon, requires a clean namespace, runs `atlas init` for
+the shared tier, sets the variables below, and checks for vacuous runs
+and leaked resources. See
+[docs/testing-integration.md](docs/testing-integration.md) for local
+VM/Colima setup and troubleshooting.
 
 | Variable | Effect |
 |---|---|
-| `ATLAS_INTEGRATION_TEST=1` | enables integration tests; Docker must then be reachable or they fail |
-| `ATLAS_INTEGRATION_SHARED=1` | additionally enables shared-tier tests |
-| `ATLAS_PROXY_CONFIG` | absolute path to the Nginx config; required by shared proxy tests |
+| `ATLAS_TEST_DOCKER_HOST` | required `unix://` socket of the disposable daemon |
+| `ATLAS_INTEGRATION_TEST=1` | enables integration tests (set by the script) |
+| `ATLAS_INTEGRATION_SHARED=1` | additionally enables shared-tier tests (set by the script) |
+| `ATLAS_PROXY_CONFIG` | the config `atlas init` bind-mounts into `atlas-proxy`: `$ATLAS_HOME/.atlas-local/nginx/default.conf` (not `infra/nginx/default.conf`) |
+| `ATLAS_TEST_DAEMON_ID` | daemon ID pinned by the script for the shared tier |
+| `ATLAS_TEST_TMP_ROOT` | optional existing directory, shared with the daemon, for the run's temp files (default `$TMPDIR`) |
 
-Once enabled, missing prerequisites (unreachable Docker, uncached
-`nginx:stable-alpine`, missing `atlas-proxy`, unset `ATLAS_PROXY_CONFIG`)
-fail the test instead of skipping it.
-
-> **Warning:** shared-tier tests deploy containers onto `atlas-network`
-> and act on `atlas-proxy`. Run them only against a disposable Docker
-> daemon, never one hosting real Atlas apps. Set these variables per
-> command; do not export them in your shell profile.
+Once enabled, a refused daemon or a missing prerequisite fails the
+test; it does not skip. Never export these variables in your shell
+profile.
 
 ## Documentation
 

@@ -4,15 +4,45 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/rizkyagungnurbaskoro/atlas/internal/apiauth"
 )
 
 const controllerURL = "http://127.0.0.1:9000"
+
+// unauthorizedHint is appended to errors for HTTP 401 responses. It never
+// includes the token.
+const unauthorizedHint = "controller requires a valid API token; set " +
+	apiauth.EnvToken + " to the controller's token"
+
+// newControllerRequest builds a request to the Atlas Controller. When
+// ATLAS_API_TOKEN is set it is validated and sent as a Bearer token; an
+// invalid value is an error and no request is built. Errors never contain
+// the token.
+func newControllerRequest(ctx context.Context, method, rawURL string, body io.Reader) (*http.Request, error) {
+	token, enabled, err := apiauth.LoadToken(os.LookupEnv)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
+	if err != nil {
+		return nil, err
+	}
+
+	if enabled {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	return req, nil
+}
 
 // App represents a container returned by the Controller.
 type App struct {
@@ -105,16 +135,20 @@ func main() {
 
 // getJSON makes a GET request to the Atlas Controller.
 func getJSON(path string, destination any) error {
+	return getJSONAt(controllerURL, path, destination)
+}
+
+func getJSONAt(baseURL, path string, destination any) error {
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
 		15*time.Second,
 	)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(
+	req, err := newControllerRequest(
 		ctx,
 		http.MethodGet,
-		controllerURL+path,
+		baseURL+path,
 		nil,
 	)
 	if err != nil {
@@ -133,6 +167,15 @@ func getJSON(path string, destination any) error {
 		)
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusUnauthorized {
+		return fmt.Errorf(
+			"Atlas Controller returned HTTP %d (%s): %s",
+			resp.StatusCode,
+			resp.Status,
+			unauthorizedHint,
+		)
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf(

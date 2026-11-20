@@ -14,6 +14,10 @@ import (
 
 // deployApp deploys an application using a JSON file.
 func deployApp(filePath string) error {
+	return deployAppAt(controllerURL, filePath)
+}
+
+func deployAppAt(baseURL, filePath string) error {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return fmt.Errorf("open deployment file: %w", err)
@@ -45,10 +49,10 @@ func deployApp(filePath string) error {
 	)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(
+	req, err := newControllerRequest(
 		ctx,
 		http.MethodPost,
-		controllerURL+"/deploy/stream",
+		baseURL+"/deploy/stream",
 		bytes.NewReader(payload),
 	)
 	if err != nil {
@@ -72,6 +76,14 @@ func deployApp(filePath string) error {
 	}
 
 	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusUnauthorized {
+		return fmt.Errorf(
+			"deployment failed (HTTP %d): %s",
+			resp.StatusCode,
+			unauthorizedHint,
+		)
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))

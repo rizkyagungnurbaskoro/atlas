@@ -43,7 +43,7 @@ func appActionAt(baseURL, name, action string) error {
 		path += "/" + action
 	}
 
-	req, err := http.NewRequestWithContext(
+	req, err := newControllerRequest(
 		ctx,
 		method,
 		baseURL+path,
@@ -62,6 +62,14 @@ func appActionAt(baseURL, name, action string) error {
 		return fmt.Errorf("connect to Atlas Controller: %w", err)
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusUnauthorized {
+		return fmt.Errorf(
+			"operation failed (HTTP %d): %s",
+			resp.StatusCode,
+			unauthorizedHint,
+		)
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))

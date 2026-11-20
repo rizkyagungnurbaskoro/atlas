@@ -138,6 +138,19 @@ apps would receive it.
 - Opening a `GET` URL directly in the browser address bar
   (`Sec-Fetch-Site: none`).
 
+## Volume ownership
+
+Since M2, a deploy may only mount named volumes that belong to the app
+being deployed: local driver, with labels `atlas.managed=true` and
+`atlas.app=<app name>`. Atlas creates missing volumes with these labels.
+It rejects any other existing volume (unlabeled, owned by another app,
+or using another driver) with `409 {"error":"Volume is not owned by this
+application"}`, before any container is created. Atlas never relabels or
+removes volumes. The check protects against API clients and mistakes,
+not against anyone with Docker access, who can forge the labels. See
+[volumes.md](volumes.md) for the lifecycle, limits, breaking changes and
+the manual migration steps.
+
 ## Residual risks and gaps
 
 - **Authentication is opt-in.** With `ATLAS_API_TOKEN` unset, any local

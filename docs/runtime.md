@@ -113,7 +113,9 @@ Ctrl-C (`SIGINT`). It then shuts down gracefully
 
 A full stop takes at most about 85 seconds. Under systemd, keep
 `TimeoutStopSec` at 90 seconds or more (90s is the default), or the
-service is killed before cleanup finishes. A second Ctrl-C or `SIGTERM`
+service is killed before cleanup finishes. If you ever run the controller
+in a container, `docker stop` waits only 10 seconds by default; use
+`docker stop -t 90` (or `--stop-timeout 90`). A second Ctrl-C or `SIGTERM`
 during the shutdown terminates the controller immediately, without
 cleanup; use it only when you accept a possible leftover container.
 

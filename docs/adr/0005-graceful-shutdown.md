@@ -95,8 +95,9 @@ there is still no `WriteTimeout`, and the listen address stays pinned to
     not a JSON error.
   - Stopping takes up to about 85s. The init system's stop timeout must
     be longer: for systemd set `TimeoutStopSec=90` or more (the default
-    90s is just enough; do not lower it). Otherwise `SIGKILL` arrives
-    before cleanup finishes.
+    90s is just enough; do not lower it). Under Docker use
+    `docker stop -t 90`, since its default grace period is 10s. Otherwise
+    `SIGKILL` arrives before cleanup finishes.
   - A handler that ignores cancellation for more than 15s is abandoned
     when the process exits.
 
@@ -107,7 +108,7 @@ there is still no `WriteTimeout`, and the listen address stays pinned to
 | Requests finish within 60s | Responses delivered; exit 0 |
 | Deploy still running at 60s | Connection closed, deploy context canceled, detached cleanup runs; exit 0 |
 | Handler ignores cancellation | Abandoned after 15s; exit 0 |
-| Proxy sync hung at shutdown | Its context is canceled; abandoned after 10s if it does not return; the next start reconciles |
+| Proxy sync hung at shutdown | Its context is canceled, both for background attempts and for attempts a handler started via `Trigger`; runServer waits up to 10s for the syncer and those handlers, then abandons them; the next start reconciles |
 | Second signal | Process terminates at once; no cleanup |
 | Init system kills before the budget | Same as before M4 (orphans possible); raise the stop timeout |
 | Port already in use | `listen on 127.0.0.1:9000` error, exit 1; nothing started |

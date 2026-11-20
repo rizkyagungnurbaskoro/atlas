@@ -239,6 +239,12 @@ func TestDeployStreamReadinessOptions(t *testing.T) {
 			wantOpts:    atlasdocker.ReadinessOptions{Port: 8081, Path: "/healthz", Timeout: 45 * time.Second},
 			wantMessage: "Waiting for application readiness (timeout 45s)",
 		},
+		{
+			name:        "short timeout is reported clamped",
+			spec:        `{"name":"demo","image":"nginx:alpine","host_port":8082,"container_port":80,"memory_mb":256,"cpus":0.5,"readiness":{"timeout_seconds":2}}`,
+			wantOpts:    atlasdocker.ReadinessOptions{Port: 80, Timeout: 4 * time.Second},
+			wantMessage: "Waiting for application readiness (timeout 4s)",
+		},
 	}
 
 	for _, tt := range tests {

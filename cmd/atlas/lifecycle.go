@@ -17,8 +17,8 @@ import (
 // to about 30s on the operation (restart), up to 10s (plus 5s slack) on
 // the readiness check after start or restart, 10s waiting for the
 // proxy-sync lock and up to two 60s sync attempts before it responds
-// (about 3m15s), so the CLI must wait longer than that to avoid reporting
-// a timeout for a change that succeeded.
+// (30+15+10+120 = 175s, about 2m55s), so the CLI must wait longer than
+// that to avoid reporting a timeout for a change that succeeded.
 const lifecycleTimeout = 4 * time.Minute
 
 func appAction(name, action string) error {

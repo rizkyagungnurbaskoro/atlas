@@ -98,6 +98,10 @@ func deployReadinessOptions(spec atlasdocker.DeploySpec) atlasdocker.ReadinessOp
 			opts.Timeout = time.Duration(spec.Readiness.TimeoutSeconds) * time.Second
 		}
 	}
+	// Report the wait the checker will actually apply.
+	if opts.Timeout < atlasdocker.MinReadinessTimeout {
+		opts.Timeout = atlasdocker.MinReadinessTimeout
+	}
 	return opts
 }
 

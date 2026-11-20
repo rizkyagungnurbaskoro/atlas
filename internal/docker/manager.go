@@ -411,6 +411,28 @@ func (m *Manager) DeployFromSpecWithProgress(
 		)
 	}
 
+	// Ensure every named volume exists and is owned by this application
+	// before the container is created, so a foreign or unmanaged volume
+	// is never mounted. Volumes are never relabeled or removed here.
+	prepared := make(map[string]bool, len(spec.Volumes))
+
+	for _, volume := range spec.Volumes {
+		if prepared[volume.Name] {
+			continue
+		}
+		prepared[volume.Name] = true
+
+		reportProgress(
+			reporter,
+			"volume",
+			"Preparing volume: "+volume.Name,
+		)
+
+		if err := m.ensureAppVolume(ctx, spec.Name, volume.Name); err != nil {
+			return "", fmt.Errorf("prepare volume: %w", err)
+		}
+	}
+
 	// Configure the application's container port.
 	port := network.MustParsePort(
 		fmt.Sprintf("%d/tcp", spec.ContainerPort),
@@ -448,6 +470,11 @@ func (m *Manager) DeployFromSpecWithProgress(
 			Source:   volume.Name,
 			Target:   volume.ContainerPath,
 			ReadOnly: volume.ReadOnly,
+			// Defense in depth: if Docker auto-creates the volume at
+			// container create, it still carries the owner labels.
+			VolumeOptions: &mount.VolumeOptions{
+				Labels: volumeOwnerLabels(spec.Name),
+			},
 		})
 	}
 

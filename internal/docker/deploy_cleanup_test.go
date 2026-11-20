@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -31,6 +32,7 @@ type engineRequest struct {
 	Method string
 	Path   string
 	Query  url.Values
+	Body   []byte
 }
 
 // String renders a request as "METHOD /path" for ordering assertions.
@@ -53,6 +55,9 @@ type engineScript struct {
 type fakeEngine struct {
 	t      *testing.T
 	script engineScript
+	// volumes, when set, serves every /volumes request; when nil any
+	// volume request is reported as unexpected.
+	volumes func(w http.ResponseWriter, r *http.Request, path string, body []byte)
 
 	mu       sync.Mutex
 	requests []engineRequest
@@ -86,16 +91,21 @@ func writeEngineError(w http.ResponseWriter, status int) {
 
 func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := apiVersionPrefix.ReplaceAllString(r.URL.Path, "")
+	body, _ := io.ReadAll(r.Body)
 
 	f.mu.Lock()
 	f.requests = append(f.requests, engineRequest{
 		Method: r.Method,
 		Path:   path,
 		Query:  r.URL.Query(),
+		Body:   body,
 	})
 	f.mu.Unlock()
 
 	switch {
+	case f.volumes != nil && strings.HasPrefix(path, "/volumes"):
+		f.volumes(w, r, path, body)
+
 	case r.Method == http.MethodGet &&
 		strings.HasPrefix(path, "/containers/") &&
 		strings.HasSuffix(path, "/json"):

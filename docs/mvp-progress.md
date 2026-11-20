@@ -66,7 +66,7 @@ Use merge commits (not squash), so the stacked branches keep their SHAs.
 | Milestone | Status | Branch | PR | Commits | Verification |
 |---|---|---|---|---|---|
 | M1 Reboot-safe runtime | review fixes applied; awaiting owner merge | `mvp/m1-reboot-safe-runtime` | [#9](https://github.com/rizkyagungnurbaskoro/atlas/pull/9) | `aa2f769` `b4ae8bb` `6eb4dc9` `6d23cf5` `7b7e831` + review fixes | local suite pass; CI standard + integration pass (15/15 shared); reviewer: approve with minor changes, P2 fixed |
-| M7 Deployment identity & concurrency | in review | `mvp/m7-deployment-identity` (base: M1 branch) | pending | see PR | local suite pass; CI and review pending |
+| M7 Deployment identity & concurrency | review fixes applied; awaiting owner merge (after #9) | `mvp/m7-deployment-identity` (base: M1 branch) | [#10](https://github.com/rizkyagungnurbaskoro/atlas/pull/10) | `b661fdc` `6c4b599` `c93d17a` `8529087` + review fixes | local suite pass; CI standard + integration pass (16/16 shared); reviewer: approve with minor changes, P2s fixed. Note: intermediate commit `b661fdc` does not build alone (tip does) |
 | M3 Proxy reconciliation | pending | — | — | — | — |
 | M4 Graceful shutdown | pending | — | — | — | — |
 | M5b Controller/CLI configuration | pending | — | — | — | — |

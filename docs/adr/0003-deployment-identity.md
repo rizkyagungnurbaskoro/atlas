@@ -179,8 +179,9 @@ internal API only.
 |---|---|---|
 | Deploy ctx canceled while create is in flight; daemon created the container | Create returns `context.Canceled` | Detached inspect matches the nonce, and the container is force-removed by ID. Error wraps `context.Canceled` |
 | Same, but daemon did not create it | Inspect returns NotFound | Nothing removed. Original error returned |
+| Daemon finishes the create *after* the cleanup inspect (accepted risk) | Inspect returned NotFound (or an error) because the container was not registered yet; it appears moments later carrying our `atlas.deploy.id` | Best-effort only: the orphan stays in `created` state and blocks the next deploy of that name with 409 until removed (`atlas apps delete <name> --yes` works). M3 reconciliation should sweep `created`-state containers that carry `atlas.deploy.id` and no running deploy. A bounded retry was considered and deferred |
 | Name now held by another deploy or user | Nonce mismatch or no `atlas.managed` | Left untouched. Original error returned |
-| Cleanup inspect or remove fails | Error text `cleanup check failed` | Accepted risk. Manual removal after checking `atlas.deploy.id`, or a future M3 reconcile |
+| Cleanup inspect or remove fails | Error text `cleanup check failed` | Accepted risk. Manual removal after checking `atlas.deploy.id`, or a future M3 reconcile A NotFound from the forced remove means the container is already gone and is treated as nothing removed, not as a cleanup failure |
 | Create returns 409 | `errdefs.IsConflict` | `ErrConflict` (REST 409). No cleanup |
 | Concurrent first deploys race on `atlas-network` | NetworkCreate returns 409 | Re-inspect. Accept a bridge network, reject anything else |
 | Concurrent creator made a non-bridge `atlas-network` | Driver check | Deploy fails before container create. Operator fixes the network |

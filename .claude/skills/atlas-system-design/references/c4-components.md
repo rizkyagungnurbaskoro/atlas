@@ -74,7 +74,7 @@ no SDK seam, so Docker behavior is covered by integration tests only.
 - Legacy `DeployApp` (fixed `atlas-web`) still in `AppManager` beside `DeployFromSpec`.
 - All handlers inline in `cmd/controller/main.go` (~600 lines).
 - `proxySyncer` serializes proxy reconciles within one controller process only (ADR-0004).
-- Proxy sync after deploy/lifecycle failure is logged, not retried or reconciled.
+- Proxy sync failures are reported (`proxy_sync`, `GET /proxy/status`) and repaired by startup and 30s periodic reconcile (ADR-0004).
 - No authentication; safety relies on loopback binding.
 
 ## Describing a change

@@ -180,7 +180,7 @@ discovery.
 | Candidate fails `nginx -t` | `sync_failed` | Live config never touched |
 | Failure after install | `sync_failed` | Existing rollback restores the backup and reloads |
 | Lock busy longer than 10s | `deferred` | The dirty follow-up, or the next periodic run |
-| Attempt exceeds 60s | `timeout` | Next period |
+| Attempt exceeds 60s (including a hung `nginx -t` or reload) | `timeout`; the exec stream is closed so the attempt returns and the sync slot is freed | Next period. Closing the stream does not stop the script inside the proxy: a cancelled activation may still finish its rollback and reload, and can briefly overlap the next attempt. Each run validates and rolls back on its own, and the next reconcile corrects any drift (accepted risk) |
 | Controller restarts mid-reconcile | None needed | Stateless; the startup reconcile recomputes |
 
 ## Verification

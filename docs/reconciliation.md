@@ -29,7 +29,7 @@ inside a running container named `atlas-proxy` that carries
 |---|---|
 | Controller start | Runs in the background, retrying with increasing delay (1s up to 30s) until it succeeds. The API is available immediately |
 | Every 30 seconds | Full reconcile |
-| After a successful deploy, start, stop, restart, or delete | Runs right away. If another reconcile holds the lock for more than 10s, the result is `deferred`, and the current holder runs one extra reconcile when it finishes |
+| After a successful deploy, start, stop, restart, or delete | Runs right away. If another reconcile holds the lock for more than 10s, the result is `deferred`, and the current holder runs one extra reconcile when it finishes. A change deferred during that extra reconcile waits for the next periodic run (at most 30s) |
 
 Each attempt is limited to 60 seconds. Changes made outside Atlas, such
 as `docker rm` or recreating the proxy, are picked up within about 30

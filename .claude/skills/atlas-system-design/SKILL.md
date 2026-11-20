@@ -102,7 +102,7 @@ catalog to walk through:
 | Image pull fails / not found | | | |
 | Container created, start fails (port conflict) | | | must not leave `Created` container |
 | Client disconnects / ctx canceled mid-deploy | | | detached cleanup ctx |
-| Deploy OK, proxy sync fails | | | currently logged only; no reconcile loop |
+| Deploy OK, proxy sync fails | | | reported as `proxy_sync`; startup/periodic reconcile repairs it (ADR-0004) |
 | Candidate Nginx config invalid | | | never activate; keep previous |
 | Nginx reload fails after activation | | | rollback trap in `ActivateStagedProxyConfig` |
 | Concurrent requests mutate same app / proxy | | | `proxySyncer` lock is per-process only |

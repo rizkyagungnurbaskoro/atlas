@@ -1,6 +1,9 @@
 package docker
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestDeploySpecValidation(t *testing.T) {
 	validSpec := DeploySpec{
@@ -365,6 +368,68 @@ func TestDeploySpecVolumeValidation(t *testing.T) {
 
 			if !tt.wantErr && err != nil {
 				t.Fatalf("unexpected validation error: %v", err)
+			}
+		})
+	}
+}
+
+func TestDeploySpecReadinessValidation(t *testing.T) {
+	validSpec := DeploySpec{
+		Name:          "my-website",
+		Image:         "nginx:alpine",
+		HostPort:      8082,
+		ContainerPort: 80,
+		MemoryMB:      256,
+		CPUs:          0.5,
+	}
+
+	tests := []struct {
+		name      string
+		readiness *ReadinessSpec
+		wantErr   string // substring; "" means valid
+	}{
+		{name: "absent"},
+		{name: "empty", readiness: &ReadinessSpec{}},
+		{name: "root path", readiness: &ReadinessSpec{Path: "/"}},
+		{name: "path with query", readiness: &ReadinessSpec{Path: "/healthz?full=1&x=%20"}},
+		{name: "path with sub-delims", readiness: &ReadinessSpec{Path: "/a/b-c_d.e~f!$&'()*+,;=:@"}},
+		{name: "path at limit", readiness: &ReadinessSpec{Path: "/" + strings.Repeat("a", 255)}},
+		{name: "timeout min", readiness: &ReadinessSpec{TimeoutSeconds: 1}},
+		{name: "timeout max", readiness: &ReadinessSpec{TimeoutSeconds: 120}},
+		{name: "path too long", readiness: &ReadinessSpec{Path: "/" + strings.Repeat("a", 256)}, wantErr: "readiness path"},
+		{name: "missing slash", readiness: &ReadinessSpec{Path: "healthz"}, wantErr: "readiness path"},
+		{name: "absolute URL", readiness: &ReadinessSpec{Path: "http://x/"}, wantErr: "readiness path"},
+		{name: "space", readiness: &ReadinessSpec{Path: "/a b"}, wantErr: "readiness path"},
+		{name: "CR", readiness: &ReadinessSpec{Path: "/a\rb"}, wantErr: "readiness path"},
+		{name: "LF", readiness: &ReadinessSpec{Path: "/a\nHost: evil"}, wantErr: "readiness path"},
+		{name: "CRLF injection", readiness: &ReadinessSpec{Path: "/ HTTP/1.1\r\nHost: evil\r\n\r\n"}, wantErr: "readiness path"},
+		{name: "fragment", readiness: &ReadinessSpec{Path: "/a#b"}, wantErr: "readiness path"},
+		{name: "NUL", readiness: &ReadinessSpec{Path: "/a\x00"}, wantErr: "readiness path"},
+		{name: "tab", readiness: &ReadinessSpec{Path: "/a\tb"}, wantErr: "readiness path"},
+		{name: "non-ASCII", readiness: &ReadinessSpec{Path: "/café"}, wantErr: "readiness path"},
+		{name: "backslash", readiness: &ReadinessSpec{Path: "/a\\b"}, wantErr: "readiness path"},
+		{name: "negative timeout", readiness: &ReadinessSpec{TimeoutSeconds: -1}, wantErr: "readiness timeout"},
+		{name: "timeout too long", readiness: &ReadinessSpec{TimeoutSeconds: 121}, wantErr: "readiness timeout"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := validSpec
+			spec.Readiness = tt.readiness
+			err := spec.Validate()
+
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %v, want one containing %q", err, tt.wantErr)
+			}
+			// Errors never echo the submitted value.
+			if tt.readiness.Path != "" && strings.Contains(err.Error(), tt.readiness.Path) {
+				t.Errorf("error %q echoes the path", err)
 			}
 		})
 	}

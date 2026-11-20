@@ -26,6 +26,9 @@ type App struct {
 type Manager struct {
 	client *client.Client
 	cfg    Config
+	// readinessTiming overrides the readiness clock and intervals in
+	// tests; nil selects the defaults.
+	readinessTiming *readinessTiming
 }
 
 // Config selects where applications are reached. The zero value of

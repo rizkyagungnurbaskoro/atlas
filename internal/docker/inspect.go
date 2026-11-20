@@ -15,6 +15,14 @@ type AppDetail struct {
 	Image   string `json:"image"`
 	State   string `json:"state"`
 	Running bool   `json:"running"`
+	// RestartCount is how often Docker restarted the container.
+	RestartCount int `json:"restart_count"`
+	// Health is the Docker health status (none, starting, healthy,
+	// unhealthy); empty when the container reports none.
+	Health string `json:"health,omitempty"`
+	// ExitCode is the last exit code; 0 while the container has not
+	// exited.
+	ExitCode int `json:"exit_code"`
 }
 
 // InspectApp retrieves information about an Atlas-managed container.
@@ -50,11 +58,19 @@ func (m *Manager) InspectApp(
 		return nil, fmt.Errorf("container state unavailable")
 	}
 
+	var health string
+	if c.State.Health != nil {
+		health = string(c.State.Health.Status)
+	}
+
 	return &AppDetail{
-		ID:      c.ID,
-		Name:    c.Name,
-		Image:   c.Config.Image,
-		State:   string(c.State.Status),
-		Running: c.State.Running,
+		ID:           c.ID,
+		Name:         c.Name,
+		Image:        c.Config.Image,
+		State:        string(c.State.Status),
+		Running:      c.State.Running,
+		RestartCount: c.RestartCount,
+		Health:       health,
+		ExitCode:     c.State.ExitCode,
 	}, nil
 }

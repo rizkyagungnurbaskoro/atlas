@@ -147,8 +147,8 @@ func TestNewControllerRequestTokenGuard(t *testing.T) {
 		allowed bool
 	}{
 		{"http://127.0.0.1:9000/apps", true},
-		{"http://localhost:19000/apps", true},
-		{"http://LOCALHOST:19000/apps", true},
+		{"http://localhost:19000/apps", false}, // names are never trusted; env URLs are normalized to 127.0.0.1
+		{"http://LOCALHOST:19000/apps", false},
 		{"http://[::1]:9000/apps", true},
 		{"HTTP://127.0.0.1:9000/apps", true},
 		{"http://example.invalid:9000/apps", false},
@@ -227,7 +227,7 @@ func TestWriteAtlasHomeNotice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get working directory: %v", err)
 	}
-	want := "Note: ATLAS_HOME is not set; using the current directory " + cwd +
+	want := "Note: ATLAS_HOME is not set or empty; using the current directory " + cwd +
 		". Set ATLAS_HOME to a fixed directory so later runs of atlas init use the same proxy configuration.\n"
 
 	tests := []struct {

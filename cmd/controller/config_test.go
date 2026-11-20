@@ -162,6 +162,24 @@ func TestNewServerZeroListenAddrPanics(t *testing.T) {
 	newServer(listenAddr{}, manager, authDisabled(), newProxySyncer(context.Background(), manager))
 }
 
+// TestNewServerHandBuiltListenAddrPanics checks that newServer re-applies
+// the loopback rules, so a listenAddr built by hand cannot bind a
+// non-loopback or unnormalized address.
+func TestNewServerHandBuiltListenAddrPanics(t *testing.T) {
+	for _, addr := range []string{"0.0.0.0:9000", ":9000", "192.168.1.10:9000", "localhost:9000", "127.0.0.1:0"} {
+		t.Run(addr, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("newServer with hand-built listenAddr %q did not panic", addr)
+				}
+			}()
+
+			manager := &recordingManager{}
+			newServer(listenAddr{addr: addr}, manager, authDisabled(), newProxySyncer(context.Background(), manager))
+		})
+	}
+}
+
 func TestLogControllerConfig(t *testing.T) {
 	token := randomTestToken(t)
 

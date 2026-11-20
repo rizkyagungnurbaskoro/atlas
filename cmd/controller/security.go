@@ -109,7 +109,10 @@ func (a authConfig) matches(token string) bool {
 // It panics on a listenAddr not built by loadListenAddr or
 // defaultListenAddr; that is a programming error caught at startup.
 func newServer(addr listenAddr, manager AppManager, auth authConfig, syncer *proxySyncer) *http.Server {
-	if addr.addr == "" {
+	// Re-check the loopback rules here so a listenAddr built by hand
+	// inside this package can never bind a non-loopback or all-interfaces
+	// address (an empty Addr would mean ":http").
+	if !controladdr.ValidListenAddr(addr.addr) {
 		panic("controller: listenAddr must come from loadListenAddr or defaultListenAddr")
 	}
 

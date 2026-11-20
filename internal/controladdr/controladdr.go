@@ -116,7 +116,7 @@ func parseListenAddr(value string) (string, error) {
 // explicit port and nothing else (no credentials, path other than "/",
 // query or fragment); an invalid value is an error rather than a silent
 // fallback. The result is normalized to "http://" + host:port with a
-// lowercase host and no trailing slash.
+// lowercase host, localhost replaced by 127.0.0.1 and no trailing slash.
 func LoadControllerURL(lookup func(string) (string, bool)) (string, error) {
 	value, ok := lookup(EnvURL)
 	if !ok {
@@ -170,7 +170,30 @@ func parseControllerURL(value string) (string, error) {
 		return "", errPort
 	}
 
-	return "http://" + net.JoinHostPort(asciiLower(host), port), nil
+	// Normalize localhost to 127.0.0.1, as the listen side does, so the
+	// CLI never asks the resolver where "localhost" is and the token
+	// cannot follow a hostile hosts or DNS answer.
+	host = asciiLower(host)
+	if host == "localhost" {
+		host = "127.0.0.1"
+	}
+
+	return "http://" + net.JoinHostPort(host, port), nil
+}
+
+// IsLoopbackIP reports whether host is exactly the literal 127.0.0.1 or
+// ::1 (without brackets). Unlike IsLoopbackName it does not accept the
+// name localhost, so a check based on it never depends on name
+// resolution.
+func IsLoopbackIP(host string) bool {
+	return host == "127.0.0.1" || host == "::1"
+}
+
+// ValidListenAddr reports whether addr is a listen address in the exact
+// normalized form LoadListenAddr returns.
+func ValidListenAddr(addr string) bool {
+	normalized, err := parseListenAddr(addr)
+	return err == nil && normalized == addr
 }
 
 func isBracketed(s string) bool {

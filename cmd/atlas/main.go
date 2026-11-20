@@ -52,7 +52,10 @@ func newControllerRequest(ctx context.Context, method, rawURL string, body io.Re
 	}
 
 	if enabled {
-		if req.URL.Scheme != "http" || !controladdr.IsLoopbackName(req.URL.Hostname()) {
+		// Only loopback IP literals: LoadControllerURL already turns
+		// localhost into 127.0.0.1, so no lookup ever decides where the
+		// token goes.
+		if req.URL.Scheme != "http" || !controladdr.IsLoopbackIP(req.URL.Hostname()) {
 			return nil, errTokenNonLoopback
 		}
 

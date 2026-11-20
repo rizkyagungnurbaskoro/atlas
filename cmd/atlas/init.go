@@ -58,7 +58,7 @@ func writeAtlasHomeNotice(w io.Writer) {
 		return
 	}
 
-	fmt.Fprintf(w, "Note: ATLAS_HOME is not set; using the current directory %s. "+
+	fmt.Fprintf(w, "Note: ATLAS_HOME is not set or empty; using the current directory %s. "+
 		"Set ATLAS_HOME to a fixed directory so later runs of atlas init use the same proxy configuration.\n", home)
 }
 

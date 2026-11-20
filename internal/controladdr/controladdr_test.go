@@ -167,8 +167,8 @@ func TestLoadControllerURL(t *testing.T) {
 		{name: "unset uses default", unset: true, want: DefaultURL},
 		{name: "default value", value: "http://127.0.0.1:9000", want: "http://127.0.0.1:9000"},
 		{name: "trailing slash normalized", value: "http://127.0.0.1:9000/", want: "http://127.0.0.1:9000"},
-		{name: "localhost custom port", value: "http://localhost:19000", want: "http://localhost:19000"},
-		{name: "uppercase localhost lowercased", value: "http://LOCALHOST:19000", want: "http://localhost:19000"},
+		{name: "localhost normalized", value: "http://localhost:19000", want: "http://127.0.0.1:19000"},
+		{name: "uppercase localhost normalized", value: "http://LOCALHOST:19000", want: "http://127.0.0.1:19000"},
 		{name: "ipv6 loopback", value: "http://[::1]:9000", want: "http://[::1]:9000"},
 		{name: "uppercase scheme", value: "HTTP://127.0.0.1:9000", want: "http://127.0.0.1:9000"},
 
@@ -254,6 +254,29 @@ func TestLoadControllerURLNeverEchoesCredentials(t *testing.T) {
 		if msg := err.Error(); strings.Contains(msg, password) || strings.Contains(msg, "p@") ||
 			strings.Contains(msg, "u:") || strings.Contains(msg, "@") {
 			t.Errorf("error %q leaks userinfo", msg)
+		}
+	}
+}
+
+func TestIsLoopbackIP(t *testing.T) {
+	for host, want := range map[string]bool{
+		"127.0.0.1": true, "::1": true,
+		"localhost": false, "[::1]": false, "127.0.0.2": false, "0.0.0.0": false, "": false,
+	} {
+		if got := IsLoopbackIP(host); got != want {
+			t.Errorf("IsLoopbackIP(%q) = %v, want %v", host, got, want)
+		}
+	}
+}
+
+func TestValidListenAddr(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"127.0.0.1:9000": true, "[::1]:19000": true,
+		"localhost:9000": false, // valid input, but not the normalized form
+		"0.0.0.0:9000":   false, ":9000": false, "": false, "127.0.0.1:0": false,
+	} {
+		if got := ValidListenAddr(addr); got != want {
+			t.Errorf("ValidListenAddr(%q) = %v, want %v", addr, got, want)
 		}
 	}
 }

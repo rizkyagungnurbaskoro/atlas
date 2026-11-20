@@ -131,13 +131,23 @@ func GenerateNginxAppServers(routes []ProxyRoute) (string, error) {
 		}
 		seen[route.Hostname] = true
 
+		// The upstream is a variable resolved per request through
+		// Docker's embedded DNS (127.0.0.11). A stopped or missing app
+		// then yields 502 instead of preventing Nginx from starting or
+		// reloading, and an app restarted with a new IP is found again
+		// once the cached answer expires. proxy_pass has no URI part,
+		// so the original request URI is passed unchanged.
 		fmt.Fprintf(&builder, `
  server {
      listen 80;
      server_name %s;
 
+     resolver 127.0.0.11 valid=10s ipv6=off;
+     resolver_timeout 5s;
+
      location / {
-         proxy_pass http://%s:%d;
+         set $atlas_upstream http://%s:%d;
+         proxy_pass $atlas_upstream;
 
          proxy_set_header Host $host;
          proxy_set_header X-Real-IP $remote_addr;

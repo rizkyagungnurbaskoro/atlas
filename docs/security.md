@@ -6,7 +6,10 @@ authentication), and what it does not protect against.
 
 ## Trust boundary
 
-The Controller listens only on `127.0.0.1:9000`. When `ATLAS_API_TOKEN`
+The Controller listens only on loopback: `127.0.0.1:9000` by default,
+or the address in `ATLAS_CONTROLLER_ADDR`, which must also be loopback
+(`127.0.0.1`, `[::1]` or `localhost`, see
+[Listen address and CLI URL](#listen-address-and-cli-url)). When `ATLAS_API_TOKEN`
 is set, every request must also carry that token (see
 [API token authentication](#api-token-authentication)); anything that
 holds the token and can reach the address has full control of
@@ -32,7 +35,8 @@ The browser checks run in `requireLocalRequest` and the token check in
 `requireAPIToken` (`cmd/controller/security.go`), in the order below,
 before routing and before any request body is read. They apply to every
 route, including unknown paths and `OPTIONS` preflights. `main` runs
-`newServer`, which binds `127.0.0.1:9000` and serves `newHandler` (these
+`newServer`, which binds the validated loopback listen address (default
+`127.0.0.1:9000`) and serves `newHandler` (these
 middlewares wrapped around the router). A test fails if `newServer`
 changes; `main` must keep calling `newServer`. (The one exception:
 `OPTIONS *` is answered by Go's HTTP server itself, before any Atlas
@@ -65,6 +69,38 @@ rejected request: reason=<host|browser-origin|content-type|auth> method="…" pa
 
 Logged values are truncated to 128 bytes and quoted. The `Origin` value,
 the `Authorization` header and the query string are not logged.
+
+## Listen address and CLI URL
+
+Since M5b ([ADR-0006](adr/0006-configuration.md)) both ends are
+configurable, but only to loopback. The rules are in
+`internal/controladdr`.
+
+| Variable | Used by | Default | Accepted values |
+|---|---|---|---|
+| `ATLAS_CONTROLLER_ADDR` | Controller | `127.0.0.1:9000` | `host:port` with host exactly `127.0.0.1`, `[::1]` or `localhost` (normalized to `127.0.0.1`) and port `1`-`65535` |
+| `ATLAS_CONTROLLER_URL` | CLI | `http://127.0.0.1:9000` | `http://host:port` with host exactly `127.0.0.1`, `[::1]` or `localhost`, an explicit port, and no credentials, path, query or fragment |
+
+- **Fail closed.** A set but invalid value, including an empty one, is
+  an error; neither side falls back to the default. The Controller exits
+  with `configuration error: invalid ATLAS_CONTROLLER_ADDR: …` before it
+  contacts Docker; the CLI prints `Error: invalid ATLAS_CONTROLLER_URL:
+  …` and sends no request. Values are not trimmed.
+- **No remote bind.** `0.0.0.0`, `::`, LAN and public addresses, other
+  `127/8` addresses, IPv4-mapped IPv6 and zone IDs are refused. Use an
+  [SSH tunnel](#remote-management-via-ssh-tunnel) for remote management.
+- **No https.** The Controller serves plain HTTP on loopback, so
+  `https://` URLs are refused rather than failing with a TLS error.
+- **Token guard.** When `ATLAS_API_TOKEN` is set, the CLI refuses to
+  send it to anything but an `http` URL with a loopback host
+  (`refusing to send API token to non-loopback controller URL`), even if
+  such a URL reached the request code by another path.
+- **No secrets in output.** Errors never echo the configured value (a
+  URL may contain a password). At startup the Controller logs
+  `configuration: listen=<addr> (source=default|ATLAS_CONTROLLER_ADDR) auth=enabled|disabled`
+  and `Atlas Controller listening on <addr>`; neither contains the token.
+- **Host allowlist unchanged.** The `Host` check accepts any valid port,
+  so a custom listen port needs no further configuration.
 
 ## API token authentication
 
@@ -133,10 +169,59 @@ apps would receive it.
   `Content-Type`. With authentication enabled, every call also needs the
   `Authorization` header.
 - SSH tunnels and port forwards that target `localhost` or `127.0.0.1`
-  on any port, for example `ssh -L 19000:127.0.0.1:9000 host` then
-  `http://localhost:19000`.
+  on any port, for example `ssh -N -L 127.0.0.1:19000:127.0.0.1:9000 host`
+  then `ATLAS_CONTROLLER_URL=http://127.0.0.1:19000` (see
+  [Remote management via SSH tunnel](#remote-management-via-ssh-tunnel)).
 - Opening a `GET` URL directly in the browser address bar
   (`Sec-Fetch-Site: none`).
+
+## Remote management via SSH tunnel
+
+The Controller never listens on a network interface. To manage a remote
+Atlas host, forward a local port to its loopback address over SSH.
+
+1. **Server.** Run the Controller on loopback (the default
+   `127.0.0.1:9000`, or a loopback `ATLAS_CONTROLLER_ADDR`). Set
+   `ATLAS_API_TOKEN`; it is strongly recommended whenever a tunnel is
+   used (see risks below).
+2. **Client.** Open the tunnel with the local end bound to loopback:
+
+   ```bash
+   ssh -N -L 127.0.0.1:9000:127.0.0.1:9000 user@host
+   ```
+
+   Always write the local bind address `127.0.0.1`. Never use `-g`,
+   `GatewayPorts`, `0.0.0.0` or `*` for the local end: that exposes the
+   Controller to your network.
+3. **Default URL.** With the same local port, the CLI's default
+   `http://127.0.0.1:9000` works. SSH does not rewrite the `Host` header,
+   so the Controller sees `Host: 127.0.0.1:9000` and accepts it.
+4. **Different local port.** If port 9000 is taken on the client, pick
+   another local port and point the CLI at it:
+
+   ```bash
+   ssh -N -L 127.0.0.1:19000:127.0.0.1:9000 user@host
+   export ATLAS_CONTROLLER_URL=http://127.0.0.1:19000
+   ```
+
+   The `Host` allowlist ignores the port, so `Host: 127.0.0.1:19000` is
+   accepted.
+5. **Custom remote port.** If the server sets
+   `ATLAS_CONTROLLER_ADDR=127.0.0.1:19500`, change the right-hand side:
+   `-L 127.0.0.1:9000:127.0.0.1:19500`.
+6. **Token.** Export the same `ATLAS_API_TOKEN` on the client (load it
+   from a `0600` file as described above). It crosses the network only
+   inside the encrypted tunnel.
+7. **Risks.**
+   - Every local user and process on the client can connect to the
+     forwarded port while the tunnel is open, so the token is effectively
+     required.
+   - `atlas init` does not use the tunnel. It talks to Docker directly
+     through `DOCKER_HOST`/`DOCKER_CONTEXT`, and the Nginx configuration
+     path it bind-mounts refers to the Docker host's filesystem. Run
+     `atlas init` on the Atlas host itself.
+8. **Unsupported.** Binding the Controller to a LAN or public address,
+   reverse proxies that rewrite `Host`, and Tailscale `serve`/`funnel`.
 
 ## Volume ownership
 
@@ -154,7 +239,8 @@ the manual migration steps.
 ## Residual risks and gaps
 
 - **Authentication is opt-in.** With `ATLAS_API_TOKEN` unset, any local
-  process or OS user that can reach `127.0.0.1:9000` can use the full
+  process or OS user that can reach the Controller's loopback port
+  (default `127.0.0.1:9000`) can use the full
   API; the header checks do not stop it. Set the token on any machine
   with other users or untrusted containers.
 - **Containers on Docker Desktop and Colima** may reach the host loopback
@@ -188,7 +274,8 @@ the manual migration steps.
 - **Unsupported deployments:** Tailscale `serve`/`funnel`, reverse
   proxies that rewrite `Host`, and binding the Controller to a
   non-loopback address remain unsupported: the token without TLS does
-  not make network exposure safe.
+  not make network exposure safe. `ATLAS_CONTROLLER_ADDR` refuses
+  non-loopback addresses.
 - **Any port is accepted** in the `Host` header. Anything that forwards
-  traffic to port 9000 while keeping a `localhost`/`127.0.0.1` Host is
-  trusted the same as a direct local client.
+  traffic to the Controller's port while keeping a `localhost`/`127.0.0.1`
+  Host is trusted the same as a direct local client.

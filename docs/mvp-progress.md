@@ -69,7 +69,7 @@ Use merge commits (not squash), so the stacked branches keep their SHAs.
 | M7 Deployment identity & concurrency | review fixes applied; awaiting owner merge (after #9) | `mvp/m7-deployment-identity` (base: M1 branch) | [#10](https://github.com/rizkyagungnurbaskoro/atlas/pull/10) | `b661fdc` `6c4b599` `c93d17a` `8529087` + review fixes | local suite pass; CI standard + integration pass (16/16 shared); reviewer: approve with minor changes, P2s fixed. Note: intermediate commit `b661fdc` does not build alone (tip does) |
 | M3 Proxy reconciliation | review fixes applied; awaiting owner merge (after #9, #10) | `mvp/m3-proxy-reconciliation` (base: M7 branch) | [#11](https://github.com/rizkyagungnurbaskoro/atlas/pull/11) | `384936b` `ea09267` `9152ff4` `81b6298` `6f1f3e2` + review fixes | local suite pass; CI standard + integration pass (18/18 shared); reviewer: approve with minor changes, P2 (hung exec) fixed |
 | M4 Graceful shutdown | review fixes applied; awaiting owner merge (after #9, #10, #11) | `mvp/m4-graceful-shutdown` (base: M3 branch) | [#12](https://github.com/rizkyagungnurbaskoro/atlas/pull/12) | `98c3ba3` `3c31db6` + review fixes | local suite pass; CI standard + integration pass (18/18 shared); reviewer: approve (P3 only; F1, F3, F4, F5 applied) |
-| M5b Controller/CLI configuration | pending | — | — | — | — |
+| M5b Controller/CLI configuration | in review | `mvp/m5b-configuration` (base: M4 branch) | pending | see PR | local suite pass; CI and review pending |
 | M6 Application reachability | pending | — | — | — | — |
 | M8 Readiness | pending | — | — | — | — |
 | M9 Redeploy & rollback | pending | — | — | — | — |
@@ -84,14 +84,20 @@ None yet.
 ## Pending owner approvals
 
 - Merging the stacked PRs, in order.
+- M5b design deviations from the roadmap wording (ADR-0006, "Owner
+  decisions"): non-loopback controller bind is refused outright (no
+  token + opt-in path); the M0 Host allowlist stays port-agnostic;
+  the `ATLAS_HOME` default is unchanged (moving it breaks the proxy
+  bind-mount check), with migration deferred to M10 and an `atlas init`
+  notice when it is unset; new package `internal/controladdr`;
+  `localhost` normalized to `127.0.0.1` for listening.
 - Optional: making `ATLAS_API_TOKEN` mandatory (follow-up to M5a).
 - Optional: migrating or removing the unlabeled development volume
   `atlas-persist-test-data` (see `docs/volumes.md`).
 
 ## Next implementation task
 
-Finish M4 (CI + review), then M5b (stacked on M4): configurable controller
-address (loopback default; non-loopback refused without API token and
-explicit opt-in), configurable CLI controller URL (`ATLAS_CONTROLLER_URL`),
-stable `ATLAS_HOME` default with migration from `.atlas-local`, documented
-precedence, M0 Host allowlist kept compatible with SSH tunnels.
+Finish M5b (CI + review), then M6 (stacked on M5b): application
+reachability — configurable base domain (replacing the hard-coded
+`.localhost` in the deploy label and proxy validation) and the proxy
+bind address, with loopback-safe defaults and no public exposure.

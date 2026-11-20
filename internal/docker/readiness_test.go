@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -66,8 +67,8 @@ func (c *fakeReadinessClock) sleep(ctx context.Context, d time.Duration) error {
 type probeReply struct {
 	stdout   string
 	exitCode int
-	// hang keeps the stream open without output until the client
-	// closes it or the test ends.
+	// hang keeps the stream open after stdout (if any) until the
+	// client closes it or the test ends, like a streaming body.
 	hang bool
 }
 
@@ -80,9 +81,10 @@ type readinessEngine struct {
 	app       func(n int) *container.InspectResponse
 	appStatus int // non-zero: every app inspect fails with this status
 
-	proxyLabels  map[string]string
-	proxyStopped bool
-	proxyStatus  int
+	proxyLabels   map[string]string
+	proxyStopped  bool
+	proxyStatus   int
+	proxyNetworks map[string]any // NetworkSettings.Networks of atlas-proxy
 
 	// probe returns the reply for the n-th probe exec (0-based).
 	probe func(n int) probeReply
@@ -113,9 +115,12 @@ func newReadinessEngine(t *testing.T) *readinessEngine {
 		t:           t,
 		app:         func(int) *container.InspectResponse { return readyInspect() },
 		proxyLabels: map[string]string{"atlas.proxy": "true"},
-		probe:       func(int) probeReply { return probeReply{stdout: "HTTP/1.1 200 OK\r\n\r\n"} },
-		byID:        map[string]int{},
-		release:     make(chan struct{}),
+		proxyNetworks: map[string]any{
+			atlasNetworkName: map[string]any{"IPAddress": "172.18.0.2"},
+		},
+		probe:   func(int) probeReply { return probeReply{stdout: "HTTP/1.1 200 OK\r\n\r\n"} },
+		byID:    map[string]int{},
+		release: make(chan struct{}),
 	}
 }
 
@@ -154,10 +159,11 @@ func (e *readinessEngine) handle(w http.ResponseWriter, r *http.Request, path st
 			return true
 		}
 		writeEngineJSON(w, http.StatusOK, map[string]any{
-			"Id":     readyProxyID,
-			"Name":   "/" + atlasProxyContainer,
-			"Config": map[string]any{"Labels": e.proxyLabels},
-			"State":  map[string]any{"Running": !e.proxyStopped},
+			"Id":              readyProxyID,
+			"Name":            "/" + atlasProxyContainer,
+			"Config":          map[string]any{"Labels": e.proxyLabels},
+			"State":           map[string]any{"Running": !e.proxyStopped},
+			"NetworkSettings": map[string]any{"Networks": e.proxyNetworks},
 		})
 
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/exec"):
@@ -232,12 +238,11 @@ func (e *readinessEngine) serveProbe(w http.ResponseWriter, n int) {
 	e.mu.Unlock()
 
 	reply := e.probe(n)
-	if reply.hang {
-		<-e.release
-		return
-	}
 	writeFrame(buf, 1, reply.stdout)
 	_ = buf.Flush()
+	if reply.hang {
+		<-e.release
+	}
 }
 
 // readyInspect returns a running, healthy-metadata app container.
@@ -289,7 +294,7 @@ func newReadinessManager(t *testing.T, e *readinessEngine) (*Manager, *fakeReadi
 		poll:      time.Second,
 		stability: 3 * time.Second,
 		heartbeat: 10 * time.Second,
-		probe:     3 * time.Second,
+		probe:     readinessProbeTimeout,
 		now:       clock.now,
 		sleep:     clock.sleep,
 	}
@@ -504,6 +509,60 @@ func TestWaitForReady(t *testing.T) {
 			},
 			want:  ReadinessResult{Status: ReadinessNotReady, Reason: ReadinessReasonExited, ExitCode: 2},
 			execs: 0,
+		},
+		{
+			name: "proxy not attached to atlas-network",
+			setup: func(e *readinessEngine) {
+				e.proxyNetworks = map[string]any{"bridge": map[string]any{"IPAddress": "172.17.0.2"}}
+			},
+			opts:  ReadinessOptions{Timeout: 5 * time.Second},
+			want:  ReadinessResult{Status: ReadinessUnknown, Reason: ReadinessReasonProxyUnavailable},
+			execs: 0,
+		},
+		{
+			name:  "proxy without network settings",
+			setup: func(e *readinessEngine) { e.proxyNetworks = nil },
+			opts:  ReadinessOptions{Timeout: 5 * time.Second},
+			want:  ReadinessResult{Status: ReadinessUnknown, Reason: ReadinessReasonProxyUnavailable},
+			execs: 0,
+		},
+		{
+			name: "paused and healthy is never ready",
+			setup: func(e *readinessEngine) {
+				e.app = inspectWith(0, func(c *container.InspectResponse) {
+					c.State.Paused = true
+					c.State.Status = container.StatePaused
+					c.State.Health = &container.Health{Status: container.Healthy}
+				})
+			},
+			opts:  ReadinessOptions{Timeout: 6 * time.Second},
+			want:  ReadinessResult{Status: ReadinessUnknown, Reason: ReadinessReasonProbeUnavailable},
+			execs: 0,
+		},
+		{
+			name: "paused after a successful probe waits until unpaused",
+			setup: func(e *readinessEngine) {
+				e.app = func(n int) *container.InspectResponse {
+					c := readyInspect()
+					if n >= 1 && n <= 5 {
+						c.State.Paused = true
+						c.State.Status = container.StatePaused
+					}
+					return c
+				}
+			},
+			opts:   ReadinessOptions{Timeout: 10 * time.Second},
+			want:   ReadinessResult{Status: ReadinessReady},
+			execs:  1,
+			minDur: 6 * time.Second,
+		},
+		{
+			name: "status line wins over the exit code",
+			setup: func(e *readinessEngine) {
+				e.probe = func(int) probeReply { return probeReply{stdout: "HTTP/1.1 200 OK\r\n\r\n", exitCode: 127} }
+			},
+			want:  ReadinessResult{Status: ReadinessReady},
+			execs: 1,
 		},
 		{
 			name: "nc missing in the proxy",
@@ -1014,5 +1073,59 @@ func TestWaitForReadyProbeHangs(t *testing.T) {
 	}
 	if n := len(e.execLog()); n != 5 {
 		t.Errorf("probe execs = %d, want one per poll (5)", n)
+	}
+}
+
+// TestWaitForReadyStreamingBody is a regression test: an app that sends
+// a valid status line and then keeps the body open (SSE, chunked, slow
+// body) is ready; the captured status line is used even though the
+// probe stream is cut off by the per-probe bound.
+func TestWaitForReadyStreamingBody(t *testing.T) {
+	e := newReadinessEngine(t)
+	e.probe = func(int) probeReply { return probeReply{stdout: "HTTP/1.1 200 OK\r\n\r\n", hang: true} }
+	manager, _, _ := newReadinessManager(t, e)
+	manager.readinessTiming.probe = 50 * time.Millisecond
+
+	got := manager.WaitForReady(context.Background(), readyAppID, ReadinessOptions{Timeout: 5 * time.Second})
+	if !got.Ready() {
+		t.Fatalf("WaitForReady = %+v, want ready", got)
+	}
+	if n := len(e.execLog()); n != 1 {
+		t.Errorf("probe execs = %d, want 1", n)
+	}
+}
+
+// TestWaitForReadyStopsReadingAfterStatusLine checks that the probe
+// stops reading once the first line is captured: a large, endless body
+// does not hold the probe until its bound.
+func TestWaitForReadyStopsReadingAfterStatusLine(t *testing.T) {
+	e := newReadinessEngine(t)
+	body := "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n" + strings.Repeat("data: x\n\n", 1<<16)
+	e.probe = func(int) probeReply { return probeReply{stdout: body, hang: true} }
+	manager, _, _ := newReadinessManager(t, e)
+	manager.readinessTiming.probe = time.Minute
+
+	started := time.Now()
+	got := manager.WaitForReady(context.Background(), readyAppID, ReadinessOptions{})
+	if !got.Ready() {
+		t.Fatalf("WaitForReady = %+v, want ready", got)
+	}
+	if wall := time.Since(started); wall > 10*time.Second {
+		t.Errorf("probe took %s of wall time, want it to stop after the status line", wall)
+	}
+}
+
+func TestStatusLineWriter(t *testing.T) {
+	w := &statusLineWriter{limit: 16}
+	if _, err := w.Write([]byte("HTTP/1.1 2")); err != nil {
+		t.Fatalf("partial line: %v", err)
+	}
+	if _, err := w.Write([]byte("00 OK\r\nrest")); !errors.Is(err, errStatusLineCaptured) {
+		t.Fatalf("complete line: err = %v, want errStatusLineCaptured", err)
+	}
+
+	w = &statusLineWriter{limit: 4}
+	if n, err := w.Write([]byte("abcdefgh")); n != 8 || !errors.Is(err, errStatusLineCaptured) || w.buf.String() != "abcd" {
+		t.Fatalf("over limit: n=%d err=%v buf=%q", n, err, w.buf.String())
 	}
 }

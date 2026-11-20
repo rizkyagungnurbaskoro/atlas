@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -93,7 +94,8 @@ type ReadinessOptions struct {
 	// response to "/" counts.
 	Path string
 	// Timeout bounds the wait; 0 selects DefaultReadinessTimeout. It is
-	// raised to the stability window plus one poll interval if shorter.
+	// raised to MinReadinessTimeout (stability window plus one poll
+	// interval) if shorter.
 	Timeout time.Duration
 	// Report, when set, receives heartbeat messages (at most one per
 	// heartbeat interval) while the wait continues. It is called on the
@@ -107,13 +109,20 @@ const (
 	// running, without a restart, before it can be ready.
 	readinessStabilityWindow = 3 * time.Second
 	readinessHeartbeat       = 10 * time.Second
-	readinessProbeTimeout    = 3 * time.Second
+	// readinessNCWait is the nc connect/idle timeout (-w).
+	readinessNCWait = 2 * time.Second
+	// readinessProbeTimeout bounds one probe: nc's own timeout plus
+	// slack for the exec round trips.
+	readinessProbeTimeout = readinessNCWait + 2*time.Second
 	// readinessProbeStdoutBytes caps the probe response kept; only the
-	// status line is parsed.
+	// status line is parsed, and reading stops once it is complete.
 	readinessProbeStdoutBytes = 4 << 10
-	// readinessNCWaitSeconds is the nc connect/idle timeout argument.
-	readinessNCWaitSeconds = "2"
 )
+
+// MinReadinessTimeout is the shortest effective readiness wait: the
+// stability window plus one poll interval. Shorter timeouts are raised
+// to it.
+const MinReadinessTimeout = readinessStabilityWindow + readinessPollInterval
 
 // readinessTiming holds the readiness clock and intervals. Tests inject
 // a fake clock through Manager.readinessTiming.
@@ -366,6 +375,12 @@ func (m *Manager) WaitForReady(
 			})
 		}
 
+		// A paused container serves nothing: never ready (not even via
+		// the health shortcut) while paused; keep polling.
+		if state.Paused {
+			continue
+		}
+
 		// Health layer: unhealthy vetoes; healthy replaces the probe.
 		if state.Health != nil {
 			switch state.Health.Status {
@@ -380,7 +395,7 @@ func (m *Manager) WaitForReady(
 		}
 
 		// Probe layer.
-		if !probeSucceeded && !state.Paused && targetErr == nil {
+		if !probeSucceeded && targetErr == nil {
 			outcome := m.probeOnce(waitCtx, clock.probe, current, target, path, opts.Path != "")
 			if ctx.Err() != nil {
 				return canceled(ctx.Err())
@@ -536,25 +551,43 @@ func (m *Manager) probeOnce(
 	defer cancel()
 
 	// Read-only: no proxySyncer lock is needed.
-	proxyID, err := m.requireAtlasProxy(probeCtx)
-	if err == nil && proxyID == "" {
+	proxy, err := m.inspectOwnedAtlasProxy(probeCtx)
+	if err == nil && proxy.ID == "" {
 		err = errors.New("proxy inspection returned no ID")
 	}
 	if err != nil {
 		return probeUnavailableFor(err)
 	}
+	// The probe must travel atlas-network, like proxied requests do.
+	if proxy.NetworkSettings == nil || proxy.NetworkSettings.Networks[atlasNetworkName] == nil {
+		return probeOutcome{
+			kind:   probeUnavailable,
+			reason: ReadinessReasonProxyUnavailable,
+			err:    fmt.Errorf("proxy %q is not attached to %s", atlasProxyContainer, atlasNetworkName),
+		}
+	}
 
-	out, err := m.execProbe(probeCtx, proxyID, ip, target.port, readinessRequest(path, target.host))
+	out, err := m.execProbe(probeCtx, proxy.ID, ip, target.port, readinessRequest(path, target.host))
+
+	// A valid status line decides, however the stream ended: an app
+	// that keeps the body open (SSE, chunked, slow body) has answered.
+	if code, ok := parseProbeStatus(out.stdout); ok {
+		if strict && (code < 200 || code > 399) {
+			return probeOutcome{kind: probeBadStatus, status: code}
+		}
+		return probeOutcome{kind: probeOK, status: code}
+	}
+
 	if err != nil {
 		if errors.Is(err, errProbeTimedOut) {
-			// The application accepted nothing useful within the probe
+			// The application sent nothing useful within the probe
 			// bound; that is a failed probe, not a broken prober.
 			return probeOutcome{kind: probeNoResponse, err: err}
 		}
 		return probeUnavailableFor(err)
 	}
 
-	if out.exitCode == 126 || out.exitCode == 127 {
+	if len(out.stdout) == 0 && (out.exitCode == 126 || out.exitCode == 127) {
 		return probeOutcome{
 			kind:   probeUnavailable,
 			reason: ReadinessReasonProbeUnavailable,
@@ -562,17 +595,10 @@ func (m *Manager) probeOnce(
 		}
 	}
 
-	code, ok := parseProbeStatus(out.stdout)
-	if !ok {
-		return probeOutcome{
-			kind: probeNoResponse,
-			err:  fmt.Errorf("no HTTP status line (exit %d)", out.exitCode),
-		}
+	return probeOutcome{
+		kind: probeNoResponse,
+		err:  fmt.Errorf("no HTTP status line (exit %d)", out.exitCode),
 	}
-	if strict && (code < 200 || code > 399) {
-		return probeOutcome{kind: probeBadStatus, status: code}
-	}
-	return probeOutcome{kind: probeOK, status: code}
 }
 
 func probeUnavailableFor(err error) probeOutcome {
@@ -589,13 +615,42 @@ var errProbeTimedOut = errors.New("readiness probe timed out")
 
 // probeExecOutput is the captured result of one probe exec.
 type probeExecOutput struct {
-	stdout   []byte
+	stdout []byte
+	// exitCode is valid only when the exec was inspected after it
+	// ended (no error and no status line cut short).
 	exitCode int
 }
 
+// errStatusLineCaptured stops reading the probe stream once the first
+// response line is complete.
+var errStatusLineCaptured = errors.New("status line captured")
+
+// statusLineWriter keeps at most limit bytes and fails with
+// errStatusLineCaptured once a full line (or limit bytes) is held, so
+// the rest of a large or endless body is never read.
+type statusLineWriter struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (w *statusLineWriter) Write(p []byte) (int, error) {
+	room := w.limit - w.buf.Len()
+	if len(p) > room {
+		w.buf.Write(p[:room])
+	} else {
+		w.buf.Write(p)
+	}
+	if w.buf.Len() >= w.limit || bytes.IndexByte(w.buf.Bytes(), '\n') >= 0 {
+		return len(p), errStatusLineCaptured
+	}
+	return len(p), nil
+}
+
 // execProbe runs nc (no shell) inside the proxy container proxyID,
-// writes request to its stdin, closes stdin, and captures capped
-// stdout. Like execProxyRead, the hijacked stream is closed when ctx
+// writes request to its stdin, closes stdin, and captures stdout up to
+// the first line. Captured stdout is returned even with an error, so
+// the caller can use a status line that arrived before the stream was
+// cut off. Like execProxyRead, the hijacked stream is closed when ctx
 // ends.
 func (m *Manager) execProbe(
 	ctx context.Context,
@@ -608,7 +663,7 @@ func (m *Manager) execProbe(
 		ctx,
 		proxyID,
 		client.ExecCreateOptions{
-			Cmd:          []string{"nc", "-w", readinessNCWaitSeconds, ip.String(), strconv.Itoa(int(port))},
+			Cmd:          []string{"nc", "-w", strconv.Itoa(int(readinessNCWait / time.Second)), ip.String(), strconv.Itoa(int(port))},
 			AttachStdin:  true,
 			AttachStdout: true,
 			AttachStderr: true,
@@ -635,21 +690,29 @@ func (m *Manager) execProbe(
 		return probeExecOutput{}, probeStreamError(ctx, "close readiness probe input", err)
 	}
 
-	stdout := &cappedBuffer{limit: readinessProbeStdoutBytes}
+	stdout := &statusLineWriter{limit: readinessProbeStdoutBytes}
 	stderr := &cappedBuffer{limit: maxProxyStderrBytes}
-	if _, err := stdcopy.StdCopy(stdout, stderr, attached.Reader); err != nil {
-		return probeExecOutput{}, probeStreamError(ctx, "read readiness probe", err)
+	_, err = stdcopy.StdCopy(stdout, stderr, attached.Reader)
+	out := probeExecOutput{stdout: stdout.buf.Bytes()}
+	switch {
+	case errors.Is(err, errStatusLineCaptured):
+		// The first line is all the probe needs; the deferred Close
+		// drops the rest of the response.
+		return out, nil
+	case err != nil:
+		return out, probeStreamError(ctx, "read readiness probe", err)
 	}
 
 	status, err := m.client.ExecInspect(ctx, created.ID, client.ExecInspectOptions{})
 	if err != nil {
-		return probeExecOutput{}, fmt.Errorf("inspect readiness probe: %w", err)
+		return out, fmt.Errorf("inspect readiness probe: %w", err)
 	}
 	if status.Running {
-		return probeExecOutput{}, fmt.Errorf("readiness probe is still running: %w", errProbeTimedOut)
+		return out, fmt.Errorf("readiness probe is still running: %w", errProbeTimedOut)
 	}
 
-	return probeExecOutput{stdout: stdout.buf.Bytes(), exitCode: status.ExitCode}, nil
+	out.exitCode = status.ExitCode
+	return out, nil
 }
 
 // probeStreamError wraps a stream error, attributing it to the probe

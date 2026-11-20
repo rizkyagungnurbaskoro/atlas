@@ -959,3 +959,26 @@ func TestDeployStreamReportsProxySyncBeforeSuccess(t *testing.T) {
 		})
 	}
 }
+
+// TestProxySyncerShutdownCancelIsNotAFailure checks that an attempt cut
+// short by controller shutdown does not count as a proxy failure.
+func TestProxySyncerShutdownCancelIsNotAFailure(t *testing.T) {
+	rec := newFakeReconciler(fakeStep{err: fmt.Errorf("reconcile: %w", context.Canceled)})
+	s := newTestSyncer(rec)
+
+	parent, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	outcome, err := s.attempt(parent, "periodic")
+	if outcome != proxySyncFailed || !errors.Is(err, context.Canceled) {
+		t.Fatalf("attempt = (%q, %v), want failed with context.Canceled", outcome, err)
+	}
+
+	status := s.Status()
+	if status.ConsecutiveFailures != 0 {
+		t.Errorf("consecutive_failures = %d, want 0 after a shutdown cancel", status.ConsecutiveFailures)
+	}
+	if status.LastErrorClass != proxyErrNone {
+		t.Errorf("last_error_class = %q, want empty after a shutdown cancel", status.LastErrorClass)
+	}
+}

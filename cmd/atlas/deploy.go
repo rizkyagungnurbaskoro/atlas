@@ -13,6 +13,12 @@ import (
 )
 
 // deployApp deploys an application using a JSON file.
+// deployTimeout bounds a streaming deployment. The controller allows the
+// deploy itself up to 5 minutes, then may wait 10s for the proxy-sync lock
+// and run up to two 60s sync attempts before the final event, so the CLI
+// waits longer than that worst case (about 7m10s).
+const deployTimeout = 8 * time.Minute
+
 func deployApp(filePath string) error {
 	return deployAppAt(controllerURL, filePath)
 }
@@ -45,7 +51,7 @@ func deployAppAt(baseURL, filePath string) error {
 	// Send the deployment request to Atlas Controller.
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
-		6*time.Minute,
+		deployTimeout,
 	)
 	defer cancel()
 
@@ -63,7 +69,7 @@ func deployAppAt(baseURL, filePath string) error {
 	req.Header.Set("Accept", "application/x-ndjson")
 
 	client := &http.Client{
-		Timeout: 6 * time.Minute,
+		Timeout: deployTimeout,
 	}
 
 	// Inform the user that deployment has started.

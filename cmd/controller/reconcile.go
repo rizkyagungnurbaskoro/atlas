@@ -318,6 +318,14 @@ func (s *proxySyncer) attempt(parent context.Context, reason string) (proxySyncO
 	s.syncing = false
 
 	if err != nil {
+		// A shutdown cancels the syncer's base context. That is not a
+		// proxy failure, so it must not raise consecutive_failures or
+		// change the reported error class.
+		if parent.Err() != nil && errors.Is(err, context.Canceled) {
+			log.Printf("proxy sync (%s) canceled: controller shutting down", reason)
+			return proxySyncFailed, err
+		}
+
 		s.failures++
 		s.errorClass = classifyProxyError(err)
 		log.Printf("proxy sync (%s) failed [%s]: %v", reason, s.errorClass, err)

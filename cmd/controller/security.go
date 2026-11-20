@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"log"
@@ -71,23 +72,33 @@ func (a authConfig) matches(token string) bool {
 // newServer builds the Controller's HTTP server. main uses it, so tests
 // can prove the served handler is the hardened one and the bind address
 // stays on loopback.
-func newServer(manager AppManager, auth authConfig) *http.Server {
+//
+// syncer is the proxy syncer main runs in the background; handlers
+// trigger it after application changes.
+func newServer(manager AppManager, auth authConfig, syncer *proxySyncer) *http.Server {
 	return &http.Server{
 		Addr:              controllerAddr,
-		Handler:           newHandler(manager, auth),
+		Handler:           newHandlerWithSyncer(manager, auth, syncer),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 }
 
-// newHandler is the single constructor for the Controller's HTTP handler.
+// newHandler (or newHandlerWithSyncer) is the only constructor for the
+// Controller's HTTP handler.
 // It wraps the router with request hardening and then API token
 // authentication, so that every route, including /health and unknown
 // paths, is checked before routing and before any body is read. The local
 // request checks run first, so a forged Host or a browser Origin is
 // refused with 403 whether or not a valid token is sent. main must serve
-// newHandler, never newRouter directly.
+// newHandler (through newServer), never newRouter directly.
 func newHandler(manager AppManager, auth authConfig) http.Handler {
-	return requireLocalRequest(requireAPIToken(auth, newRouter(manager)))
+	return newHandlerWithSyncer(manager, auth, newProxySyncer(context.Background(), manager))
+}
+
+// newHandlerWithSyncer is newHandler with an explicit proxy syncer, so
+// the served handler shares the syncer that main runs in the background.
+func newHandlerWithSyncer(manager AppManager, auth authConfig, syncer *proxySyncer) http.Handler {
+	return requireLocalRequest(requireAPIToken(auth, newRouterWithSyncer(manager, syncer)))
 }
 
 // requireAPIToken rejects requests without the configured API token. When

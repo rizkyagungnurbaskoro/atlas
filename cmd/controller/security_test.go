@@ -17,7 +17,7 @@ import (
 )
 
 // recordingManager is a goroutine-safe AppManager, ProgressAppManager and
-// ProxySyncManager that records every call it receives. Security tests use
+// ProxyReconciler that records every call it receives. Security tests use
 // it to prove that rejected requests never reach the Docker manager.
 type recordingManager struct {
 	mu    sync.Mutex
@@ -27,7 +27,7 @@ type recordingManager struct {
 var (
 	_ AppManager         = (*recordingManager)(nil)
 	_ ProgressAppManager = (*recordingManager)(nil)
-	_ ProxySyncManager   = (*recordingManager)(nil)
+	_ ProxyReconciler    = (*recordingManager)(nil)
 )
 
 func (m *recordingManager) record(op string) {
@@ -92,9 +92,9 @@ func (m *recordingManager) DeleteApp(ctx context.Context, id string) error {
 	return nil
 }
 
-func (m *recordingManager) SyncProxyConfig(ctx context.Context) (string, error) {
+func (m *recordingManager) ReconcileProxyConfig(ctx context.Context) (atlasdocker.ProxyReconcileResult, error) {
 	m.record("sync")
-	return "synced", nil
+	return atlasdocker.ProxyReconcileResult{Changed: true}, nil
 }
 
 const securityValidSpec = `{"name":"demo","image":"nginx:alpine","host_port":8082,"container_port":80,"memory_mb":256,"cpus":0.5}`
@@ -122,6 +122,7 @@ var securityRoutes = []struct {
 	{http.MethodDelete, "/apps/demo", "", http.StatusOK},
 	{http.MethodGet, "/apps/demo/logs", "", http.StatusOK},
 	{http.MethodGet, "/apps/demo", "", http.StatusOK},
+	{http.MethodGet, "/proxy/status", "", http.StatusOK},
 	{http.MethodGet, "/no-such-path", "", http.StatusNotFound},
 }
 
@@ -476,7 +477,7 @@ func TestSecurityNewHandlerNilManagerServesHealth(t *testing.T) {
 // its own server, so reviewers must keep main calling newServer.
 func TestSecurityServerIsHardenedAndLoopback(t *testing.T) {
 	manager := &recordingManager{}
-	server := newServer(manager, authDisabled())
+	server := newServer(manager, authDisabled(), newProxySyncer(context.Background(), manager))
 
 	if server.Addr != "127.0.0.1:9000" {
 		t.Fatalf("server.Addr = %q, want loopback 127.0.0.1:9000", server.Addr)

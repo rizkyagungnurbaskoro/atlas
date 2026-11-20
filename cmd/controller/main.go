@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/rizkyagungnurbaskoro/atlas/internal/apiauth"
@@ -48,47 +46,20 @@ type ProgressAppManager interface {
 
 var _ AppManager = (*atlasdocker.Manager)(nil)
 
-// ProxySyncManager supports automatic reverse proxy synchronization.
-type ProxySyncManager interface {
-	SyncProxyConfig(ctx context.Context) (string, error)
-}
-
-// Verify that the real Docker Manager supports proxy sync.
-var _ ProxySyncManager = (*atlasdocker.Manager)(nil)
-
-// Serialize proxy configuration updates within this Controller.
-var proxySyncMu sync.Mutex
-
-// syncProxyAfterChange updates Nginx after a successful
-// application lifecycle operation.
-func syncProxyAfterChange(manager AppManager) error {
-	proxyManager, ok := manager.(ProxySyncManager)
-	if !ok {
-		return fmt.Errorf("application manager does not support proxy sync")
-	}
-
-	// Prevent concurrent Controller requests from overwriting
-	// each other's generated proxy configurations.
-	proxySyncMu.Lock()
-	defer proxySyncMu.Unlock()
-
-	// Use an independent timeout because the container has
-	// already been created, even if the client disconnects.
-	ctx, cancel := context.WithTimeout(
-		context.Background(),
-		60*time.Second,
-	)
-	defer cancel()
-
-	_, err := proxyManager.SyncProxyConfig(ctx)
-	if err != nil {
-		return fmt.Errorf("proxy synchronization failed: %w", err)
-	}
-
-	return nil
-}
-
+// newRouter builds the router with its own proxy syncer, which is never
+// run in the background. Tests use it; main shares one syncer through
+// newRouterWithSyncer.
 func newRouter(manager AppManager) http.Handler {
+	return newRouterWithSyncer(manager, newProxySyncer(context.Background(), manager))
+}
+
+// newRouterWithSyncer builds the router. Every successful application
+// change triggers syncer, which is the only proxy update path.
+func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
+	if syncer == nil {
+		panic("controller: newRouterWithSyncer requires a proxy syncer")
+	}
+
 	mux := http.NewServeMux()
 
 	// Health endpoint
@@ -97,6 +68,12 @@ func newRouter(manager AppManager) http.Handler {
 			"status":  "ok",
 			"service": "atlas-controller",
 		})
+	})
+
+	// Report proxy reconciliation status. It is in-memory only and
+	// never calls Docker.
+	mux.HandleFunc("GET /proxy/status", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, syncer.Status())
 	})
 
 	// List applications
@@ -173,19 +150,14 @@ func newRouter(manager AppManager) http.Handler {
 		}
 
 		// The application was deployed successfully.
-		// Synchronize reverse proxy routes.
-		if err := syncProxyAfterChange(manager); err != nil {
-			log.Printf(
-				"WARNING: application %s deployed, but proxy sync failed: %v",
-				spec.Name,
-				err,
-			)
-		}
+		// Reconcile reverse proxy routes.
+		proxySync := syncer.Trigger(r.Context(), "deploy")
 
 		writeJSON(w, http.StatusCreated, map[string]string{
 			"status":       "deployed",
 			"app":          spec.Name,
 			"container_id": containerID,
+			"proxy_sync":   string(proxySync),
 		})
 	})
 
@@ -313,15 +285,14 @@ func newRouter(manager AppManager) http.Handler {
 			return
 		}
 
-		// Synchronize routes only after the Docker deployment succeeds.
-		// A proxy failure must not change the completed deployment result.
-		if err := syncProxyAfterChange(manager); err != nil {
-			log.Printf(
-				"WARNING: application %s deployed, but proxy sync failed: %v",
-				spec.Name,
-				err,
-			)
-		}
+		// Reconcile routes only after the Docker deployment succeeds.
+		// A proxy failure must not change the completed deployment
+		// result, so it is reported as progress, never as an error.
+		emit(atlasdocker.DeployEvent{
+			Type:    "progress",
+			Stage:   "proxy",
+			Message: proxySyncMessage(syncer.Trigger(r.Context(), "deploy")),
+		})
 
 		// Report successful deployment.
 		emit(atlasdocker.DeployEvent{
@@ -357,18 +328,13 @@ func newRouter(manager AppManager) http.Handler {
 			return
 		}
 
-		// Correct: synchronization happens AFTER successful StopApp.
-		if err := syncProxyAfterChange(manager); err != nil {
-			log.Printf(
-				"WARNING: application %s stopped, but proxy sync failed: %v",
-				containerID,
-				err,
-			)
-		}
+		// Reconcile proxy routes only after the change succeeded.
+		proxySync := syncer.Trigger(r.Context(), "stop")
 
 		writeJSON(w, http.StatusOK, map[string]string{
 			"status":       "stopped",
 			"container_id": containerID,
+			"proxy_sync":   string(proxySync),
 		})
 	})
 
@@ -397,18 +363,13 @@ func newRouter(manager AppManager) http.Handler {
 			return
 		}
 
-		// Restore the application's proxy route after starting.
-		if err := syncProxyAfterChange(manager); err != nil {
-			log.Printf(
-				"WARNING: application %s started, but proxy sync failed: %v",
-				containerID,
-				err,
-			)
-		}
+		// Reconcile proxy routes only after the change succeeded.
+		proxySync := syncer.Trigger(r.Context(), "start")
 
 		writeJSON(w, http.StatusOK, map[string]string{
 			"status":       "running",
 			"container_id": containerID,
+			"proxy_sync":   string(proxySync),
 		})
 	})
 
@@ -437,18 +398,13 @@ func newRouter(manager AppManager) http.Handler {
 			return
 		}
 
-		// Refresh proxy routes after restarting the application.
-		if err := syncProxyAfterChange(manager); err != nil {
-			log.Printf(
-				"WARNING: application %s restarted, but proxy sync failed: %v",
-				containerID,
-				err,
-			)
-		}
+		// Reconcile proxy routes only after the change succeeded.
+		proxySync := syncer.Trigger(r.Context(), "restart")
 
 		writeJSON(w, http.StatusOK, map[string]string{
 			"status":       "restarted",
 			"container_id": containerID,
+			"proxy_sync":   string(proxySync),
 		})
 	})
 
@@ -477,18 +433,13 @@ func newRouter(manager AppManager) http.Handler {
 			return
 		}
 
-		// Remove the deleted application's proxy route.
-		if err := syncProxyAfterChange(manager); err != nil {
-			log.Printf(
-				"WARNING: application %s deleted, but proxy sync failed: %v",
-				containerID,
-				err,
-			)
-		}
+		// Reconcile proxy routes only after the change succeeded.
+		proxySync := syncer.Trigger(r.Context(), "delete")
 
 		writeJSON(w, http.StatusOK, map[string]string{
 			"status":       "deleted",
 			"container_id": containerID,
+			"proxy_sync":   string(proxySync),
 		})
 	})
 
@@ -548,6 +499,22 @@ func newRouter(manager AppManager) http.Handler {
 	})
 
 	return mux
+}
+
+// proxySyncMessage is the deploy stream's proxy progress message.
+func proxySyncMessage(outcome proxySyncOutcome) string {
+	switch outcome {
+	case proxySyncSynced:
+		return "Proxy routes synchronized"
+	case proxySyncUnchanged:
+		return "Proxy routes already up to date"
+	case proxySyncDeferred:
+		return "Proxy sync deferred; it will be retried automatically"
+	case proxySyncFailed:
+		return "Proxy sync failed; it will be retried automatically"
+	default:
+		return "Proxy sync unavailable"
+	}
 }
 
 func writeAppError(w http.ResponseWriter, err error) {
@@ -619,7 +586,15 @@ func main() {
 	}
 	defer manager.Close()
 
-	server := newServer(manager, auth)
+	// syncCtx bounds background and triggered proxy reconciliation.
+	// Graceful shutdown (M4) cancels it before the process exits.
+	syncCtx, stopSync := context.WithCancel(context.Background())
+	defer stopSync()
+
+	syncer := newProxySyncer(syncCtx, manager)
+	go syncer.Run(syncCtx)
+
+	server := newServer(manager, auth, syncer)
 
 	log.Printf("Atlas Controller listening on %s", server.Addr)
 

@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	atlasdocker "github.com/rizkyagungnurbaskoro/atlas/internal/docker"
 )
 
 // Simulates lifecycle operations and proxy synchronization
@@ -56,16 +60,16 @@ func (m *proxyLifecycleTestManager) DeleteApp(
 	return m.operationErr
 }
 
-func (m *proxyLifecycleTestManager) SyncProxyConfig(
+func (m *proxyLifecycleTestManager) ReconcileProxyConfig(
 	ctx context.Context,
-) (string, error) {
+) (atlasdocker.ProxyReconcileResult, error) {
 	m.syncCalls++
 
 	if m.syncErr != nil {
-		return "", m.syncErr
+		return atlasdocker.ProxyReconcileResult{}, m.syncErr
 	}
 
-	return "proxy synchronized", nil
+	return atlasdocker.ProxyReconcileResult{Changed: true, Routes: 1}, nil
 }
 
 func TestLifecycleProxySync(t *testing.T) {
@@ -73,11 +77,12 @@ func TestLifecycleProxySync(t *testing.T) {
 		name   string
 		method string
 		path   string
+		status string
 	}{
-		{"stop", http.MethodPost, "/apps/testapp/stop"},
-		{"start", http.MethodPost, "/apps/testapp/start"},
-		{"restart", http.MethodPost, "/apps/testapp/restart"},
-		{"delete", http.MethodDelete, "/apps/testapp"},
+		{"stop", http.MethodPost, "/apps/testapp/stop", "stopped"},
+		{"start", http.MethodPost, "/apps/testapp/start", "running"},
+		{"restart", http.MethodPost, "/apps/testapp/restart", "restarted"},
+		{"delete", http.MethodDelete, "/apps/testapp", "deleted"},
 	}
 
 	scenarios := []struct {
@@ -86,11 +91,13 @@ func TestLifecycleProxySync(t *testing.T) {
 		syncErr      error
 		wantHTTP     int
 		wantSync     int
+		wantOutcome  string // proxy_sync field; "" means absent
 	}{
 		{
-			name:     "success",
-			wantHTTP: http.StatusOK,
-			wantSync: 1,
+			name:        "success",
+			wantHTTP:    http.StatusOK,
+			wantSync:    1,
+			wantOutcome: "synced",
 		},
 		{
 			name:         "operation failure",
@@ -99,10 +106,11 @@ func TestLifecycleProxySync(t *testing.T) {
 			wantSync:     0,
 		},
 		{
-			name:     "proxy synchronization failure",
-			syncErr:  errors.New("proxy unavailable"),
-			wantHTTP: http.StatusOK,
-			wantSync: 1,
+			name:        "proxy synchronization failure",
+			syncErr:     errors.New("proxy unavailable"),
+			wantHTTP:    http.StatusOK,
+			wantSync:    1,
+			wantOutcome: "failed",
 		},
 	}
 
@@ -154,6 +162,30 @@ func TestLifecycleProxySync(t *testing.T) {
 						scenario.wantSync,
 						manager.syncCalls,
 					)
+				}
+
+				var body map[string]string
+				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+					t.Fatalf("decode response %q: %v", rec.Body.String(), err)
+				}
+
+				outcome, hasOutcome := body["proxy_sync"]
+				if scenario.wantOutcome == "" {
+					if hasOutcome {
+						t.Errorf("unexpected proxy_sync %q in error response", outcome)
+					}
+				} else if outcome != scenario.wantOutcome {
+					t.Errorf("proxy_sync = %q, want %q", outcome, scenario.wantOutcome)
+				}
+
+				if scenario.wantHTTP == http.StatusOK {
+					if body["status"] != operation.status || body["container_id"] != "testapp" {
+						t.Errorf("response %v, want status %q and container_id testapp", body, operation.status)
+					}
+				}
+
+				if strings.Contains(rec.Body.String(), "proxy unavailable") {
+					t.Errorf("response leaks the proxy error text: %s", rec.Body.String())
 				}
 			})
 		}

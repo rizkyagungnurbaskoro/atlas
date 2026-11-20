@@ -782,8 +782,23 @@ func TestServerSharesSyncer(t *testing.T) {
 	}
 }
 
+// noChecker is the readiness reported by managers without a readiness
+// checker (M8: deploy, start and restart add these keys).
+var noChecker = map[string]string{"readiness": "unknown", "readiness_reason": "checker_unavailable"}
+
+func withNoChecker(fields map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range fields {
+		out[k] = v
+	}
+	for k, v := range noChecker {
+		out[k] = v
+	}
+	return out
+}
+
 // lifecycleRequests are the change endpoints that trigger proxy sync,
-// with their unchanged success fields.
+// with their unchanged success fields plus the additive readiness keys.
 var lifecycleRequests = []struct {
 	name   string
 	method string
@@ -793,13 +808,13 @@ var lifecycleRequests = []struct {
 	want   map[string]string
 }{
 	{"deploy", http.MethodPost, "/deploy", securityValidSpec, http.StatusCreated,
-		map[string]string{"status": "deployed", "app": "demo", "container_id": "cid-demo"}},
+		withNoChecker(map[string]string{"status": "deployed", "app": "demo", "container_id": "cid-demo"})},
 	{"stop", http.MethodPost, "/apps/demo/stop", "", http.StatusOK,
 		map[string]string{"status": "stopped", "container_id": "demo"}},
 	{"start", http.MethodPost, "/apps/demo/start", "", http.StatusOK,
-		map[string]string{"status": "running", "container_id": "demo"}},
+		withNoChecker(map[string]string{"status": "running", "container_id": "demo"})},
 	{"restart", http.MethodPost, "/apps/demo/restart", "", http.StatusOK,
-		map[string]string{"status": "restarted", "container_id": "demo"}},
+		withNoChecker(map[string]string{"status": "restarted", "container_id": "demo"})},
 	{"delete", http.MethodDelete, "/apps/demo", "", http.StatusOK,
 		map[string]string{"status": "deleted", "container_id": "demo"}},
 }

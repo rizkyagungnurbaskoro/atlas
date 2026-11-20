@@ -111,6 +111,8 @@ These checks are not authentication.
 
 To require authentication, set the same `ATLAS_API_TOKEN` (32-512 characters, for example `openssl rand -hex 32`) for the Controller and the `atlas` CLI. Every request must then send `Authorization: Bearer <token>`, otherwise the Controller answers `401`. If `ATLAS_API_TOKEN` is unset, authentication is disabled and the Controller logs a warning at startup. See [docs/security.md](docs/security.md) for the threat model and residual risks.
 
+Apps can only mount named volumes they own (labels `atlas.managed=true` and `atlas.app=<app>`). Volumes from other apps, or created before M2 without these labels, are rejected with `409`. See [docs/volumes.md](docs/volumes.md) for the ownership model and the manual migration steps.
+
 ## Documentation
 
 Detailed planning and engineering notes are available in the `docs/` directory.

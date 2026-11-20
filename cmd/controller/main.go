@@ -299,6 +299,8 @@ func newRouter(manager AppManager) http.Handler {
 				message = "Failed to pull Docker image"
 			case errors.Is(err, atlasdocker.ErrConflict):
 				message = "Application state conflict"
+			case errors.Is(err, atlasdocker.ErrVolumeNotOwned):
+				message = "Volume is not owned by this application"
 			case errors.Is(err, context.DeadlineExceeded):
 				message = "Deployment timed out"
 			case errors.Is(err, context.Canceled):
@@ -564,6 +566,10 @@ func writeAppError(w http.ResponseWriter, err error) {
 
 	case errors.Is(err, atlasdocker.ErrConflict):
 		status = http.StatusConflict
+
+	case errors.Is(err, atlasdocker.ErrVolumeNotOwned):
+		status = http.StatusConflict
+		message = "Volume is not owned by this application"
 
 	case errors.Is(err, atlasdocker.ErrImageNotFound):
 		status = http.StatusUnprocessableEntity

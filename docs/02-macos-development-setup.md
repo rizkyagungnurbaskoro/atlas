@@ -143,17 +143,24 @@ atlas-network | bridge | local
 
 ## 7. Configure Persistent Storage
 
-For development testing, create the persistent volume:
+For development testing, create a persistent volume owned by the
+example app `atlas-volume-a` (`examples/volume-persistence-a.json`).
+Atlas only mounts volumes labelled for the deploying app; see
+[volumes.md](volumes.md). If you skip this step, the first deploy of
+that app creates the volume with these labels for you.
 
 ```bash
-docker volume create atlas-persist-test-data
+docker volume create \
+  --label atlas.managed=true \
+  --label atlas.app=atlas-volume-a \
+  atlas-volume-a-data
 ```
 
 Create a test checkpoint:
 
 ```bash
 docker run --rm \
-  -v atlas-persist-test-data:/data \
+  -v atlas-volume-a-data:/data \
   alpine:3.20 \
   sh -c 'echo "Atlas macOS checkpoint" > /data/checkpoint.txt'
 ```
@@ -162,7 +169,7 @@ Verify:
 
 ```bash
 docker run --rm \
-  -v atlas-persist-test-data:/data:ro \
+  -v atlas-volume-a-data:/data:ro \
   alpine:3.20 \
   cat /data/checkpoint.txt
 ```

@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	atlasdocker "github.com/rizkyagungnurbaskoro/atlas/internal/docker"
@@ -35,6 +37,15 @@ func TestWriteAppError(t *testing.T) {
 			err:            atlasdocker.ErrConflict,
 			expectedStatus: http.StatusConflict,
 			expectedError:  "Conflict",
+		},
+		{
+			name: "volume not owned",
+			err: fmt.Errorf(
+				"prepare volume: %w",
+				fmt.Errorf("%w: volume data", atlasdocker.ErrVolumeNotOwned),
+			),
+			expectedStatus: http.StatusConflict,
+			expectedError:  "Volume is not owned by this application",
 		},
 		{
 			name:           "unexpected error",
@@ -74,5 +85,60 @@ func TestWriteAppError(t *testing.T) {
 				)
 			}
 		})
+	}
+}
+
+func TestDeployStreamVolumeNotOwnedMessage(t *testing.T) {
+	manager := &failingStreamingTestManager{
+		failure: fmt.Errorf(
+			"prepare volume: %w",
+			fmt.Errorf("%w: volume data", atlasdocker.ErrVolumeNotOwned),
+		),
+	}
+
+	body := `{
+		"name": "atlas-stream-volume",
+		"image": "nginx:alpine",
+		"host_port": 8105,
+		"container_port": 80,
+		"memory_mb": 256,
+		"cpus": 0.5
+	}`
+
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/deploy/stream",
+		strings.NewReader(body),
+	)
+	recorder := httptest.NewRecorder()
+
+	newRouter(manager).ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d", recorder.Code)
+	}
+
+	var last atlasdocker.DeployEvent
+	decoder := json.NewDecoder(recorder.Body)
+	for {
+		var event atlasdocker.DeployEvent
+		err := decoder.Decode(&event)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("decode event: %v", err)
+		}
+		last = event
+	}
+
+	if last.Type != "error" {
+		t.Fatalf("last event type = %q, want %q", last.Type, "error")
+	}
+	if want := "Volume is not owned by this application"; last.Message != want {
+		t.Errorf("error message = %q, want %q", last.Message, want)
+	}
+	if strings.Contains(recorder.Body.String(), "volume data") {
+		t.Errorf("stream leaked internal error detail: %s", recorder.Body.String())
 	}
 }

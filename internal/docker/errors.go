@@ -9,4 +9,7 @@ var (
 	// Docker image errors.
 	ErrImageNotFound   = errors.New("Docker image not found")
 	ErrImagePullFailed = errors.New("Failed to pull Docker image")
+	// ErrVolumeNotOwned reports that a named volume exists but is not an
+	// Atlas-managed local volume owned by the deploying application.
+	ErrVolumeNotOwned = errors.New("volume is not owned by this application")
 )

@@ -218,46 +218,24 @@ func TestVolumePersistsAcrossRecreationIntegration(t *testing.T) {
 	)
 	defer cancel()
 
-	// Use unique resource names.
+	// Use unique resource names. The same app name is redeployed:
+	// volumes are owned by the app name, so only the same app may
+	// reuse the volume (see docs/volumes.md).
 	id := time.Now().UnixNano()
 	volumeName := fmt.Sprintf("atlas-persist-it-%d", id)
-	nameA := fmt.Sprintf("atlas-persist-a-%d", id)
-	nameB := fmt.Sprintf("atlas-persist-b-%d", id)
+	appName := fmt.Sprintf("atlas-persist-a-%d", id)
+	requireNamesUnused(ctx, t, manager, []string{appName}, []string{volumeName})
 
 	// Clean up only resources belonging to this test.
 	t.Cleanup(func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(
-			context.Background(),
-			15*time.Second,
-		)
-		defer cleanupCancel()
-
-		for _, name := range []string{nameA, nameB} {
-			_, err := manager.client.ContainerRemove(
-				cleanupCtx,
-				name,
-				client.ContainerRemoveOptions{Force: true},
-			)
-			if err != nil && !errdefs.IsNotFound(err) {
-				t.Errorf("cleanup container %s: %v", name, err)
-			}
-		}
-
-		_, err := manager.client.VolumeRemove(
-			cleanupCtx,
-			volumeName,
-			client.VolumeRemoveOptions{},
-		)
-		if err != nil && !errdefs.IsNotFound(err) {
-			t.Errorf("cleanup volume %s: %v", volumeName, err)
-		}
+		cleanupTestResources(t, manager, []string{appName}, []string{volumeName})
 	})
 
 	// Require an image already available locally.
 	requireCachedImage(t, manager, "nginx:stable-alpine")
 
 	spec := DeploySpec{
-		Name:          nameA,
+		Name:          appName,
 		Image:         "nginx:stable-alpine",
 		HostPort:      freeHostPort(t),
 		ContainerPort: 80,
@@ -271,15 +249,17 @@ func TestVolumePersistsAcrossRecreationIntegration(t *testing.T) {
 		},
 	}
 
-	// Deploy Container A.
+	// First deployment creates the volume with Atlas ownership labels.
 	if _, err := manager.DeployFromSpec(ctx, spec); err != nil {
-		t.Fatalf("deploy Container A: %v", err)
+		t.Fatalf("deploy %s: %v", appName, err)
 	}
+
+	requireVolumeOwnedBy(ctx, t, manager, volumeName, appName)
 
 	// Write persistent data.
 	output, err := d.DockerCmd(
 		ctx, t,
-		"exec", nameA,
+		"exec", appName,
 		"sh", "-c",
 		"printf atlas-persistence-ok > /data/checkpoint.txt",
 	).CombinedOutput()
@@ -288,36 +268,27 @@ func TestVolumePersistsAcrossRecreationIntegration(t *testing.T) {
 		t.Fatalf("write data: %v: %s", err, output)
 	}
 
-	// Stop and delete Container A through Atlas.
-	if err := manager.StopApp(ctx, nameA); err != nil {
-		t.Fatalf("stop Container A: %v", err)
+	// Stop and delete the app through Atlas.
+	if err := manager.StopApp(ctx, appName); err != nil {
+		t.Fatalf("stop %s: %v", appName, err)
 	}
 
-	if err := manager.DeleteApp(ctx, nameA); err != nil {
-		t.Fatalf("delete Container A: %v", err)
+	if err := manager.DeleteApp(ctx, appName); err != nil {
+		t.Fatalf("delete %s: %v", appName, err)
 	}
 
-	// Verify the named volume survives deletion.
-	_, err = manager.client.VolumeInspect(
-		ctx,
-		volumeName,
-		client.VolumeInspectOptions{},
-	)
-	if err != nil {
-		t.Fatalf("volume disappeared: %v", err)
-	}
+	// The named volume must survive deletion, still owned by the app.
+	requireVolumeOwnedBy(ctx, t, manager, volumeName, appName)
 
-	// Deploy Container B with the same volume.
-	spec.Name = nameB
-
+	// Redeploy the same app name; it must reuse its own volume.
 	if _, err := manager.DeployFromSpec(ctx, spec); err != nil {
-		t.Fatalf("deploy Container B: %v", err)
+		t.Fatalf("redeploy %s: %v", appName, err)
 	}
 
-	// Read the data written by Container A.
+	// Read the data written by the first deployment.
 	output, err = d.DockerCmd(
 		ctx, t,
-		"exec", nameB,
+		"exec", appName,
 		"cat", "/data/checkpoint.txt",
 	).CombinedOutput()
 
@@ -329,5 +300,8 @@ func TestVolumePersistsAcrossRecreationIntegration(t *testing.T) {
 		t.Fatalf("unexpected persisted data: %q", output)
 	}
 
-	t.Log("PASS: data survived container deletion and recreation")
+	// Reuse must not have relabeled or replaced the volume.
+	requireVolumeOwnedBy(ctx, t, manager, volumeName, appName)
+
+	t.Log("PASS: data survived deletion and redeployment of the same app")
 }

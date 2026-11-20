@@ -32,6 +32,7 @@ disposable daemon). Unreachable Docker or missing prerequisites fail.
 | Test | File | Tier | Extra requirement |
 |---|---|---|---|
 | `TestDeployCanceledAfterCreateIntegration`, `TestDeployEnvironmentVariablesIntegration`, `TestVolumePersistsAcrossRecreationIntegration` | `internal/docker/manager_integration_test.go` | shared (deploys onto `atlas-network` with `atlas.managed`) | cached `nginx:stable-alpine`; `freeHostPort(t)`; volume test shells out to `docker exec` |
+| `TestVolumeOwnershipRejectedIntegration` | `internal/docker/volume_ownership_integration_test.go` | shared (deploys onto `atlas-network` with `atlas.managed`) | cached `nginx:stable-alpine`; `freeHostPort(t)`; creates its own uniquely named volumes and refuses to run if a name exists |
 | `TestCreateProxyWithOptionsIntegration` | `proxy_create_integration_test.go` | isolated | cached `nginx:stable-alpine`; unique names |
 | `TestStartProxyWithOptionsIntegration` | `proxy_start_integration_test.go` | isolated | same |
 | `TestCreateAtlasProxyRejectsExistingIntegration` | `proxy_create_existing_integration_test.go` | shared | `ATLAS_PROXY_CONFIG` (= `$ATLAS_HOME/.atlas-local/nginx/default.conf`, set by the script); running `atlas-proxy` |

@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
+	"strings"
 	"time"
 
 	atlasdocker "github.com/rizkyagungnurbaskoro/atlas/internal/docker"
@@ -19,6 +22,7 @@ func initAtlas() error {
 	defer cancel()
 
 	fmt.Println("Initializing Atlas...")
+	writeAtlasHomeNotice(os.Stderr)
 
 	manager, err := atlasdocker.NewManager()
 	if err != nil {
@@ -37,6 +41,25 @@ func initAtlas() error {
 		configPath,
 		waitForProxyReady,
 	)
+}
+
+// writeAtlasHomeNotice tells the user, on w (stderr in initAtlas), that
+// ATLAS_HOME is unset and the current directory holds the proxy
+// configuration, so a later atlas init from another directory would use a
+// different one. It writes nothing when ATLAS_HOME is set, or when the
+// directory cannot be resolved (ensureNginxConfig reports that error).
+func writeAtlasHomeNotice(w io.Writer) {
+	if strings.TrimSpace(os.Getenv("ATLAS_HOME")) != "" {
+		return
+	}
+
+	home, err := atlasHome()
+	if err != nil {
+		return
+	}
+
+	fmt.Fprintf(w, "Note: ATLAS_HOME is not set; using the current directory %s. "+
+		"Set ATLAS_HOME to a fixed directory so later runs of atlas init use the same proxy configuration.\n", home)
 }
 
 // initializeInfrastructure orchestrates Atlas initialization.

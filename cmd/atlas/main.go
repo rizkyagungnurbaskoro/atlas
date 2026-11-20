@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,19 +14,32 @@ import (
 	"time"
 
 	"github.com/rizkyagungnurbaskoro/atlas/internal/apiauth"
+	"github.com/rizkyagungnurbaskoro/atlas/internal/controladdr"
 )
 
-const controllerURL = "http://127.0.0.1:9000"
+// controllerBaseURL resolves the Controller base URL from
+// ATLAS_CONTROLLER_URL, or the default http://127.0.0.1:9000 when it is
+// unset. An invalid value is an error, never a fallback; the error does
+// not contain the value.
+func controllerBaseURL() (string, error) {
+	return controladdr.LoadControllerURL(os.LookupEnv)
+}
 
 // unauthorizedHint is appended to errors for HTTP 401 responses. It never
 // includes the token.
 const unauthorizedHint = "controller requires a valid API token; set " +
 	apiauth.EnvToken + " to the controller's token"
 
+// errTokenNonLoopback is returned instead of a request that would send
+// the API token anywhere but a plain-HTTP loopback Controller.
+var errTokenNonLoopback = errors.New("refusing to send API token to non-loopback controller URL")
+
 // newControllerRequest builds a request to the Atlas Controller. When
 // ATLAS_API_TOKEN is set it is validated and sent as a Bearer token; an
-// invalid value is an error and no request is built. Errors never contain
-// the token.
+// invalid value is an error and no request is built. As defence in depth,
+// the token is only attached to an http URL whose host is 127.0.0.1,
+// [::1] or localhost; any other URL is an error and no request is built.
+// Errors never contain the token.
 func newControllerRequest(ctx context.Context, method, rawURL string, body io.Reader) (*http.Request, error) {
 	token, enabled, err := apiauth.LoadToken(os.LookupEnv)
 	if err != nil {
@@ -38,6 +52,10 @@ func newControllerRequest(ctx context.Context, method, rawURL string, body io.Re
 	}
 
 	if enabled {
+		if req.URL.Scheme != "http" || !controladdr.IsLoopbackName(req.URL.Hostname()) {
+			return nil, errTokenNonLoopback
+		}
+
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
@@ -135,7 +153,12 @@ func main() {
 
 // getJSON makes a GET request to the Atlas Controller.
 func getJSON(path string, destination any) error {
-	return getJSONAt(controllerURL, path, destination)
+	baseURL, err := controllerBaseURL()
+	if err != nil {
+		return err
+	}
+
+	return getJSONAt(baseURL, path, destination)
 }
 
 func getJSONAt(baseURL, path string, destination any) error {

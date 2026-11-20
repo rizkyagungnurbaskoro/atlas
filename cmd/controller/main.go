@@ -19,9 +19,6 @@ import (
 type AppManager interface {
 	ListApps(ctx context.Context) ([]atlasdocker.App, error)
 
-	// Original deployment method
-	DeployApp(ctx context.Context) (string, error)
-
 	//Get App logs and inspect
 	GetAppLogs(ctx context.Context, containerID string) (string, error)
 	InspectApp(ctx context.Context, containerID string) (*atlasdocker.AppDetail, error)

@@ -58,6 +58,9 @@ type fakeEngine struct {
 	// volumes, when set, serves every /volumes request; when nil any
 	// volume request is reported as unexpected.
 	volumes func(w http.ResponseWriter, r *http.Request, path string, body []byte)
+	// handle, when set, is offered every request first (after it is
+	// recorded); returning true means it wrote the response.
+	handle func(w http.ResponseWriter, r *http.Request, path string, body []byte) bool
 
 	mu       sync.Mutex
 	requests []engineRequest
@@ -101,6 +104,10 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Body:   body,
 	})
 	f.mu.Unlock()
+
+	if f.handle != nil && f.handle(w, r, path, body) {
+		return
+	}
 
 	switch {
 	case f.volumes != nil && strings.HasPrefix(path, "/volumes"):
@@ -333,11 +340,14 @@ func TestDeployFromSpecFakeEngine(t *testing.T) {
 			),
 		},
 		{
+			// M7: a failed create is followed by one ownership check by
+			// name; the fake reports no container, so nothing is removed.
 			name:    "create failure does not remove anything",
 			engine:  engineScript{createStatus: http.StatusInternalServerError},
 			wantErr: "create container:",
 			wantOrder: []string{
 				reqContainerInspect, reqImageInspect, reqNetworkInspect, reqContainerCreate,
+				reqContainerInspect,
 			},
 			// Existing behavior: a "Starting container" event is emitted
 			// after a create failure.

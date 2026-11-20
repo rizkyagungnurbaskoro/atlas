@@ -120,6 +120,8 @@ Both the Controller and the CLI read their configuration from environment variab
 | `ATLAS_API_TOKEN` | Controller, CLI | unset (authentication disabled, warning logged) | 32-512 characters; same value on both sides. Load it from a `0600` file, never commit it |
 | `ATLAS_CONTROLLER_ADDR` | Controller | `127.0.0.1:9000` | Listen address; host must be `127.0.0.1`, `[::1]` or `localhost` |
 | `ATLAS_CONTROLLER_URL` | CLI | `http://127.0.0.1:9000` | `http://host:port` on `127.0.0.1`, `[::1]` or `localhost`; no path, query or credentials |
+| `ATLAS_BASE_DOMAIN` | Controller, CLI | `localhost` | Apps are routed at `<name>.<base>`; lowercase DNS name, not an IP, not `.invalid`. Same value on both sides; changing it needs a redeploy ([runtime.md](docs/runtime.md#application-reachability)) |
+| `ATLAS_PROXY_ADDR` | CLI (`atlas init`, deploy URL) | `127.0.0.1:8080` | Proxy host address; host must be `127.0.0.1`, `[::1]` or `localhost`. Init never moves an existing proxy ([Changing the proxy address](docs/runtime.md#changing-the-proxy-address)) |
 | `ATLAS_HOME` | CLI (`atlas init`) | current directory | Holds `.atlas-local/nginx/default.conf`, which `atlas-proxy` bind-mounts; set it to a fixed directory |
 | `DOCKER_HOST` | Controller, CLI (`atlas init`) | Docker's default socket | Standard Docker client setting; an explicit `DOCKER_CONTEXT` takes precedence |
 

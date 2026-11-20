@@ -12,6 +12,13 @@ import (
 )
 
 // appAction performs a lifecycle operation through Atlas Controller.
+// lifecycleTimeout bounds a lifecycle request. The controller may spend up
+// to about 30s on the operation, 10s waiting for the proxy-sync lock and
+// up to two 60s sync attempts before it responds, so the CLI must wait
+// longer than that to avoid reporting a timeout for a change that
+// succeeded.
+const lifecycleTimeout = 3 * time.Minute
+
 func appAction(name, action string) error {
 	return appActionAt(controllerURL, name, action)
 }
@@ -30,7 +37,7 @@ func appActionAt(baseURL, name, action string) error {
 	}
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
-		30*time.Second,
+		lifecycleTimeout,
 	)
 	defer cancel()
 
@@ -54,7 +61,7 @@ func appActionAt(baseURL, name, action string) error {
 	}
 
 	client := &http.Client{
-		Timeout: 30 * time.Second,
+		Timeout: lifecycleTimeout,
 	}
 
 	resp, err := client.Do(req)

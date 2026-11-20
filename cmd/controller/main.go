@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/rizkyagungnurbaskoro/atlas/internal/apiauth"
@@ -568,11 +572,20 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 }
 
 func main() {
+	if err := run(); err != nil {
+		log.Printf("Atlas Controller: %v", err)
+		os.Exit(1)
+	}
+}
+
+// run starts the Controller and blocks until it has shut down. It returns
+// errors instead of exiting so deferred cleanup always runs.
+func run() error {
 	// Load the API token before touching Docker so a bad token fails fast.
 	// The error and log text never include the token or its length.
 	auth, err := loadAuthConfig(os.LookupEnv)
 	if err != nil {
-		log.Fatalf("Atlas Controller configuration error: %v", err)
+		return fmt.Errorf("configuration error: %w", err)
 	}
 	if auth.enabled {
 		log.Printf("API authentication enabled")
@@ -582,23 +595,35 @@ func main() {
 
 	manager, err := atlasdocker.NewManager()
 	if err != nil {
-		log.Fatal(err)
+		return fmt.Errorf("create Docker manager: %w", err)
 	}
-	defer manager.Close()
+	defer func() {
+		if err := manager.Close(); err != nil {
+			log.Printf("close Docker manager: %v", err)
+		}
+	}()
+
+	// The first SIGINT or SIGTERM starts a graceful shutdown. stop then
+	// restores the default handling, so a second signal terminates the
+	// process at once, without cleanup.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	context.AfterFunc(ctx, stop)
 
 	// syncCtx bounds background and triggered proxy reconciliation.
-	// Graceful shutdown (M4) cancels it before the process exits.
+	// runServer cancels it once the HTTP server has stopped.
 	syncCtx, stopSync := context.WithCancel(context.Background())
 	defer stopSync()
 
 	syncer := newProxySyncer(syncCtx, manager)
-	go syncer.Run(syncCtx)
-
 	server := newServer(manager, auth, syncer)
+
+	ln, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", server.Addr, err)
+	}
 
 	log.Printf("Atlas Controller listening on %s", server.Addr)
 
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
-	}
+	return runServer(ctx, ln, server, syncer, stopSync, defaultShutdownTimeouts())
 }

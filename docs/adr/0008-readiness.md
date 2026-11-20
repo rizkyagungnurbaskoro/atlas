@@ -98,14 +98,20 @@ Before M8, "deployed" meant "the Engine accepted `ContainerStart`":
 Option B. `Manager.WaitForReady` (`internal/docker/readiness.go`)
 inspects the container by ID, then polls every second (the first poll
 immediately). Each poll re-inspects by the resolved ID and applies, in
-order: the **state layer** (OOM kill while not running → `oom_killed`;
+order: the **state layer** (OOM kill while not running or while
+restarting → `oom_killed`;
 restarting, RestartCount or StartedAt changed → `restarting`; not
-running → `exited` with ExitCode — all terminal), the **health layer**
+running → `exited` with ExitCode — all terminal; a paused container is
+never ready and keeps being polled), the **health layer**
 (`unhealthy` → terminal `not_ready`; `healthy` counts as a probe
 success), and the **probe layer**: an `nc -w 2 <ip> <port>` exec (no
-shell) in the inspected `atlas-proxy` ID, fed
-`GET <path> HTTP/1.0` with `Host: <name>.<base>` on stdin; only the
-status line is parsed and redirects are never followed. The result is
+shell) in the inspected `atlas-proxy` ID — which must be attached to
+`atlas-network`, otherwise `unknown` `proxy_unavailable` without an
+exec — fed `GET <path> HTTP/1.0` with `Host: <name>.<base>` on stdin.
+Each probe is bounded by 4s (nc's 2s plus 2s slack). Only the first
+response line is read (the stream is closed once it is captured, so
+large or streaming bodies are never read) and a valid status line is
+used however the stream ended; redirects are never followed. The result is
 `ready` once a probe succeeded (any 100-599 status without a path,
 2xx-3xx with `readiness.path`) and at least 3s passed since the first
 inspection with no restart. The controller reports the result as a
@@ -166,11 +172,11 @@ but never serves, without host-network assumptions.
 | Failure | Detection | Result | Recovery |
 |---|---|---|---|
 | App exits / crash-loops | State: not running, RestartCount/StartedAt changed | `not_ready` `exited` (code) / `restarting` | `atlas apps logs <app>`; fix and redeploy |
-| OOM kill | `State.OOMKilled` while not running | `not_ready` `oom_killed` | Raise `memory_mb` |
+| OOM kill | `State.OOMKilled` while not running or restarting | `not_ready` `oom_killed` | Raise `memory_mb` |
 | Docker health check unhealthy | `State.Health.Status` | `not_ready` `unhealthy` | Inspect the health check output |
 | Port not listening / no HTTP | Probe never gets a status line | `not_ready` `timeout` | Check `container_port` and the app's bind address |
 | Path answers 4xx/5xx | Probe status line | `not_ready` `http_status` (code) | Fix the endpoint or `readiness.path` |
-| Proxy missing, unlabeled, stopped | `requireAtlasProxy` | `unknown` `proxy_unavailable`; state layer still runs | `atlas init` |
+| Proxy missing, unlabeled, stopped, or not on `atlas-network` | Proxy inspection (`requireAtlasProxy` checks plus network) | `unknown` `proxy_unavailable`; state layer still runs | `atlas init` |
 | `nc` missing in the proxy image | exec exit 126/127 | `unknown` `probe_unavailable` | Use an image with busybox `nc` |
 | Invalid route labels / port not exposed / unmanaged | Label re-validation | `unknown` `invalid_route_metadata`, no exec | Redeploy the app |
 | No valid atlas-network IP | Address checks | `unknown` `not_on_network`, no exec | Reconnect or redeploy |

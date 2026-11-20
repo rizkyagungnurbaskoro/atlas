@@ -181,16 +181,20 @@ followed.
 | `not_ready` | `unhealthy` | The image's Docker health check reports unhealthy |
 | `not_ready` | `timeout` | The probe ran but got no HTTP response before the timeout |
 | `not_ready` | `http_status` | `readiness.path` kept answering 4xx/5xx; the message includes the status |
-| `unknown` | `proxy_unavailable` | `atlas-proxy` is missing, not labeled `atlas.proxy=true`, or stopped (run `atlas init`) |
+| `unknown` | `proxy_unavailable` | `atlas-proxy` is missing, not labeled `atlas.proxy=true`, stopped, or not attached to `atlas-network` (run `atlas init`) |
 | `unknown` | `probe_unavailable` | `nc` is not available in the proxy image |
 | `unknown` | `invalid_route_metadata` | The app's route labels are invalid or its port is not exposed |
 | `unknown` | `not_on_network` | The app has no usable `atlas-network` address |
 | `unknown` | `docker_unavailable` | The Docker Engine did not answer |
 | `unknown` | `canceled` | The request was canceled or the container was removed during the check |
+| `unknown` | `checker_unavailable` | The controller's manager cannot check readiness (not expected with the real controller) |
 
 `not_ready` is only reported with positive evidence. A crash is still
 detected when the probe cannot run (for example while the proxy is
-down).
+down). A paused container is never reported ready. Each probe waits at
+most 4 seconds and reads only the response's status line, so apps that
+stream their body (server-sent events, slow or chunked bodies) are
+still recognized as ready.
 
 Timeouts: deploys wait up to 30 seconds by default
 (`readiness.timeout_seconds`, 1-120; values below 4 are raised to 4 so

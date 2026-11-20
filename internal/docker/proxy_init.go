@@ -110,7 +110,7 @@ func (m *Manager) CreateAtlasProxy(
 	return m.createProxyWithOptions(
 		ctx,
 		configPath,
-		defaultProxyOptions(),
+		m.proxyOptions(),
 	)
 }
 
@@ -259,7 +259,7 @@ func (m *Manager) StartAtlasProxy(
 	return m.startProxyWithOptions(
 		ctx,
 		configPath,
-		defaultProxyOptions(),
+		m.proxyOptions(),
 	)
 }
 

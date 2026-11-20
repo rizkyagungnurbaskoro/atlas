@@ -25,7 +25,7 @@ func (m *Manager) StageProxyConfig(ctx context.Context) error {
 		return fmt.Errorf("discover proxy routes: %w", err)
 	}
 
-	config, err := GenerateNginxAppServers(routes)
+	config, err := generateNginxAppServers(routes, m.baseDomain())
 	if err != nil {
 		return fmt.Errorf("generate proxy config: %w", err)
 	}

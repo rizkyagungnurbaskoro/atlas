@@ -45,7 +45,7 @@ func runtimeLogConfig() container.LogConfig {
 // policy; the log configuration of an existing container cannot be
 // changed without recreating it.
 func (m *Manager) EnsureAtlasProxyRestartPolicy(ctx context.Context) error {
-	return m.ensureProxyRestartPolicy(ctx, defaultProxyOptions())
+	return m.ensureProxyRestartPolicy(ctx, m.proxyOptions())
 }
 
 // ensureProxyRestartPolicy inspects the named proxy, refuses to act on

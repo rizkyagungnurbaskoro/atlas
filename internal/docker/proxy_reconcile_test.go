@@ -18,6 +18,7 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
+	"github.com/rizkyagungnurbaskoro/atlas/internal/appaddr"
 )
 
 // Hermetic tests for proxy reconciliation. A fake Engine serves
@@ -417,7 +418,7 @@ func TestSelectProxyRoutes(t *testing.T) {
 				tt.modify(&item)
 			}
 
-			routes, skipped := selectProxyRoutes([]container.Summary{item})
+			routes, skipped := selectProxyRoutes([]container.Summary{item}, appaddr.DefaultBaseDomain)
 
 			if len(routes) != tt.wantRoutes {
 				t.Fatalf("routes = %+v, want %d", routes, tt.wantRoutes)
@@ -445,7 +446,7 @@ func TestSelectProxyRoutesSkipsAllDuplicateHostnames(t *testing.T) {
 		appSummary(testID(1), "dup", "81"),
 	}
 
-	routes, skipped := selectProxyRoutes(items)
+	routes, skipped := selectProxyRoutes(items, appaddr.DefaultBaseDomain)
 
 	wantRoutes := []ProxyRoute{{Name: "beta", Hostname: "beta.localhost", ContainerPort: 3000}}
 	if !reflect.DeepEqual(routes, wantRoutes) {
@@ -470,9 +471,9 @@ func TestSelectProxyRoutesDeterministicOrder(t *testing.T) {
 		worse,
 	}
 
-	routes, skipped := selectProxyRoutes(items)
+	routes, skipped := selectProxyRoutes(items, appaddr.DefaultBaseDomain)
 	reversed := []container.Summary{items[3], items[2], items[1], items[0]}
-	routes2, skipped2 := selectProxyRoutes(reversed)
+	routes2, skipped2 := selectProxyRoutes(reversed, appaddr.DefaultBaseDomain)
 
 	if !reflect.DeepEqual(routes, routes2) || !reflect.DeepEqual(skipped, skipped2) {
 		t.Fatal("selection depends on list order")

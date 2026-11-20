@@ -1,19 +1,23 @@
 # Atlas Controller Security
 
 This document describes how the Atlas Controller (`cmd/controller`)
-protects its REST API in milestone M0, and what it does not protect
-against.
+protects its REST API (M0 request hardening and M5a API token
+authentication), and what it does not protect against.
 
 ## Trust boundary
 
-The Controller listens only on `127.0.0.1:9000` and has **no
-authentication**. Anything that can open a TCP connection to that
-address and pass the request checks below is trusted with full control
-of Atlas-managed containers.
+The Controller listens only on `127.0.0.1:9000`. When `ATLAS_API_TOKEN`
+is set, every request must also carry that token (see
+[API token authentication](#api-token-authentication)); anything that
+holds the token and can reach the address has full control of
+Atlas-managed containers. When `ATLAS_API_TOKEN` is unset, the
+Controller has **no authentication** and logs a warning at startup:
+anything that can open a TCP connection to that address and pass the
+request checks below is trusted.
 
-The request checks are **not authentication**. They stop web pages in a
-browser from using the Controller. They do not stop other software on
-the same machine.
+The M0 request checks are **not authentication**. They stop web pages in
+a browser from using the Controller. Only the API token stops other
+software on the same machine.
 
 ## Threat model
 
@@ -24,20 +28,28 @@ the same machine.
 
 ## Controls
 
-All checks run in `requireLocalRequest` (`cmd/controller/security.go`),
+The browser checks run in `requireLocalRequest` and the token check in
+`requireAPIToken` (`cmd/controller/security.go`), in the order below,
 before routing and before any request body is read. They apply to every
 route, including unknown paths and `OPTIONS` preflights. `main` runs
-`newServer`, which binds `127.0.0.1:9000` and serves `newHandler` (this
-middleware wrapped around the router). A test fails if `newServer`
-changes; `main` must keep calling `newServer`. (`OPTIONS *` is answered
-by Go's HTTP server itself with an empty 200 and no CORS headers; it
-never reaches the router.)
+`newServer`, which binds `127.0.0.1:9000` and serves `newHandler` (these
+middlewares wrapped around the router). A test fails if `newServer`
+changes; `main` must keep calling `newServer`. (The one exception:
+`OPTIONS *` is answered by Go's HTTP server itself, before any Atlas
+check including the API token runs, with an empty 200 and no CORS
+headers. It reveals only that a server is listening.)
 
 | Order | Check | Rejected when | Status |
 |---|---|---|---|
 | 1 | Host | `Host` is not exactly `localhost`, `127.0.0.1` or `[::1]` (case-insensitive) with an optional port `1`-`65535` (digits only, no leading zero). Alternate spellings such as `127.1`, `2130706433`, `[0:0:0:0:0:0:0:1]`, zone IDs, `localhost.`, `0.0.0.0` and `host.docker.internal` are rejected. | 403 `{"error":"forbidden"}` |
 | 2 | Browser origin | An `Origin` header is present (any value, including empty or `null`), or `Sec-Fetch-Site` is present with any value other than a single `none`. | 403 `{"error":"forbidden"}` |
 | 3 | Content-Type | For methods other than `GET`/`HEAD`: a `Content-Type` is sent or a body may be present, and the media type is not `application/json` (parameters such as `charset` allowed; unparsable values rejected). `POST /deploy` and `POST /deploy/stream` always require `application/json`, even with an empty body. | 415 `{"error":"content type must be application/json"}` |
+| 4 | API token (only when `ATLAS_API_TOKEN` is set) | The request does not carry exactly one valid `Authorization: Bearer <token>` header matching the configured token. Applies to every path, including `/health` and unknown paths. | 401 `{"error":"unauthorized"}` |
+
+Because checks 1-3 run first, a forged `Host`, a browser `Origin` or a
+non-JSON body is refused with 403/415 whether or not a valid token is
+sent; the 401 response is only reached by requests that otherwise look
+like a local, non-browser client.
 
 Requiring `application/json` blocks the CSRF "simple requests"
 (`text/plain`, form, multipart) that browsers send without a CORS
@@ -48,18 +60,78 @@ Rejections use fixed response bodies and never echo request values. Each
 rejection is logged once:
 
 ```
-rejected request: reason=<host|browser-origin|content-type> method="…" path="…" host="…"
+rejected request: reason=<host|browser-origin|content-type|auth> method="…" path="…" host="…"
 ```
 
-Logged values are truncated to 128 bytes and quoted. The `Origin` value
-is not logged.
+Logged values are truncated to 128 bytes and quoted. The `Origin` value,
+the `Authorization` header and the query string are not logged.
+
+## API token authentication
+
+Set the same value in the environment of the Controller and of the
+`atlas` CLI:
+
+```bash
+export ATLAS_API_TOKEN="$(openssl rand -hex 32)"
+```
+
+**Storing the token.** Generate it once into a file only you can read,
+and load it from there; never type or paste the literal value as a
+command-line argument (it would land in shell history and `ps`):
+
+```bash
+umask 077
+mkdir -p ~/.config/atlas
+printf 'ATLAS_API_TOKEN=%s\n' "$(openssl rand -hex 32)" > ~/.config/atlas/controller.env
+chmod 600 ~/.config/atlas/controller.env
+
+# In each shell that runs the Controller or the CLI:
+set -a; . ~/.config/atlas/controller.env; set +a
+```
+
+On Linux under systemd, point the service at the same kind of file with
+`EnvironmentFile=/etc/atlas/controller.env` (mode `0600`, owned by the
+service user). Do not use an inline `Environment=` line: `systemctl show`
+reveals it. Never put the token into a deployment spec's `env`: deployed
+apps would receive it.
+
+- **Format.** 32 to 512 characters from the RFC 6750 `b64token`
+  alphabet (`A-Z a-z 0-9 - . _ ~ + /`, optionally followed by `=`
+  padding). The value is not trimmed: a trailing newline, carriage
+  return or space is an error, not part of the token.
+- **Startup.** The Controller reads `ATLAS_API_TOKEN` before connecting
+  to Docker. Unset: authentication is disabled and a warning is logged.
+  Set but invalid (including empty or whitespace-only): the Controller
+  exits with an error. Neither the value nor its length is ever logged.
+- **Request format.** Exactly one `Authorization` header of the form
+  `Bearer <token>`: scheme case-insensitive, a single space, no extra
+  whitespace. Two `Authorization` headers, comma-joined values, other
+  schemes, tabs or double spaces are rejected. Tokens in the query string
+  or in `Proxy-Authorization` are ignored.
+- **Comparison.** The Controller keeps only the SHA-256 digest of the
+  token and compares digests with `crypto/subtle.ConstantTimeCompare`.
+- **Failure response.** `401` with body `{"error":"unauthorized"}`,
+  `WWW-Authenticate: Bearer realm="atlas"` and `Cache-Control: no-store`.
+  The response never says which part of the credential was wrong.
+- **CLI.** When `ATLAS_API_TOKEN` is set, every CLI request sends
+  `Authorization: Bearer <token>`. An invalid value is reported as an
+  error before any request is sent. On `401` the CLI prints
+  `controller requires a valid API token; set ATLAS_API_TOKEN to the
+  controller's token`. The token never appears in CLI output.
+- **curl.** `curl -H "Authorization: Bearer $ATLAS_API_TOKEN" http://127.0.0.1:9000/apps`
+  (prefer reading the header from a file with `-H @file` on shared
+  machines so the token is not visible in the process list).
+- **Rotation.** Restart the Controller with the new value and update
+  every client; there is no overlap period.
 
 ## Accepted clients
 
-- The `atlas` CLI (`Host: 127.0.0.1:9000`, JSON body only on deploy).
+- The `atlas` CLI (`Host: 127.0.0.1:9000`, JSON body only on deploy,
+  `Authorization: Bearer` from `ATLAS_API_TOKEN` when set).
 - `curl` with `-H "Content-Type: application/json"` for request bodies;
   body-less lifecycle calls (`curl -X POST …/apps/demo/stop`) need no
-  header.
+  `Content-Type`. With authentication enabled, every call also needs the
+  `Authorization` header.
 - SSH tunnels and port forwards that target `localhost` or `127.0.0.1`
   on any port, for example `ssh -L 19000:127.0.0.1:9000 host` then
   `http://localhost:19000`.
@@ -68,13 +140,25 @@ is not logged.
 
 ## Residual risks and gaps
 
-- **Any local process or OS user** that can reach `127.0.0.1:9000` can
-  use the full API. The header checks do not stop it.
+- **Authentication is opt-in.** With `ATLAS_API_TOKEN` unset, any local
+  process or OS user that can reach `127.0.0.1:9000` can use the full
+  API; the header checks do not stop it. Set the token on any machine
+  with other users or untrusted containers.
 - **Containers on Docker Desktop and Colima** may reach the host loopback
   through `host.docker.internal` (or a gateway address) and can send any
-  `Host` header they like. A compromised or untrusted container can
-  therefore control Atlas. Token authentication is planned for M5;
-  consider bringing it forward.
+  `Host` header they like. Without a token they can control Atlas; with a
+  token they must also know it.
+- **The token is a single shared bearer secret.** Anyone who can read
+  the environment of the Controller or CLI process (same OS user, root,
+  `/proc/<pid>/environ`, shell history, dotfiles) can use it. There are
+  no scopes, per-client tokens, expiry or revocation short of a restart
+  with a new value.
+- **No transport encryption.** The token travels in clear text over
+  loopback HTTP. This is acceptable only because the Controller is bound
+  to loopback; do not expose it on a network interface.
+- **No rate limiting** of failed authentication attempts. A 32+
+  character random token makes guessing impractical, but failures are
+  only logged, not throttled.
 - **Clients that strip `Origin`** (old browsers, extensions, proxies)
   can still send body-less lifecycle `POST`/`DELETE` requests (stop,
   start, restart, delete). Deploy requests are still blocked by the
@@ -90,7 +174,8 @@ is not logged.
   which writes a log line. Lines are bounded but not rate-limited.
 - **Unsupported deployments:** Tailscale `serve`/`funnel`, reverse
   proxies that rewrite `Host`, and binding the Controller to a
-  non-loopback address are not supported until M5 authentication.
+  non-loopback address remain unsupported: the token without TLS does
+  not make network exposure safe.
 - **Any port is accepted** in the `Host` header. Anything that forwards
   traffic to port 9000 while keeping a `localhost`/`127.0.0.1` Host is
   trusted the same as a direct local client.

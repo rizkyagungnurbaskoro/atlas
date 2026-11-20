@@ -8,9 +8,11 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
+	"github.com/rizkyagungnurbaskoro/atlas/internal/apiauth"
 	atlasdocker "github.com/rizkyagungnurbaskoro/atlas/internal/docker"
 )
 
@@ -596,13 +598,25 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 }
 
 func main() {
+	// Load the API token before touching Docker so a bad token fails fast.
+	// The error and log text never include the token or its length.
+	auth, err := loadAuthConfig(os.LookupEnv)
+	if err != nil {
+		log.Fatalf("Atlas Controller configuration error: %v", err)
+	}
+	if auth.enabled {
+		log.Printf("API authentication enabled")
+	} else {
+		log.Printf("WARNING: API authentication disabled: %s is not set; any local process can use the controller", apiauth.EnvToken)
+	}
+
 	manager, err := atlasdocker.NewManager()
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer manager.Close()
 
-	server := newServer(manager)
+	server := newServer(manager, auth)
 
 	log.Printf("Atlas Controller listening on %s", server.Addr)
 

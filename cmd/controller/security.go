@@ -1,35 +1,123 @@
 package main
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"log"
 	"mime"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rizkyagungnurbaskoro/atlas/internal/apiauth"
 )
 
 // controllerAddr is the Controller's listen address. It must remain a
-// loopback address: the request checks below are not authentication.
+// loopback address: the request checks below are a browser defence, and
+// the API token is a single shared secret, not a substitute for network
+// isolation.
 const controllerAddr = "127.0.0.1:9000"
+
+// authConfig is the Controller's API token configuration. Build it only
+// with newAuthConfig, loadAuthConfig or authDisabled: the zero value is not
+// "disabled" and makes newHandler panic, so a forgotten configuration
+// cannot silently turn authentication off.
+type authConfig struct {
+	configured bool
+	enabled    bool
+	digest     [sha256.Size]byte
+}
+
+// authDisabled is the only way to obtain a configuration that serves
+// requests without an API token.
+func authDisabled() authConfig {
+	return authConfig{configured: true}
+}
+
+// newAuthConfig builds the configuration for a token returned by
+// apiauth.LoadToken. Only the SHA-256 digest is kept, so comparisons are
+// constant-time over fixed-length values and the token itself is not
+// retained in the handler.
+func newAuthConfig(token string, enabled bool) authConfig {
+	if !enabled {
+		return authDisabled()
+	}
+
+	return authConfig{
+		configured: true,
+		enabled:    true,
+		digest:     sha256.Sum256([]byte(token)),
+	}
+}
+
+// loadAuthConfig reads the API token through lookup (normally
+// os.LookupEnv). Its error never contains the token value.
+func loadAuthConfig(lookup func(string) (string, bool)) (authConfig, error) {
+	token, enabled, err := apiauth.LoadToken(lookup)
+	if err != nil {
+		return authConfig{}, err
+	}
+
+	return newAuthConfig(token, enabled), nil
+}
+
+// matches reports, in constant time, whether token is the configured one.
+func (a authConfig) matches(token string) bool {
+	provided := sha256.Sum256([]byte(token))
+	return subtle.ConstantTimeCompare(provided[:], a.digest[:]) == 1
+}
 
 // newServer builds the Controller's HTTP server. main uses it, so tests
 // can prove the served handler is the hardened one and the bind address
 // stays on loopback.
-func newServer(manager AppManager) *http.Server {
+func newServer(manager AppManager, auth authConfig) *http.Server {
 	return &http.Server{
 		Addr:              controllerAddr,
-		Handler:           newHandler(manager),
+		Handler:           newHandler(manager, auth),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 }
 
 // newHandler is the single constructor for the Controller's HTTP handler.
-// It wraps the router with request hardening so that every route, including
-// unknown paths, is checked before routing and before any body is read.
-// main must serve newHandler, never newRouter directly.
-func newHandler(manager AppManager) http.Handler {
-	return requireLocalRequest(newRouter(manager))
+// It wraps the router with request hardening and then API token
+// authentication, so that every route, including /health and unknown
+// paths, is checked before routing and before any body is read. The local
+// request checks run first, so a forged Host or a browser Origin is
+// refused with 403 whether or not a valid token is sent. main must serve
+// newHandler, never newRouter directly.
+func newHandler(manager AppManager, auth authConfig) http.Handler {
+	return requireLocalRequest(requireAPIToken(auth, newRouter(manager)))
+}
+
+// requireAPIToken rejects requests without the configured API token. When
+// authentication is enabled it applies to every path, with no exemptions.
+// Only a single "Authorization: Bearer <token>" header is accepted; the
+// query string and Proxy-Authorization are never consulted. It runs before
+// routing, so the request body is never read for a rejected request.
+//
+// It panics on a configuration not built by newAuthConfig, loadAuthConfig
+// or authDisabled; that is a programming error caught at startup.
+func requireAPIToken(auth authConfig, next http.Handler) http.Handler {
+	if !auth.configured {
+		panic("controller: authConfig must come from newAuthConfig, loadAuthConfig or authDisabled")
+	}
+
+	if !auth.enabled {
+		return next
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token, ok := apiauth.ParseBearer(r.Header.Values("Authorization"))
+		if !ok || !auth.matches(token) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="atlas"`)
+			w.Header().Set("Cache-Control", "no-store")
+			rejectRequest(w, r, "auth", http.StatusUnauthorized, "unauthorized")
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
 }
 
 // requireLocalRequest rejects requests that did not come from a local,

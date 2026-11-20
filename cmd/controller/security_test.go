@@ -260,7 +260,7 @@ func TestSecurityLocalRequestsReachHandlers(t *testing.T) {
 	for _, route := range securityRoutes {
 		t.Run(route.method+" "+route.path, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			newHandler(&recordingManager{}).ServeHTTP(rec, newLocalRequest(route.method, route.path, route.body))
+			newHandler(&recordingManager{}, authDisabled()).ServeHTTP(rec, newLocalRequest(route.method, route.path, route.body))
 
 			if rec.Code != route.wantStatus {
 				t.Fatalf("status = %d, want %d (body %q)", rec.Code, route.wantStatus, rec.Body.String())
@@ -292,7 +292,7 @@ func TestSecurityRejectsCrossOriginAndRebinding(t *testing.T) {
 				attack.apply(req)
 
 				rec := httptest.NewRecorder()
-				newHandler(m).ServeHTTP(rec, req)
+				newHandler(m, authDisabled()).ServeHTTP(rec, req)
 
 				assertRejected(t, rec, m, http.StatusForbidden, forbiddenBody)
 				if strings.Contains(rec.Body.String(), attack.injected) {
@@ -335,7 +335,7 @@ func TestSecurityBrowserHeaders(t *testing.T) {
 			}
 
 			rec := httptest.NewRecorder()
-			newHandler(m).ServeHTTP(rec, req)
+			newHandler(m, authDisabled()).ServeHTTP(rec, req)
 
 			if tt.wantStatus == http.StatusForbidden {
 				assertRejected(t, rec, m, http.StatusForbidden, forbiddenBody)
@@ -416,7 +416,7 @@ func TestSecurityContentType(t *testing.T) {
 			}
 
 			rec := httptest.NewRecorder()
-			newHandler(m).ServeHTTP(rec, req)
+			newHandler(m, authDisabled()).ServeHTTP(rec, req)
 
 			switch tt.wantStatus {
 			case http.StatusForbidden:
@@ -453,7 +453,7 @@ func TestSecurityIPv6LoopbackHost(t *testing.T) {
 			req.Host = tt.host
 
 			rec := httptest.NewRecorder()
-			newHandler(m).ServeHTTP(rec, req)
+			newHandler(m, authDisabled()).ServeHTTP(rec, req)
 
 			if tt.wantStatus == http.StatusForbidden {
 				assertRejected(t, rec, m, http.StatusForbidden, forbiddenBody)
@@ -468,7 +468,7 @@ func TestSecurityIPv6LoopbackHost(t *testing.T) {
 
 func TestSecurityNewHandlerNilManagerServesHealth(t *testing.T) {
 	rec := httptest.NewRecorder()
-	newHandler(nil).ServeHTTP(rec, newLocalRequest(http.MethodGet, "/health", ""))
+	newHandler(nil, authDisabled()).ServeHTTP(rec, newLocalRequest(http.MethodGet, "/health", ""))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
@@ -481,7 +481,7 @@ func TestSecurityNewHandlerNilManagerServesHealth(t *testing.T) {
 // its own server, so reviewers must keep main calling newServer.
 func TestSecurityServerIsHardenedAndLoopback(t *testing.T) {
 	manager := &recordingManager{}
-	server := newServer(manager)
+	server := newServer(manager, authDisabled())
 
 	if server.Addr != "127.0.0.1:9000" {
 		t.Fatalf("server.Addr = %q, want loopback 127.0.0.1:9000", server.Addr)
@@ -529,7 +529,7 @@ func TestSecurityRejectionLogIsBoundedAndQuoted(t *testing.T) {
 	req.Header.Set("Origin", "https://evil.example/"+strings.Repeat("o", 500))
 
 	rec := httptest.NewRecorder()
-	newHandler(m).ServeHTTP(rec, req)
+	newHandler(m, authDisabled()).ServeHTTP(rec, req)
 	assertRejected(t, rec, m, http.StatusForbidden, forbiddenBody)
 
 	out := buf.String()
@@ -553,9 +553,35 @@ func TestSecurityRejectionLogIsBoundedAndQuoted(t *testing.T) {
 // are hand-copied because cmd/atlas is a separate main package; keep them
 // in sync with cmd/atlas/main.go (getJSON), lifecycle.go (appActionAt) and
 // deploy.go (deployApp, which sets Content-Type: application/json).
+//
+// Each request is replayed with authentication disabled, with
+// authentication enabled and the CLI's "Authorization: Bearer <token>"
+// header, and with authentication enabled but no header (always 401,
+// never reaching the manager).
 func TestCLICompatibility(t *testing.T) {
+	token := randomTestToken(t)
+
+	modes := []struct {
+		name          string
+		auth          authConfig
+		authorization string // sent when non-empty
+		unauthorized  bool
+	}{
+		{name: "auth disabled", auth: authDisabled()},
+		{name: "auth enabled", auth: newAuthConfig(token, true), authorization: "Bearer " + token},
+		{name: "auth enabled without token", auth: newAuthConfig(token, true), unauthorized: true},
+	}
+
+	for _, mode := range modes {
+		t.Run(mode.name, func(t *testing.T) {
+			testCLICompatibility(t, mode.auth, mode.authorization, mode.unauthorized)
+		})
+	}
+}
+
+func testCLICompatibility(t *testing.T, auth authConfig, authorization string, unauthorized bool) {
 	m := &recordingManager{}
-	srv := httptest.NewServer(newHandler(m))
+	srv := httptest.NewServer(newHandler(m, auth))
 	t.Cleanup(srv.Close)
 
 	client := &http.Client{Timeout: 10 * time.Second}
@@ -613,6 +639,9 @@ func TestCLICompatibility(t *testing.T) {
 			for k, v := range tt.header {
 				req.Header[k] = v
 			}
+			if authorization != "" {
+				req.Header.Set("Authorization", authorization)
+			}
 			if tt.host != "" {
 				req.Host = tt.host
 			} else if !strings.HasPrefix(req.URL.Host, "127.0.0.1:") {
@@ -629,6 +658,15 @@ func TestCLICompatibility(t *testing.T) {
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				t.Fatalf("read body: %v", err)
+			}
+			if unauthorized {
+				if resp.StatusCode != http.StatusUnauthorized || string(body) != unauthorizedBody {
+					t.Fatalf("status = %d body %q, want 401 %q", resp.StatusCode, body, unauthorizedBody)
+				}
+				if calls := m.Calls()[before:]; len(calls) != 0 {
+					t.Errorf("manager calls = %v, want none", calls)
+				}
+				return
 			}
 			if resp.StatusCode != tt.wantStatus {
 				t.Fatalf("status = %d, want %d (body %q)", resp.StatusCode, tt.wantStatus, body)

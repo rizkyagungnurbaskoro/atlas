@@ -55,7 +55,13 @@ The version is `git describe --tags --always --dirty` (for example
 `2ca9af6` or `2ca9af6-dirty` while no tags exist), the commit is
 `git rev-parse HEAD`, and the build date is `SOURCE_DATE_EPOCH`, by
 default the commit time of `HEAD`. The same commit, Go version and
-`SOURCE_DATE_EPOCH` give byte-identical binaries. The script runs only
+`SOURCE_DATE_EPOCH` give byte-identical binaries. The script pins
+`GOAMD64=v1` and `GOARM64=v8.0` and unsets `GOEXPERIMENT`. Your Go
+toolchain and `GOFLAGS` still change the output, so pin them when you
+compare builds (CI uses `GOTOOLCHAIN=local` and `GOFLAGS=-mod=readonly`).
+The script refuses to run outside the Atlas repository, so it never
+deletes another `dist/`. It is not offline: `go build` may download
+modules that are not in the module cache yet. The script runs only
 `go build` and read-only Git commands. It never touches Docker and never
 publishes anything. `dist/` is ignored by Git.
 
@@ -71,8 +77,10 @@ Every line must say `OK`. A checksum file that comes from the same place
 as the binaries only detects corruption. It does not prove who built
 them. Binaries are not signed yet (see ADR-0010).
 
-Binaries downloaded from a workflow run artifact arrive in a zip file
-without the executable bit. Run `chmod +x` on them after you verify them.
+Workflow run artifacts are unofficial review builds. Only use artifacts
+from runs on this repository's own branches, never from pull requests
+opened from forks. They arrive in a zip file without the executable bit.
+Run `chmod +x` on them after you verify them.
 
 ## Install
 
@@ -100,13 +108,17 @@ and `atlas-controller -version` do the same.
    sudo install -d -m 0750 -o atlas -g atlas /var/lib/atlas
    ```
 
-2. Initialize the infrastructure (`atlas-network`, `atlas-proxy`):
+2. Initialize the infrastructure (`atlas-network`, `atlas-proxy`). Run
+   init as the service user that owns `ATLAS_HOME`. Run as yourself, it
+   fails with "permission denied" when it creates `.atlas-local`. The
+   `atlas` user needs Docker socket access (see
+   [Running under systemd](runtime.md#running-under-systemd)):
 
    ```bash
-   ATLAS_HOME=/var/lib/atlas atlas init
+   sudo -u atlas env ATLAS_HOME=/var/lib/atlas /usr/local/bin/atlas init
    ```
 
-   Keep `ATLAS_HOME` set the same way for every later `atlas init`.
+   Use the same user and `ATLAS_HOME` for every later `atlas init`.
 
 3. Start the Controller. For a quick test, run `atlas-controller` in a
    terminal. Its first log line is `version: atlas …`, followed by the
@@ -115,7 +127,16 @@ and `atlas-controller -version` do the same.
    [Running under systemd](runtime.md#running-under-systemd), which
    covers the environment file, the API token and the service user.
 
-4. Check it with `atlas apps list`.
+4. Check it with `atlas apps list`. If the Controller has an API token,
+   the CLI needs the same `ATLAS_API_TOKEN`. Load it into your shell from
+   the `0600` environment file without printing it:
+
+   ```bash
+   export ATLAS_API_TOKEN="$(sudo sed -n 's/^ATLAS_API_TOKEN=//p' /etc/atlas/controller.env)"
+   atlas apps list
+   ```
+
+   See [security.md](security.md) for how to handle the token.
 
 Configuration variables are listed in the README under
 [Configuration](../README.md#configuration).
@@ -131,7 +152,8 @@ Configuration variables are listed in the README under
    traffic. Only the API is unavailable.
 3. Replace the binaries with `sudo install -m 0755 …` as in
    [Install](#install).
-4. Run `ATLAS_HOME=/var/lib/atlas atlas init` again. On an existing
+4. Run `sudo -u atlas env ATLAS_HOME=/var/lib/atlas /usr/local/bin/atlas init`
+   again. On an existing
    installation it validates `atlas-proxy` and updates its restart
    policy in place, without recreating it. See
    [Upgrading an existing installation](runtime.md#upgrading-an-existing-installation)
@@ -161,21 +183,46 @@ own, and uninstalling does not either.
    ```
 
 3. Optional: remove the Docker resources yourself. Each command is
-   destructive. Review what it targets first.
+   destructive. Review what it targets first, and remove only by the
+   IDs you checked, never by name alone.
 
    ```bash
    # What Atlas created:
-   docker ps -a --filter label=atlas.managed=true
+   docker ps -a --filter label=atlas.managed=true   # apps
+   docker ps -a --filter label=atlas.proxy=true     # atlas-proxy
    docker volume ls --filter label=atlas.managed=true
-   docker network ls --filter name=atlas-network
+   docker network ls --filter label=atlas.managed=true
    ```
 
-   - Apps: run `atlas apps stop <name>`, then
-     `atlas apps delete <name> --yes`, while the Controller still runs,
-     or `docker rm <name>` after you check that its `atlas.managed`
-     label is `true`. Deleting an app keeps its volumes.
-   - Proxy and network: `docker rm -f atlas-proxy` then
-     `docker network rm atlas-network`. All app routing stops.
+   - Apps: check that the container is an Atlas app. The output must be
+     its ID followed by `true`:
+
+     ```bash
+     docker inspect <name> --format '{{.Id}} {{index .Config.Labels "atlas.managed"}}'
+     docker stop <id>
+     docker rm <id>
+     ```
+
+     Alternatively, before step 1, while the Controller still runs:
+     `atlas apps stop <name>` then `atlas apps delete <name> --yes`.
+     Removing an app container keeps its volumes.
+   - Proxy: all app routing stops. Check it first, as in
+     [Changing the proxy address](runtime.md#changing-the-proxy-address).
+     If the output does not end in `true`, stop and do not remove it:
+
+     ```bash
+     docker inspect atlas-proxy --format '{{.Id}} {{index .Config.Labels "atlas.proxy"}}'
+     docker rm -f <id>   # the ID printed above
+     ```
+
+   - Network: remove it after the proxy and all apps are gone. If the
+     output does not end in `true`, do not remove it:
+
+     ```bash
+     docker network inspect atlas-network --format '{{.Id}} {{index .Labels "atlas.managed"}}'
+     docker network rm <id>   # the ID printed above
+     ```
+
    - Volumes hold your applications' data. **Back up every volume before
      you remove it.** Removal cannot be undone:
 

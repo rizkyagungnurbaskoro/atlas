@@ -19,12 +19,18 @@
 # Builds are reproducible: the same commit, Go toolchain and
 # SOURCE_DATE_EPOCH give byte-identical binaries (CGO_ENABLED=0,
 # -trimpath, -buildvcs=false, the date never taken from the clock).
+# GOAMD64=v1 and GOARM64=v8.0 are pinned and GOEXPERIMENT is unset for
+# the builds. Other inherited settings still change the output: the Go
+# toolchain (pin it with GOTOOLCHAIN=local, as CI does) and GOFLAGS (CI
+# sets -mod=readonly; it is deliberately not overridden here).
 #
 # This script only runs `go build` and git read commands. It never
-# touches Docker and never publishes, tags or uploads anything.
+# touches Docker and never publishes, tags or uploads anything. It is
+# not offline: `go build` may download modules that are not yet in the
+# module cache.
 #
-# Exit codes: 0 ok, 1 build failed, 2 bad input (SOURCE_DATE_EPOCH or
-# version metadata). Bash 3.2 compatible (macOS /bin/bash).
+# Exit codes: 0 ok, 1 build failed, 2 bad input (not run from the Atlas
+# repository, SOURCE_DATE_EPOCH or version metadata). Bash 3.2 compatible (macOS /bin/bash).
 set -euo pipefail
 export LC_ALL=C # stable sort order for SHA256SUMS
 
@@ -40,6 +46,12 @@ die() {
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 readonly dist="$root/dist"
+
+# dist/ is deleted below; make sure it is this repository's.
+if ! { [ -f "$root/go.mod" ] &&
+	grep -q '^module github.com/rizkyagungnurbaskoro/atlas$' "$root/go.mod"; }; then
+	die 2 "not the Atlas repository: ${root}"
+fi
 
 have_git() {
 	command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1
@@ -88,7 +100,8 @@ log "version=${version} commit=${commit} date=${date_value}"
 rm -rf -- "$dist"
 mkdir -p -- "$dist"
 
-export CGO_ENABLED=0
+export CGO_ENABLED=0 GOAMD64=v1 GOARM64=v8.0
+unset GOEXPERIMENT
 for target in $TARGETS; do
 	goos="${target%/*}"
 	goarch="${target#*/}"

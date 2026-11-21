@@ -728,7 +728,11 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 
 func main() {
 	// Before any configuration or Docker access.
-	if handleVersionFlag(os.Args[1:], os.Stdout) {
+	if handled, err := handleVersionFlag(os.Args[1:], os.Stdout); handled {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Atlas Controller: write version:", err)
+			os.Exit(1)
+		}
 		return
 	}
 

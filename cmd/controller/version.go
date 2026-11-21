@@ -7,13 +7,14 @@ import (
 	"github.com/rizkyagungnurbaskoro/atlas/internal/buildinfo"
 )
 
-// handleVersionFlag prints the build description to w and reports true
-// when the first argument (os.Args[1:]) is --version or -version. Other
-// arguments are ignored, as they always have been.
-func handleVersionFlag(args []string, w io.Writer) bool {
+// handleVersionFlag reports whether the first argument (os.Args[1:]) is
+// --version or -version and, if so, prints the build description to w
+// and returns any write error. Other arguments are ignored, as they
+// always have been.
+func handleVersionFlag(args []string, w io.Writer) (bool, error) {
 	if len(args) == 0 || (args[0] != "--version" && args[0] != "-version") {
-		return false
+		return false, nil
 	}
-	fmt.Fprintln(w, buildinfo.String())
-	return true
+	_, err := fmt.Fprintln(w, buildinfo.String())
+	return true, err
 }

@@ -29,7 +29,7 @@ inside a running container named `atlas-proxy` that carries
 |---|---|
 | Controller start | Runs in the background, retrying with increasing delay (1s up to 30s) until it succeeds. The API is available immediately |
 | Every 30 seconds | Full reconcile |
-| After a successful deploy, start, stop, restart, or delete | Runs right away. If another reconcile holds the lock for more than 10s, the result is `deferred`, and the current holder runs one extra reconcile when it finishes. A change deferred during that extra reconcile waits for the next periodic run (at most 30s) |
+| After a successful deploy, redeploy, rollback, start, stop, restart, or delete (and after a failed redeploy or rollback that changed containers) | Runs right away. If another reconcile holds the lock for more than 10s, the result is `deferred`, and the current holder runs one extra reconcile when it finishes. A change deferred during that extra reconcile waits for the next periodic run (at most 30s) |
 
 Each attempt is limited to 60 seconds. Changes made outside Atlas, such
 as `docker rm` or recreating the proxy, are picked up within about 30
@@ -37,12 +37,13 @@ seconds.
 
 ## Where you see the result
 
-- **Lifecycle responses** (deploy, start, stop, restart, delete) include
-  `"proxy_sync"`, one of `synced`, `unchanged`, `failed`, `deferred`, or
-  `unavailable`. The app operation itself succeeded even when this field
-  reports `failed` or `deferred`.
-- **`atlas apps deploy`** prints a `[PROXY] ...` progress line before
-  the success message, for example `Proxy routes synchronized`.
+- **Lifecycle responses** (`POST /deploy`, start, stop, restart,
+  delete, rollback) include `"proxy_sync"`, one of `synced`,
+  `unchanged`, `failed`, `deferred`, or `unavailable`. The app operation
+  itself succeeded even when this field reports `failed` or `deferred`.
+- **`atlas apps deploy`** and **`atlas apps redeploy`** (the NDJSON
+  streams) print a `[PROXY] ...` progress line before the final result,
+  for example `Proxy routes synchronized`.
 - **`GET /proxy/status`** returns the status. It requires the API token
   when `ATLAS_API_TOKEN` is set (see [security.md](security.md)):
 
@@ -53,7 +54,7 @@ seconds.
   | Field | Meaning |
   |---|---|
   | `syncing` | A reconcile is running now |
-  | `last_trigger` | What started the last attempt: `startup`, `periodic`, `deploy`, `stop`, `start`, `restart`, or `delete` |
+  | `last_trigger` | What started the last attempt: `startup`, `periodic`, `deploy`, `redeploy`, `rollback`, `stop`, `start`, `restart`, or `delete`; `""` before the first attempt |
   | `last_attempt` / `last_success` | RFC3339 UTC times, or `null` if none yet |
   | `consecutive_failures` | `0` is healthy. A rising count means every attempt is failing |
   | `last_error_class` | `""`, `docker_unavailable`, `proxy_missing`, `proxy_unmanaged`, `proxy_unavailable`, `timeout`, or `sync_failed` |

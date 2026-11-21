@@ -1,6 +1,11 @@
 # 01 — Atlas Development Documentation
 ## Implementation Journal: Phases 3–8
 
+> **Historical journal.** It records phases 3-8 and predates the MVP
+> milestones. Its API and CLI sections are incomplete and partly out of
+> date; use [api.md](api.md), [cli.md](cli.md) and the
+> [documentation index](README.md).
+
 **Project:** Atlas — Lightweight Self-Hosted PaaS  
 **Repository:** `github.com/rizkyagungnurbaskoro/atlas`  
 **Development directory:** `D:\Atlas`  

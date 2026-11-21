@@ -162,7 +162,8 @@ apps would receive it.
 
 ## Accepted clients
 
-- The `atlas` CLI (`Host: 127.0.0.1:9000`, JSON body only on deploy,
+- The `atlas` CLI (`Host: 127.0.0.1:9000`, JSON body only on deploy and
+  redeploy,
   `Authorization: Bearer` from `ATLAS_API_TOKEN` when set).
 - `curl` with `-H "Content-Type: application/json"` for request bodies;
   body-less lifecycle calls (`curl -X POST …/apps/demo/stop`) need no

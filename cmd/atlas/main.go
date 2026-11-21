@@ -101,6 +101,9 @@ func main() {
 	var err error
 
 	switch {
+	case isVersionCommand(os.Args[1:]):
+		err = printVersion(os.Stdout)
+
 	case len(os.Args) == 2 && os.Args[1] == "init":
 		err = initAtlas()
 
@@ -354,4 +357,5 @@ func printUsage() {
 	fmt.Println("  atlas apps delete <name> --yes   Delete a stopped application")
 	fmt.Println("  atlas apps redeploy --file <path>  Replace an application, rolling back unless it becomes ready")
 	fmt.Println("  atlas apps rollback <name> --yes   Restore the previous version after an incomplete redeploy")
+	fmt.Println("  atlas version                Print the Atlas version")
 }

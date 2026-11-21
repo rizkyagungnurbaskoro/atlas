@@ -47,8 +47,14 @@ docker volume inspect --format '{{.Driver}} {{json .Labels}}' <volume>
   the same named volumes in the new version, and a rollback gives them
   back to the previous one; no volume is removed in either case
   ([ADR-0009](adr/0009-redeploy-rollback.md)). Redeploy is refused while
-  the current container uses image-declared anonymous volumes. A
-  rollback does not undo changes the new version made to the data.
+  the current container uses image-declared anonymous volumes, because
+  their data would not reach the new container. Deleting and deploying
+  again with a named volume does not move that data either: it stays in
+  the anonymous volume, which Atlas never deletes. Copy it into the
+  named volume first, verify, and remove the anonymous volume yourself
+  later; see
+  [Moving data out of an anonymous volume](runtime.md#moving-data-out-of-an-anonymous-volume).
+  A rollback does not undo changes the new version made to the data.
 - **A failed deploy can leave a volume behind.** If Atlas created a new
   volume and a later step failed (for example a port conflict or
   cancellation), the container is cleaned up but the volume is kept. It

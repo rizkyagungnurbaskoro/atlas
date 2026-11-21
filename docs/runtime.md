@@ -287,7 +287,11 @@ redeployable. Closing the connection, Ctrl-C in the CLI, a controller
 shutdown or the 5-minute budget all roll back too. Removing the previous
 container and the proxy sync are not conditions: if the removal fails
 the redeploy still succeeds, with a warning to run
-`atlas apps delete <name>_previous --yes`.
+`atlas apps delete <name>_previous --yes`. After that warning, use
+`delete`, **not** `atlas apps rollback`: the new version passed the
+gate, and a rollback would remove it and bring back the old one. (The
+startup hint cannot tell this case from a crash before the gate, so it
+lists both commands.)
 
 **Downtime.** There is a short outage: the old version's stop grace
 period, the new version's boot, and up to 10 seconds of proxy DNS cache.
@@ -315,12 +319,44 @@ another one runs. A deploy is also refused with 409 while a managed
   anonymous volume; add a named volume for that path before
   redeploying`) when the current container has volumes declared by its
   image (`VOLUME`) that are not Atlas named volumes: a new container
-  would start with an empty volume there. Add a named volume for that
-  path to the spec and deploy it once (delete, deploy) before
-  redeploying.
+  would get a new, empty anonymous volume there. See
+  [Moving data out of an anonymous volume](#moving-data-out-of-an-anonymous-volume).
 - Data in a container's writable layer is not carried over.
 - A rollback does not undo schema or data migrations the new version ran.
 - The failed version's logs are removed with its container.
+
+**Moving data out of an anonymous volume.** The data lives in the
+anonymous volume, not in the container. Deleting the app and deploying
+it again with a named volume for that path does **not** move it: the new
+container starts with an empty named volume, and the old data stays in
+the anonymous volume, which Atlas never deletes (it is left orphaned
+until you remove it). To keep the data, copy it first. Run these
+yourself; Atlas never does:
+
+1. Find the anonymous volume:
+   `docker inspect web --format '{{json .Mounts}}'` and note the `Name`
+   of the entry whose `Destination` is the path (for example `/data`).
+2. Stop the app so nothing writes during the copy:
+   `atlas apps stop web`.
+3. Create the named volume with Atlas's owner labels:
+   `docker volume create --label atlas.managed=true --label atlas.app=web web-data`.
+4. Copy with a temporary helper container that mounts both, then verify:
+
+   ```bash
+   docker run --rm -v <anonymous-volume-name>:/from:ro -v web-data:/to \
+     nginx:stable-alpine sh -c 'cp -a /from/. /to/ && ls -la /to'
+   docker run --rm -v <anonymous-volume-name>:/from:ro -v web-data:/to:ro \
+     nginx:stable-alpine sh -c 'diff -r /from /to && echo identical'
+   ```
+5. Only after the copy is verified: `atlas apps delete web --yes`, add
+   `{"name": "web-data", "container_path": "/data"}` to the spec's
+   `volumes`, and `atlas apps deploy --file web.json`. Check the app
+   and its data.
+6. Later, once you no longer need it, remove the old anonymous volume
+   manually (`docker volume rm <anonymous-volume-name>`). Keep it until
+   you are sure.
+
+Future redeploys of that app are then accepted.
 
 **Incomplete redeploys.** A controller crash or a failed rollback can
 leave the app in an intermediate state. Nothing is repaired
@@ -339,7 +375,12 @@ and `web_previous` appears in `atlas apps list`. Then either:
   renames it to `web`. The restored version is left running. It answers
   404 when there is no `web_previous`.
 - `atlas apps delete web_previous --yes` — keeps the new version (only
-  when `web` is running and you have checked it).
+  when `web` is running and you have checked it). Use this one after a
+  successful redeploy that warned the previous version was kept.
+
+`web_previous` can only be stopped, started, restarted or deleted by
+that exact name, never by its container ID or an ID prefix (409): the
+name is covered by the app's operation lock, an ID is not.
 
 States (`N` = `web`, `P` = `web_previous`): D2 P running, no N; D3 P
 stopped, no N; D4 N created but not started; D5 N running, not

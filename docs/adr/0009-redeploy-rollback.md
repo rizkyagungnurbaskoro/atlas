@@ -295,6 +295,27 @@ because they follow from (1)-(4):
 
 They are listed in the PR for confirmation.
 
+### Implementation notes (M9 review)
+
+Behaviour refined during the M9 review; the design above is unchanged:
+
+- **F3 and F4 run on a detached context** (60s bound), so a canceled
+  request can never abandon a rename or stop whose outcome is then
+  unknown. Cancellation is checked after each and leads to a rollback.
+  If an F4 stop failed, R2 waits (up to 15s) for a stop that may still
+  be in progress before deciding whether to start the previous version.
+- **`<name>_previous` is managed only by its exact name.** Stop, start,
+  restart and delete refuse (409) a reference that resolves to a
+  `<name>_previous` container by ID or ID prefix, because only the name
+  is covered by the per-app lock (I5).
+- **Precondition order:** an existing `<name>_previous` is reported (409)
+  before a missing `<name>`; an unmanaged `<name>_previous` gets its own
+  409 message.
+- **Manual rollback** always leaves the restored version running, reports
+  each refusal rule with its own fixed 409 message, and the controller
+  reconciles the proxy after a partial change even when it fails.
+- **Exit code 2** also covers a stream that ends without a final result.
+
 ### Original decision list
 
 1. **Strategy.** Recreate-with-rollback (brief downtime) instead of the

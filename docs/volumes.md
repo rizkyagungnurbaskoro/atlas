@@ -43,6 +43,12 @@ docker volume inspect --format '{{.Driver}} {{json .Labels}}' <volume>
   different app called `demo` with the same volume name, that app can
   read and write the old data. Remove or migrate the volumes of
   apps you retire if this matters to you.
+- **Redeploy and rollback keep volumes.** `atlas apps redeploy` mounts
+  the same named volumes in the new version, and a rollback gives them
+  back to the previous one; no volume is removed in either case
+  ([ADR-0009](adr/0009-redeploy-rollback.md)). Redeploy is refused while
+  the current container uses image-declared anonymous volumes. A
+  rollback does not undo changes the new version made to the data.
 - **A failed deploy can leave a volume behind.** If Atlas created a new
   volume and a later step failed (for example a port conflict or
   cancellation), the container is cleaned up but the volume is kept. It

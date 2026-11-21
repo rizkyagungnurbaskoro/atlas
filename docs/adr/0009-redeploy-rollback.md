@@ -248,6 +248,32 @@ Rollback and commit run on a detached context with a 60s bound.
 Revert M9. No labels or volumes change. A leftover `<name>_previous` is an
 ordinary stopped managed container: delete it or rename it back.
 
+## Implementation notes (refinements of the design above)
+
+1. **Precondition order.** `<name>_previous` is checked before `<name>`
+   exists, so the states D2 and D3 return 409 ("previous version exists")
+   rather than 404.
+2. **Manual rollback** (`atlas apps rollback <name> --yes`) always starts
+   the previous version. After a crash, whether it was running before is
+   no longer known.
+3. **Commit** (F8) also requires that the previous container's
+   `atlas.deploy.id` equals the ID recorded at the start of the redeploy.
+4. **CLI exit code 2** is also used when the stream ends without a result,
+   or with an unrecognized `rollback` value or a success event that has no
+   valid container ID. In all of these cases the outcome is unknown and
+   needs manual inspection.
+5. **Rollback error event.** It carries the restored version's
+   `container_id`, `readiness` and `readiness_reason`. The candidate's
+   readiness appears in an earlier `readiness` progress event.
+6. **Deploy refuses an app with a leftover redeploy.** `POST /deploy`
+   returns 409 while a managed `<name>_previous` exists. This costs one
+   extra inspect per deploy.
+7. **Shutdown during a rollback.** The rollback has a 60s detached budget,
+   but M4 gives handlers only 15s to exit after a forced close. A rollback
+   cut short by shutdown can leave a D-state. The startup hint and the
+   manual rollback recover it (accepted risk; the ADR-0005 budgets are
+   unchanged).
+
 ## Owner decisions
 
 Recorded on 2026-11-21. The owner chose the recommended option for each of

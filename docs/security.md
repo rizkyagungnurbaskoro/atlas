@@ -47,7 +47,7 @@ headers. It reveals only that a server is listening.)
 |---|---|---|---|
 | 1 | Host | `Host` is not exactly `localhost`, `127.0.0.1` or `[::1]` (case-insensitive) with an optional port `1`-`65535` (digits only, no leading zero). Alternate spellings such as `127.1`, `2130706433`, `[0:0:0:0:0:0:0:1]`, zone IDs, `localhost.`, `0.0.0.0` and `host.docker.internal` are rejected. | 403 `{"error":"forbidden"}` |
 | 2 | Browser origin | An `Origin` header is present (any value, including empty or `null`), or `Sec-Fetch-Site` is present with any value other than a single `none`. | 403 `{"error":"forbidden"}` |
-| 3 | Content-Type | For methods other than `GET`/`HEAD`: a `Content-Type` is sent or a body may be present, and the media type is not `application/json` (parameters such as `charset` allowed; unparsable values rejected). `POST /deploy` and `POST /deploy/stream` always require `application/json`, even with an empty body. | 415 `{"error":"content type must be application/json"}` |
+| 3 | Content-Type | For methods other than `GET`/`HEAD`: a `Content-Type` is sent or a body may be present, and the media type is not `application/json` (parameters such as `charset` allowed; unparsable values rejected). `POST /deploy`, `POST /deploy/stream` and `POST /redeploy/stream` always require `application/json`, even with an empty body. | 415 `{"error":"content type must be application/json"}` |
 | 4 | API token (only when `ATLAS_API_TOKEN` is set) | The request does not carry exactly one valid `Authorization: Bearer <token>` header matching the configured token. Applies to every path, including `/health` and unknown paths. | 401 `{"error":"unauthorized"}` |
 
 Because checks 1-3 run first, a forged `Host`, a browser `Origin` or a
@@ -278,8 +278,8 @@ See [runtime.md](runtime.md#application-reachability).
   only logged, not throttled.
 - **Clients that strip `Origin`** (old browsers, extensions, proxies)
   can still send body-less lifecycle `POST`/`DELETE` requests (stop,
-  start, restart, delete). Deploy requests are still blocked by the
-  Content-Type check.
+  start, restart, delete, rollback). Deploy and redeploy requests are
+  still blocked by the Content-Type check.
 - **Browsers without Fetch Metadata** (for example Safari before 16.4)
   send neither `Sec-Fetch-Site` nor, for `GET`s, `Origin`. Cross-site
   link navigations and `no-cors` subresource `GET`s are therefore

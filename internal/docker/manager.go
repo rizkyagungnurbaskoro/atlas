@@ -128,9 +128,12 @@ func (m *Manager) StopApp(ctx context.Context, containerID string) error {
 		return ErrUnmanaged
 	}
 
+	// Act on the inspected ID, never the caller's reference: Docker
+	// resolves a reference by ID, then name, then ID prefix, so the raw
+	// reference could select a different container than the one checked.
 	_, err = m.client.ContainerStop(
 		ctx,
-		containerID,
+		result.Container.ID,
 		client.ContainerStopOptions{},
 	)
 	if err != nil {
@@ -164,9 +167,10 @@ func (m *Manager) StartApp(ctx context.Context, containerID string) error {
 		return ErrUnmanaged
 	}
 
+	// Act on the inspected ID, never the caller's reference (see StopApp).
 	_, err = m.client.ContainerStart(
 		ctx,
-		containerID,
+		result.Container.ID,
 		client.ContainerStartOptions{},
 	)
 	if err != nil {
@@ -201,10 +205,10 @@ func (m *Manager) RestartApp(ctx context.Context, containerID string) error {
 		return ErrUnmanaged
 	}
 
-	// Restart the container.
+	// Act on the inspected ID, never the caller's reference (see StopApp).
 	_, err = m.client.ContainerRestart(
 		ctx,
-		containerID,
+		result.Container.ID,
 		client.ContainerRestartOptions{},
 	)
 	if err != nil {
@@ -248,10 +252,10 @@ func (m *Manager) DeleteApp(ctx context.Context, containerID string) error {
 		return fmt.Errorf("%w: stop the application before deleting it", ErrConflict)
 	}
 
-	// Remove the stopped container.
+	// Remove the stopped container by its inspected ID (see StopApp).
 	_, err = m.client.ContainerRemove(
 		ctx,
-		containerID,
+		result.Container.ID,
 		client.ContainerRemoveOptions{
 			Force: false,
 		},
@@ -311,19 +315,35 @@ func (m *Manager) DeployFromSpecWithProgress(
 		return "", fmt.Errorf("check existing application: %w", err)
 	}
 
+	if err := m.prepareDeploy(ctx, spec, reporter); err != nil {
+		return "", err
+	}
+
+	return m.createAndStartApp(ctx, spec, deployID, reporter)
+}
+
+// prepareDeploy makes everything the application container depends on
+// available before it is created: the image, the shared Atlas network,
+// and the application's named volumes. Doing this first means none of
+// these failures can orphan a container. spec must already be valid.
+func (m *Manager) prepareDeploy(
+	ctx context.Context,
+	spec DeploySpec,
+	reporter ProgressReporter,
+) error {
 	// Step 3: Ensure the Docker image is available.
 	if err := m.ensureImageWithProgress(
 		ctx,
 		spec.Image,
 		reporter,
 	); err != nil {
-		return "", fmt.Errorf("prepare image: %w", err)
+		return fmt.Errorf("prepare image: %w", err)
 	}
 
 	// Ensure the shared Atlas network exists before the container
 	// is created, so a network failure cannot orphan a container.
 	if err := m.ensureAtlasNetwork(ctx); err != nil {
-		return "", fmt.Errorf(
+		return fmt.Errorf(
 			"prepare Atlas network: %w",
 			err,
 		)
@@ -347,10 +367,24 @@ func (m *Manager) DeployFromSpecWithProgress(
 		)
 
 		if err := m.ensureAppVolume(ctx, spec.Name, volume.Name); err != nil {
-			return "", fmt.Errorf("prepare volume: %w", err)
+			return fmt.Errorf("prepare volume: %w", err)
 		}
 	}
 
+	return nil
+}
+
+// createAndStartApp creates the application container named spec.Name,
+// labeled with deployID, and starts it, returning the container ID. A
+// container left behind by a failed create is removed only if it carries
+// deployID; a container that fails to start is force-removed by its ID.
+// prepareDeploy must have succeeded first.
+func (m *Manager) createAndStartApp(
+	ctx context.Context,
+	spec DeploySpec,
+	deployID string,
+	reporter ProgressReporter,
+) (string, error) {
 	// Configure the application's container port.
 	port := network.MustParsePort(
 		fmt.Sprintf("%d/tcp", spec.ContainerPort),

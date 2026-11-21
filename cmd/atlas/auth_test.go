@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -64,6 +65,9 @@ func newControllerStub(t *testing.T, unauthorized bool) *controllerStub {
 		}
 
 		switch {
+		case r.URL.Path == "/redeploy/stream":
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			fmt.Fprint(w, `{"type":"success","stage":"redeploy","message":"Application redeployed successfully","container_id":"0123456789ab"}`+"\n")
 		case r.URL.Path == "/deploy/stream":
 			w.Header().Set("Content-Type", "application/x-ndjson")
 			fmt.Fprint(w, `{"type":"progress","stage":"container","message":"Container created"}`+"\n")
@@ -111,6 +115,8 @@ func cliCalls(t *testing.T) []struct {
 		{"appActionAt stop", func(u string) error { return appActionAt(u, "demo", "stop") }},
 		{"appActionAt delete", func(u string) error { return appActionAt(u, "demo", "delete") }},
 		{"deployAppAt", func(u string) error { return deployAppAt(u, deployFile) }},
+		{"redeployAppAt", func(u string) error { return redeployAppAt(io.Discard, u, deployFile) }},
+		{"rollbackAppTo", func(u string) error { return rollbackAppTo(io.Discard, u, "demo") }},
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -523,19 +524,22 @@ func TestCheckReadinessNormalizes(t *testing.T) {
 }
 
 // TestDeployStreamConcurrentReadiness runs parallel streamed deploys
-// against one shared fake to exercise the race detector.
+// against one shared fake to exercise the race detector. Each uses its
+// own app name: since M9 a second operation on the same app is refused
+// while one is running.
 func TestDeployStreamConcurrentReadiness(t *testing.T) {
 	f := newReadinessFake(atlasdocker.ReadinessResult{Status: atlasdocker.ReadinessReady})
 	f.reports = []string{"Still waiting for application readiness (10s elapsed)"}
 	handler := newHandlerWithSyncer(f, authDisabled(), newTestSyncer(f))
 
 	var wg sync.WaitGroup
-	for range 8 {
+	for i := range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, newLocalRequest(http.MethodPost, "/deploy/stream", securityValidSpec))
+			body := strings.Replace(securityValidSpec, `"name":"demo"`, fmt.Sprintf(`"name":"demo-%d"`, i), 1)
+			handler.ServeHTTP(rec, newLocalRequest(http.MethodPost, "/deploy/stream", body))
 			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"readiness":"ready"`) {
 				t.Errorf("deploy = %d %s", rec.Code, rec.Body.String())
 			}

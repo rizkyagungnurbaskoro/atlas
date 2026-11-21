@@ -275,14 +275,14 @@ func isNonBrowserRequest(h http.Header) bool {
 // requiresJSONContentType reports whether the request's Content-Type must
 // be application/json. GET and HEAD are exempt. Other methods are checked
 // whenever a Content-Type is sent or a body may be present; the deploy
-// endpoints always require it.
+// and redeploy endpoints always require it.
 func requiresJSONContentType(r *http.Request) bool {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return false
 	}
 
 	if r.Method == http.MethodPost &&
-		(r.URL.Path == "/deploy" || r.URL.Path == "/deploy/stream") {
+		(r.URL.Path == "/deploy" || r.URL.Path == "/deploy/stream" || r.URL.Path == "/redeploy/stream") {
 		return true
 	}
 

@@ -44,7 +44,45 @@ const (
 	msgPreviousExists = "Application has a previous version from an incomplete redeploy; roll it back or delete it first"
 	msgAnonymousVol   = "Previous version stores data in an anonymous volume; add a named volume for that path before redeploying"
 	msgNoPrevious     = "No previous version to roll back to"
+	msgPreviousByName = "A previous version can only be managed by its <name>_previous name"
+	// msgPreviousUnmanagedGeneric is used where the app name is unknown.
+	msgPreviousUnmanagedGeneric = "A container named <name>_previous exists that Atlas does not manage; resolve it manually"
 )
+
+// Fixed messages that name the application. app must be a validated
+// application name.
+func msgPreviousUnmanaged(app string) string {
+	return "A container named " + app + "_previous exists that Atlas does not manage; resolve it manually"
+}
+
+// rollbackRefusedMessage maps a RollbackRefusedError reason to a fixed
+// message.
+func rollbackRefusedMessage(app, reason string) string {
+	switch reason {
+	case atlasdocker.RollbackRefusedCurrentUnmanaged:
+		return "The container named " + app + " is not an Atlas-managed version of this application; nothing changed; resolve it manually"
+	case atlasdocker.RollbackRefusedNoDistinctDeployID:
+		return "The container named " + app + " has no deploy ID distinct from the previous version; nothing changed; resolve it manually"
+	case atlasdocker.RollbackRefusedBothRunning:
+		return "Both versions exist and the previous one is running; nothing changed; resolve it manually"
+	default:
+		return "Application state conflict"
+	}
+}
+
+// writeRedeployAppError is writeAppError with messages that name the
+// validated application where the rule needs it.
+func writeRedeployAppError(w http.ResponseWriter, app string, err error) {
+	var refused *atlasdocker.RollbackRefusedError
+	switch {
+	case errors.Is(err, atlasdocker.ErrPreviousUnmanaged):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": msgPreviousUnmanaged(app)})
+	case errors.As(err, &refused):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": rollbackRefusedMessage(app, refused.Reason)})
+	default:
+		writeAppError(w, err)
+	}
+}
 
 // appLocker serializes operations on one application within this
 // process. It never blocks: a busy application is refused.
@@ -166,8 +204,10 @@ func (s *ndjsonStream) progress(stage, message string) {
 
 // redeployErrorMessage maps a failure that changed nothing to a fixed
 // client message.
-func redeployErrorMessage(err error) string {
+func redeployErrorMessage(app string, err error) string {
 	switch {
+	case errors.Is(err, atlasdocker.ErrPreviousUnmanaged):
+		return msgPreviousUnmanaged(app)
 	case errors.Is(err, atlasdocker.ErrImageNotFound):
 		return "Docker image not found in registry"
 	case errors.Is(err, atlasdocker.ErrImagePullFailed):
@@ -263,7 +303,12 @@ func registerRedeployRoutes(mux *http.ServeMux, manager AppManager, syncer *prox
 		result, err := redeployer.RollbackApp(ctx, app)
 		if err != nil {
 			log.Printf("failed to roll back application %s: %v", app, err)
-			writeAppError(w, err)
+			if result.Changed {
+				// Containers changed before the failure: bring the routes
+				// in line with what is running now.
+				syncer.Trigger(r.Context(), "rollback")
+			}
+			writeRedeployAppError(w, app, err)
 			return
 		}
 
@@ -305,7 +350,7 @@ func (run *redeployRun) serve(ctx context.Context, w http.ResponseWriter) {
 		if !stream.started {
 			// Nothing was streamed yet (preconditions): answer with the
 			// mapped status.
-			writeAppError(w, err)
+			writeRedeployAppError(w, run.spec.Name, err)
 			return
 		}
 
@@ -324,7 +369,7 @@ func (run *redeployRun) serve(ctx context.Context, w http.ResponseWriter) {
 			stream.emit(atlasdocker.DeployEvent{
 				Type:    "error",
 				Stage:   "redeploy",
-				Message: redeployErrorMessage(err),
+				Message: redeployErrorMessage(run.spec.Name, err),
 			})
 		}
 		return

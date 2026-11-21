@@ -633,6 +633,14 @@ func writeAppError(w http.ResponseWriter, err error) {
 		status = http.StatusConflict
 		message = msgPreviousExists
 
+	case errors.Is(err, atlasdocker.ErrPreviousUnmanaged):
+		status = http.StatusConflict
+		message = msgPreviousUnmanagedGeneric
+
+	case errors.Is(err, atlasdocker.ErrPreviousByNameOnly):
+		status = http.StatusConflict
+		message = msgPreviousByName
+
 	case errors.Is(err, atlasdocker.ErrAnonymousVolume):
 		status = http.StatusConflict
 		message = msgAnonymousVol

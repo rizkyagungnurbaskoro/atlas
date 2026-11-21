@@ -23,6 +23,8 @@ const (
 	rdCandidateID = "cid-new"
 	rdPreviousID  = "cid-old"
 	rdSecret      = "SECRET-redeploy-detail"
+	// rdPreviousFullID is the previous version's full container ID.
+	rdPreviousFullID = "3333333333333333333333333333333333333333333333333333333333333333"
 )
 
 type redeployControllerFake struct {
@@ -151,6 +153,16 @@ func (f *redeployControllerFake) WaitForReady(
 func (f *redeployControllerFake) ReconcileProxyConfig(ctx context.Context) (atlasdocker.ProxyReconcileResult, error) {
 	f.record("reconcile")
 	return atlasdocker.ProxyReconcileResult{Changed: true}, nil
+}
+
+// DeleteApp behaves like the real manager for the previous version: by
+// its full ID it is refused (only <name>_previous may manage it).
+func (f *redeployControllerFake) DeleteApp(ctx context.Context, id string) error {
+	f.record("delete " + id)
+	if id == rdPreviousFullID {
+		return fmt.Errorf("%w: %w", atlasdocker.ErrConflict, atlasdocker.ErrPreviousByNameOnly)
+	}
+	return nil
 }
 
 func (f *redeployControllerFake) StopApp(ctx context.Context, id string) error {
@@ -776,6 +788,8 @@ func TestWriteAppErrorRedeploySentinels(t *testing.T) {
 		{fmt.Errorf("%w: demo", atlasdocker.ErrNoPreviousVersion), http.StatusNotFound, msgNoPrevious},
 		{fmt.Errorf("%w: %w: demo", atlasdocker.ErrConflict, atlasdocker.ErrPreviousExists), http.StatusConflict, msgPreviousExists},
 		{fmt.Errorf("%w: %w: /data", atlasdocker.ErrConflict, atlasdocker.ErrAnonymousVolume), http.StatusConflict, msgAnonymousVol},
+		{fmt.Errorf("%w: %w", atlasdocker.ErrConflict, atlasdocker.ErrPreviousByNameOnly), http.StatusConflict, msgPreviousByName},
+		{fmt.Errorf("%w: %w: demo", atlasdocker.ErrConflict, atlasdocker.ErrPreviousUnmanaged), http.StatusConflict, msgPreviousUnmanagedGeneric},
 	}
 	for _, tt := range tests {
 		rec := httptest.NewRecorder()
@@ -790,5 +804,121 @@ func TestWriteAppErrorRedeploySentinels(t *testing.T) {
 		if strings.Contains(rec.Body.String(), "demo") || strings.Contains(rec.Body.String(), "/data") {
 			t.Errorf("body %q leaks error detail", rec.Body.String())
 		}
+	}
+}
+
+// TestDeleteOfPreviousByIDDuringRedeployIsRefused: a full ID is not an
+// app name, so the app lock does not cover it; the manager refuses to
+// manage a previous version by ID, and the controller answers 409 with
+// a fixed message while the redeploy goes on to commit.
+func TestDeleteOfPreviousByIDDuringRedeployIsRefused(t *testing.T) {
+	f := newRedeployControllerFake()
+	f.beginBlock = make(chan struct{})
+	handler := newHandlerWithSyncer(f, authDisabled(), newTestSyncer(f))
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, newLocalRequest(http.MethodPost, "/redeploy/stream", securityValidSpec))
+		done <- rec
+	}()
+	select {
+	case <-f.beginStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("redeploy did not start")
+	}
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, newLocalRequest(http.MethodDelete, "/apps/"+rdPreviousFullID, ""))
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	if rec.Code != http.StatusConflict || body["error"] != msgPreviousByName {
+		t.Errorf("DELETE by previous ID = %d %q, want 409 %q", rec.Code, body["error"], msgPreviousByName)
+	}
+
+	close(f.beginBlock)
+	select {
+	case rec := <-done:
+		if !strings.Contains(rec.Body.String(), `"type":"success"`) {
+			t.Errorf("redeploy = %s, want success", rec.Body.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("redeploy did not finish")
+	}
+}
+
+func TestRollbackEndpointRefusalMessages(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"previous unmanaged", fmt.Errorf("%w: %w: demo", atlasdocker.ErrConflict, atlasdocker.ErrPreviousUnmanaged),
+			"A container named demo_previous exists that Atlas does not manage; resolve it manually"},
+		{"current unmanaged", &atlasdocker.RollbackRefusedError{Reason: atlasdocker.RollbackRefusedCurrentUnmanaged},
+			"The container named demo is not an Atlas-managed version of this application; nothing changed; resolve it manually"},
+		{"no distinct deploy ID", &atlasdocker.RollbackRefusedError{Reason: atlasdocker.RollbackRefusedNoDistinctDeployID},
+			"The container named demo has no deploy ID distinct from the previous version; nothing changed; resolve it manually"},
+		{"both running", &atlasdocker.RollbackRefusedError{Reason: atlasdocker.RollbackRefusedBothRunning},
+			"Both versions exist and the previous one is running; nothing changed; resolve it manually"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newRedeployControllerFake()
+			f.rollbackApp = atlasdocker.RollbackResult{}
+			f.rollbackAppErr = tt.err
+
+			rec := httptest.NewRecorder()
+			newHandlerWithSyncer(f, authDisabled(), newTestSyncer(f)).
+				ServeHTTP(rec, newLocalRequest(http.MethodPost, "/apps/demo/rollback", ""))
+
+			var body map[string]string
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusConflict || body["error"] != tt.want {
+				t.Errorf("rollback = %d %q, want 409 %q", rec.Code, body["error"], tt.want)
+			}
+			// Nothing changed, so no proxy sync.
+			if got := f.callLog(); !reflect.DeepEqual(got, []string{"rollback-app demo"}) {
+				t.Errorf("calls = %q, want only the rollback", got)
+			}
+		})
+	}
+}
+
+func TestRollbackEndpointSyncsAfterPartialChange(t *testing.T) {
+	f := newRedeployControllerFake()
+	f.rollbackApp = atlasdocker.RollbackResult{App: "demo", ContainerID: rdPreviousID, Changed: true}
+	f.rollbackAppErr = errors.New(rdSecret)
+
+	rec := httptest.NewRecorder()
+	newHandlerWithSyncer(f, authDisabled(), newTestSyncer(f)).
+		ServeHTTP(rec, newLocalRequest(http.MethodPost, "/apps/demo/rollback", ""))
+
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), rdSecret) {
+		t.Errorf("rollback = %d %q, want 500 without detail", rec.Code, rec.Body.String())
+	}
+	if got := f.callLog(); !reflect.DeepEqual(got, []string{"rollback-app demo", "reconcile"}) {
+		t.Errorf("calls = %q, want the rollback then a reconcile", got)
+	}
+}
+
+func TestRedeployStreamUnmanagedPreviousMessage(t *testing.T) {
+	f := newRedeployControllerFake()
+	f.beginErr = &atlasdocker.RedeployError{
+		Stage: atlasdocker.RedeployStagePrecondition, Rollback: atlasdocker.RollbackNotNeeded,
+		Err: fmt.Errorf("%w: %w: application demo", atlasdocker.ErrConflict, atlasdocker.ErrPreviousUnmanaged),
+	}
+	rec := serveRedeploy(t, f, securityValidSpec)
+
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if want := "A container named demo_previous exists that Atlas does not manage; resolve it manually"; rec.Code != http.StatusConflict || body["error"] != want {
+		t.Errorf("redeploy = %d %q, want 409 %q", rec.Code, body["error"], want)
 	}
 }

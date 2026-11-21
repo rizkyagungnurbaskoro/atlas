@@ -388,7 +388,7 @@ func TestDeployCreateBodyHasIdentityLabels(t *testing.T) {
 func TestDeployCreateFailureCleanup(t *testing.T) {
 	const name = "cleanup-demo"
 	inspectByName := "GET /containers/" + name + "/json"
-	beforeCreate := []string{reqContainerInspect, reqImageInspect, reqNetworkInspect, reqContainerCreate}
+	beforeCreate := []string{reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect, reqContainerCreate}
 
 	tests := []struct {
 		name                 string
@@ -615,7 +615,7 @@ func TestDeployNetworkCreateConflict(t *testing.T) {
 			name:           "concurrent bridge network is accepted",
 			conflictDriver: "bridge",
 			wantOrder: []string{
-				reqContainerInspect, reqImageInspect, reqNetworkInspect, reqNetworkCreate,
+				reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect, reqNetworkCreate,
 				reqNetworkInspect, reqContainerCreate, "POST /containers/" + fmt.Sprintf("%064x", 0xc0de0001) + "/start",
 			},
 		},
@@ -624,7 +624,7 @@ func TestDeployNetworkCreateConflict(t *testing.T) {
 			conflictDriver: "overlay",
 			wantErr:        "prepare Atlas network: network atlas-network must use the bridge driver",
 			wantOrder: []string{
-				reqContainerInspect, reqImageInspect, reqNetworkInspect, reqNetworkCreate, reqNetworkInspect,
+				reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect, reqNetworkCreate, reqNetworkInspect,
 			},
 		},
 		{
@@ -632,7 +632,7 @@ func TestDeployNetworkCreateConflict(t *testing.T) {
 			networkCreateStatus: http.StatusConflict,
 			wantErr:             "prepare Atlas network: inspect Atlas network after create conflict",
 			wantOrder: []string{
-				reqContainerInspect, reqImageInspect, reqNetworkInspect, reqNetworkCreate, reqNetworkInspect,
+				reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect, reqNetworkCreate, reqNetworkInspect,
 			},
 		},
 		{
@@ -640,7 +640,7 @@ func TestDeployNetworkCreateConflict(t *testing.T) {
 			networkCreateStatus: http.StatusInternalServerError,
 			wantErr:             "prepare Atlas network: create Atlas network",
 			wantOrder: []string{
-				reqContainerInspect, reqImageInspect, reqNetworkInspect, reqNetworkCreate,
+				reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect, reqNetworkCreate,
 			},
 		},
 	}

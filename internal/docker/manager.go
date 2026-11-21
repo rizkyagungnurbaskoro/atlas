@@ -315,6 +315,12 @@ func (m *Manager) DeployFromSpecWithProgress(
 		return "", fmt.Errorf("check existing application: %w", err)
 	}
 
+	// An Atlas-managed <name>_previous means a redeploy of this name is
+	// incomplete; a fresh deploy would hide the version it keeps.
+	if err := m.refuseManagedPrevious(ctx, spec.Name); err != nil {
+		return "", err
+	}
+
 	if err := m.prepareDeploy(ctx, spec, reporter); err != nil {
 		return "", err
 	}

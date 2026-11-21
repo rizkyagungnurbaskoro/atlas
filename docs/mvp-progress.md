@@ -72,7 +72,7 @@ Use merge commits (not squash), so the stacked branches keep their SHAs.
 | M5b Controller/CLI configuration | review fixes applied; awaiting owner merge (after #9-#12) and owner decision on ADR-0006 deviations | `mvp/m5b-configuration` (base: M4 branch) | [#13](https://github.com/rizkyagungnurbaskoro/atlas/pull/13) | `77ad146` `df2ae2c` `834b2c0` `cb3bd8f` + review fixes | local suite pass; CI standard + integration pass (18/18 shared); reviewer: approve with minor changes (P3 only; all four applied) |
 | M6 Application reachability (loopback-only scope) | review fixes applied; awaiting owner merge (after #9-#13) and owner decisions (non-loopback opt-in blocked) | `mvp/m6-app-reachability` (base: M5b branch) | [#14](https://github.com/rizkyagungnurbaskoro/atlas/pull/14) | `7adbb35` `4391fb1` `cebe970` `b081dbe` `054397c` `0310699` + review fixes | local suite pass; CI standard + integration pass (19/19 shared); reviewer: approve with minor changes (P3-1..P3-5 applied) |
 | M8 Readiness | review fixes applied; awaiting owner merge (after #9-#14) | `mvp/m8-readiness` (base: M6 branch) | [#15](https://github.com/rizkyagungnurbaskoro/atlas/pull/15) | `2e7d855` `4565f63` `9045cd2` `13bb7db` `5b80f34` + review fixes | local suite pass; CI standard + integration pass (22/22 shared, incl. 3 readiness tests on a real daemon); reviewer: approve with minor changes (P2-1 streaming-body false negative fixed; P3-1..P3-6 applied) |
-| M9 Redeploy & rollback | review fixes applied; re-review pending (owner decisions 1-4 approved 2026-11-21) | `mvp/m9-redeploy-rollback` (base: M8 branch) | [#16](https://github.com/rizkyagungnurbaskoro/atlas/pull/16) | `d06cd7e`..`2712379` + review fixes | local suite pass; CI standard + integration pass (26/26 shared before fixes); reviewer: changes requested (P1-1 cancel during stop, P2-1 _previous by ID, P2-2 docs) — fixed |
+| M9 Redeploy & rollback | review fixes applied; awaiting owner merge (after #9-#15) (owner decisions 1-4 approved 2026-11-21) | `mvp/m9-redeploy-rollback` (base: M8 branch) | [#16](https://github.com/rizkyagungnurbaskoro/atlas/pull/16) | `d06cd7e`..`2712379` + review fixes | local suite pass; CI standard + integration pass (27/27 shared); review: changes requested (P1-1, P2-1, P2-2) → fixed; re-review: approve with minor changes (P3-a, P3-b applied) |
 | M10 Packaging & install | pending | — | — | — | — |
 | M11 Docs & end-to-end validation | pending | — | — | — | — |
 | Final release-readiness audit | pending | — | — | — | — |
@@ -119,7 +119,8 @@ None yet.
 
 ## Next implementation task
 
-M9 slices S2-S6 on `mvp/m9-redeploy-rollback` (ADR-0009): redeploy
-state machine in `internal/docker/redeploy.go`, controller per-app lock
-and `POST /redeploy/stream` and `POST /apps/{id}/rollback`, CLI
-`apps redeploy` / `apps rollback`, CI integration tests. Then M10.
+M10 (stacked on M9): packaging and install — `atlas version` /
+controller version output with build metadata via `-ldflags`, a
+reproducible build script, and a GitHub release workflow that builds
+artifacts for review **without publishing** (no release, no tag push,
+no public distribution without owner approval); install docs.

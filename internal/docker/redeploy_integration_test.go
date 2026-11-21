@@ -370,6 +370,9 @@ func TestRedeployRefusesAnonymousVolumeIntegration(t *testing.T) {
 
 	name := uniqueName(t, "m9-anon")
 	requireNamesUnused(ctx, t, manager, []string{name, previousName(name)}, nil)
+	// The container carries route labels on atlas-network, so leave the
+	// shared proxy reconciled once it is removed.
+	registerFinalReconcile(t, manager)
 
 	deployID, err := newDeployID()
 	if err != nil {

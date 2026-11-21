@@ -74,6 +74,7 @@ func newRedeployFixture(t *testing.T, setup func(*redeployEngine, *rdContainer))
 	store := newVolumeStore(t, ownedVolume("data", rdApp))
 	engine := &fakeEngine{handle: re.handle, volumes: store.serve}
 	m := newFakeEngineManager(t, engine)
+	m.stopSettle = 300 * time.Millisecond
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
@@ -316,6 +317,19 @@ func TestRedeployPreconditions(t *testing.T) {
 			},
 			wantIs:    []error{ErrConflict, ErrPreviousExists},
 			wantNotIs: []error{ErrNotFound},
+		},
+		{
+			name: "unmanaged container named like the previous version",
+			setup: func(re *redeployEngine, _ *rdContainer) {
+				prev := oldAppContainer()
+				prev.Name = rdPrevName
+				prev.State = container.StateExited
+				prev.HostPort = ""
+				delete(prev.Labels, labelManaged)
+				re.add(prev)
+			},
+			wantIs:    []error{ErrConflict, ErrPreviousUnmanaged},
+			wantNotIs: []error{ErrPreviousExists},
 		},
 		{
 			name: "anonymous volume",
@@ -622,10 +636,11 @@ func TestRollbackAppRefusesAnomalies(t *testing.T) {
 	}
 
 	tests := []struct {
-		name   string
-		prev   *rdContainer
-		cand   *rdContainer
-		wantIs error
+		name       string
+		prev       *rdContainer
+		cand       *rdContainer
+		wantIs     error
+		wantReason string
 	}{
 		{name: "no previous version", cand: ptr(candidate(nil)), wantIs: ErrNoPreviousVersion},
 		{
@@ -635,37 +650,42 @@ func TestRollbackAppRefusesAnomalies(t *testing.T) {
 				delete(p.Labels, labelManaged)
 				return p
 			}()),
-			wantIs: ErrConflict,
+			wantIs: ErrPreviousUnmanaged,
 		},
 		{
-			name:   "previous running while the app exists",
-			prev:   ptr(prevContainer(container.StateRunning)),
-			cand:   ptr(candidate(func(c *rdContainer) { c.State = container.StateExited })),
-			wantIs: ErrConflict,
+			name:       "previous running while the app exists",
+			prev:       ptr(prevContainer(container.StateRunning)),
+			cand:       ptr(candidate(func(c *rdContainer) { c.State = container.StateExited })),
+			wantIs:     ErrConflict,
+			wantReason: RollbackRefusedBothRunning,
 		},
 		{
-			name:   "unmanaged app container",
-			prev:   ptr(prevContainer(container.StateExited)),
-			cand:   ptr(candidate(func(c *rdContainer) { delete(c.Labels, labelManaged) })),
-			wantIs: ErrConflict,
+			name:       "unmanaged app container",
+			prev:       ptr(prevContainer(container.StateExited)),
+			cand:       ptr(candidate(func(c *rdContainer) { delete(c.Labels, labelManaged) })),
+			wantIs:     ErrConflict,
+			wantReason: RollbackRefusedCurrentUnmanaged,
 		},
 		{
-			name:   "app container without a deploy ID",
-			prev:   ptr(prevContainer(container.StateExited)),
-			cand:   ptr(candidate(func(c *rdContainer) { delete(c.Labels, labelDeployID) })),
-			wantIs: ErrConflict,
+			name:       "app container without a deploy ID",
+			prev:       ptr(prevContainer(container.StateExited)),
+			cand:       ptr(candidate(func(c *rdContainer) { delete(c.Labels, labelDeployID) })),
+			wantIs:     ErrConflict,
+			wantReason: RollbackRefusedNoDistinctDeployID,
 		},
 		{
-			name:   "app container with the previous deploy ID",
-			prev:   ptr(prevContainer(container.StateExited)),
-			cand:   ptr(candidate(func(c *rdContainer) { c.Labels[labelDeployID] = rdOldNonce })),
-			wantIs: ErrConflict,
+			name:       "app container with the previous deploy ID",
+			prev:       ptr(prevContainer(container.StateExited)),
+			cand:       ptr(candidate(func(c *rdContainer) { c.Labels[labelDeployID] = rdOldNonce })),
+			wantIs:     ErrConflict,
+			wantReason: RollbackRefusedNoDistinctDeployID,
 		},
 		{
-			name:   "app container of another app",
-			prev:   ptr(prevContainer(container.StateExited)),
-			cand:   ptr(candidate(func(c *rdContainer) { c.Labels[labelApp] = "other" })),
-			wantIs: ErrConflict,
+			name:       "app container of another app",
+			prev:       ptr(prevContainer(container.StateExited)),
+			cand:       ptr(candidate(func(c *rdContainer) { c.Labels[labelApp] = "other" })),
+			wantIs:     ErrConflict,
+			wantReason: RollbackRefusedCurrentUnmanaged,
 		},
 	}
 
@@ -682,9 +702,16 @@ func TestRollbackAppRefusesAnomalies(t *testing.T) {
 			})
 			before := f.re.snapshot()
 
-			_, err := f.m.RollbackApp(f.ctx, rdApp)
+			result, err := f.m.RollbackApp(f.ctx, rdApp)
 			if !errors.Is(err, tt.wantIs) {
 				t.Fatalf("RollbackApp error = %v, want %v", err, tt.wantIs)
+			}
+			var refused *RollbackRefusedError
+			if tt.wantReason != "" && (!errors.As(err, &refused) || refused.Reason != tt.wantReason) {
+				t.Errorf("RollbackApp error = %v, want refusal reason %s", err, tt.wantReason)
+			}
+			if result.Changed {
+				t.Error("result.Changed = true for a refusal")
 			}
 			if got := f.mutations(); len(got) != 0 {
 				t.Errorf("mutations = %q, want none", got)
@@ -850,4 +877,156 @@ func TestRedeployHandleValidation(t *testing.T) {
 	if got := f.mutations(); len(got) != 0 {
 		t.Errorf("mutations = %q, want none", got)
 	}
+}
+
+// TestRedeployLateStopIsRestoredRunning: the stop request fails (as a
+// canceled or timed-out request does) while the daemon keeps stopping
+// the previous version. The rollback must not report it restored while
+// it is about to exit: the previous version ends up running as web.
+func TestRedeployLateStopIsRestoredRunning(t *testing.T) {
+	f := newRedeployFixture(t, func(re *redeployEngine, _ *rdContainer) {
+		re.lateStop = true
+		re.lateStopAfter = 2
+	})
+
+	_, err := f.m.BeginRedeploy(f.ctx, f.spec, f.reports)
+	var rdErr *RedeployError
+	if !errors.As(err, &rdErr) || rdErr.Stage != RedeployStageStop || rdErr.Rollback != RollbackRestored {
+		t.Fatalf("BeginRedeploy error = %v, want stop failure with rollback restored", err)
+	}
+
+	// The in-flight stop completes after the rollback returned.
+	f.re.settleStops()
+	f.requireRestored(true)
+	assertRedeployInvariants(t, f.engine, f.re, f.oldID, false)
+}
+
+// TestRedeployCanceledDuringStopIsRestoredRunning cancels the request
+// while the previous version is being stopped. The stop runs on a
+// detached context, so its outcome is known, and the rollback starts the
+// previous version again.
+func TestRedeployCanceledDuringStopIsRestoredRunning(t *testing.T) {
+	f := newRedeployFixture(t, nil)
+	f.re.mu.Lock()
+	f.re.onStop = f.cancel
+	f.re.mu.Unlock()
+
+	_, err := f.m.BeginRedeploy(f.ctx, f.spec, f.reports)
+	var rdErr *RedeployError
+	if !errors.As(err, &rdErr) || rdErr.Rollback != RollbackRestored || !errors.Is(err, context.Canceled) {
+		t.Fatalf("BeginRedeploy error = %v, want a canceled redeploy with rollback restored", err)
+	}
+	f.requireRestored(true)
+	assertRedeployInvariants(t, f.engine, f.re, f.oldID, false)
+}
+
+// TestRedeployCanceledDuringRenameIsRestored cancels the request while
+// the current container is being renamed. The rename runs on a detached
+// context; the redeploy then stops and renames it back.
+func TestRedeployCanceledDuringRenameIsRestored(t *testing.T) {
+	f := newRedeployFixture(t, nil)
+	cancelOnRename := func(w http.ResponseWriter, r *http.Request, path string, body []byte) bool {
+		if r.Method == http.MethodPost && strings.HasSuffix(path, "/rename") {
+			f.cancel()
+		}
+		return f.re.handle(w, r, path, body)
+	}
+	f.engine.handle = cancelOnRename
+
+	_, err := f.m.BeginRedeploy(f.ctx, f.spec, f.reports)
+	var rdErr *RedeployError
+	if !errors.As(err, &rdErr) || !errors.Is(err, context.Canceled) ||
+		(rdErr.Rollback != RollbackRestored && rdErr.Rollback != RollbackNotNeeded) {
+		t.Fatalf("BeginRedeploy error = %v, want a canceled redeploy that changed nothing in the end", err)
+	}
+	f.requireRestored(true)
+	assertRedeployInvariants(t, f.engine, f.re, f.oldID, false)
+}
+
+// TestLifecycleRefusesPreviousByOtherReference: a <name>_previous
+// container may only be stopped, started, restarted or deleted by that
+// exact name, which the controller locks for the app. A full ID or an ID
+// prefix (an all-hex "app name" resolves that way too) is refused.
+func TestLifecycleRefusesPreviousByOtherReference(t *testing.T) {
+	for _, op := range lifecycleOps {
+		for _, refKind := range []string{"full ID", "ID prefix", "exact name"} {
+			t.Run(op.name+"/"+refKind, func(t *testing.T) {
+				f := newRedeployFixture(t, func(_ *redeployEngine, old *rdContainer) {
+					old.Name = rdPrevName
+					old.State = container.StateExited
+				})
+				ref := map[string]string{
+					"full ID":    f.oldID,
+					"ID prefix":  f.oldID[:12],
+					"exact name": rdPrevName,
+				}[refKind]
+
+				err := op.call(f.m, f.ctx, ref)
+
+				if refKind == "exact name" {
+					if err != nil {
+						t.Fatalf("%s by exact name: %v", op.name, err)
+					}
+					return
+				}
+				if !errors.Is(err, ErrConflict) || !errors.Is(err, ErrPreviousByNameOnly) {
+					t.Fatalf("%s by %s: error = %v, want ErrConflict and ErrPreviousByNameOnly", op.name, refKind, err)
+				}
+				if got := f.mutations(); len(got) != 0 {
+					t.Errorf("mutations = %q, want none", got)
+				}
+				if strings.Contains(err.Error(), ref) && refKind == "ID prefix" {
+					// The message is fixed; it never echoes the reference.
+					t.Errorf("error %q echoes the reference", err)
+				}
+			})
+		}
+	}
+}
+
+// TestDeleteOfPreviousByIDDuringGateIsRefused: while a redeploy waits in
+// the readiness gate (D5), deleting the previous version by its ID must
+// not remove it before the success conditions hold (I5).
+func TestDeleteOfPreviousByIDDuringGateIsRefused(t *testing.T) {
+	f := newRedeployFixture(t, nil)
+	h, err := f.m.BeginRedeploy(f.ctx, f.spec, f.reports)
+	if err != nil {
+		t.Fatalf("BeginRedeploy: %v", err)
+	}
+
+	for _, ref := range []string{h.PreviousID} { // ID prefixes: TestLifecycleRefusesPreviousByOtherReference
+		if err := f.m.DeleteApp(f.ctx, ref); !errors.Is(err, ErrConflict) {
+			t.Errorf("DeleteApp(%s) = %v, want ErrConflict", ref, err)
+		}
+	}
+	if prev, ok := f.re.snapshotByID(h.PreviousID); !ok || prev.Name != rdPrevName {
+		t.Fatalf("previous version = %+v, %v; want it kept as %s", prev, ok, rdPrevName)
+	}
+
+	// The rollback still restores it.
+	if err := f.m.RollbackRedeploy(f.ctx, h, nil); err != nil {
+		t.Fatalf("RollbackRedeploy: %v", err)
+	}
+	f.requireRestored(true)
+	assertRedeployInvariants(t, f.engine, f.re, f.oldID, false)
+}
+
+// TestRollbackAppPartialChangeIsReported: when RollbackApp fails after
+// changing containers it still reports Changed, so the controller
+// reconciles the proxy.
+func TestRollbackAppPartialChangeIsReported(t *testing.T) {
+	f := newRedeployFixture(t, func(re *redeployEngine, old *rdContainer) {
+		old.Name = rdPrevName
+		old.State = container.StateExited
+		re.fail["rename"] = http.StatusInternalServerError
+	})
+
+	result, err := f.m.RollbackApp(f.ctx, rdApp)
+	if err == nil {
+		t.Fatal("RollbackApp succeeded despite the failed rename")
+	}
+	if !result.Changed || result.ContainerID != f.oldID {
+		t.Errorf("result = %+v, want Changed with the previous ID (it was started)", result)
+	}
+	assertRedeployInvariants(t, f.engine, f.re, "", false)
 }

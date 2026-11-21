@@ -29,6 +29,9 @@ type Manager struct {
 	// readinessTiming overrides the readiness clock and intervals in
 	// tests; nil selects the defaults.
 	readinessTiming *readinessTiming
+	// stopSettle overrides defaultStopSettleTimeout in tests; zero
+	// selects the default.
+	stopSettle time.Duration
 }
 
 // Config selects where applications are reached. The zero value of
@@ -104,6 +107,19 @@ func (m *Manager) Close() error {
 	return m.client.Close()
 }
 
+// refusePreviousByOtherReference refuses a lifecycle mutation of a
+// <app>_previous container addressed by anything but that exact name
+// (a full ID or an ID prefix). The exact name is locked by the
+// controller for the application; an ID is not, so it could otherwise
+// remove or restart the previous version while a redeploy is in
+// progress (docs/adr/0009-redeploy-rollback.md, I5).
+func refusePreviousByOtherReference(ref string, c container.InspectResponse) error {
+	if previousNamePattern.MatchString(c.Name) && "/"+ref != c.Name {
+		return fmt.Errorf("%w: %w", ErrConflict, ErrPreviousByNameOnly)
+	}
+	return nil
+}
+
 // StopApp stops an Atlas-managed container.
 func (m *Manager) StopApp(ctx context.Context, containerID string) error {
 	if containerID == "" {
@@ -126,6 +142,10 @@ func (m *Manager) StopApp(ctx context.Context, containerID string) error {
 	if result.Container.Config == nil ||
 		result.Container.Config.Labels[labelManaged] != "true" {
 		return ErrUnmanaged
+	}
+
+	if err := refusePreviousByOtherReference(containerID, result.Container); err != nil {
+		return err
 	}
 
 	// Act on the inspected ID, never the caller's reference: Docker
@@ -167,6 +187,10 @@ func (m *Manager) StartApp(ctx context.Context, containerID string) error {
 		return ErrUnmanaged
 	}
 
+	if err := refusePreviousByOtherReference(containerID, result.Container); err != nil {
+		return err
+	}
+
 	// Act on the inspected ID, never the caller's reference (see StopApp).
 	_, err = m.client.ContainerStart(
 		ctx,
@@ -205,6 +229,10 @@ func (m *Manager) RestartApp(ctx context.Context, containerID string) error {
 		return ErrUnmanaged
 	}
 
+	if err := refusePreviousByOtherReference(containerID, result.Container); err != nil {
+		return err
+	}
+
 	// Act on the inspected ID, never the caller's reference (see StopApp).
 	_, err = m.client.ContainerRestart(
 		ctx,
@@ -241,6 +269,10 @@ func (m *Manager) DeleteApp(ctx context.Context, containerID string) error {
 	if result.Container.Config == nil ||
 		result.Container.Config.Labels[labelManaged] != "true" {
 		return ErrUnmanaged
+	}
+
+	if err := refusePreviousByOtherReference(containerID, result.Container); err != nil {
+		return err
 	}
 
 	// Refuse to delete running containers.

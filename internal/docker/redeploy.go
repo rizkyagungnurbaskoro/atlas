@@ -32,8 +32,14 @@ const (
 
 	// redeployCleanupTimeout bounds commit and rollback, which run on a
 	// context detached from the request so a disconnect cannot stop them
-	// halfway.
+	// halfway. The F3 rename and F4 stop use the same bound, so their
+	// outcome is always known.
 	redeployCleanupTimeout = 60 * time.Second
+
+	// defaultStopSettleTimeout bounds how long a rollback waits for a
+	// stop that failed but may still be in progress to finish, before it
+	// decides whether the previous version must be started again.
+	defaultStopSettleTimeout = 15 * time.Second
 )
 
 // Rollback outcomes reported by RedeployError and the NDJSON "rollback"
@@ -84,6 +90,10 @@ type RedeployHandle struct {
 	PreviousID         string
 	PreviousDeployID   string
 	PreviousWasRunning bool
+
+	// stopAttempted records that F4 sent a stop, so a rollback that finds
+	// the previous version still running waits for that stop to settle.
+	stopAttempted bool
 }
 
 // RedeployError is returned by BeginRedeploy. Rollback is
@@ -105,7 +115,8 @@ func (e *RedeployError) Unwrap() error {
 	return e.Err
 }
 
-// RollbackResult reports a manual rollback.
+// RollbackResult reports a manual rollback. It is also returned with an
+// error after a partial change.
 type RollbackResult struct {
 	App string
 	// ContainerID is the restored previous container, now named <app>.
@@ -113,6 +124,32 @@ type RollbackResult struct {
 	// RemovedContainerID is the removed candidate; empty when there was
 	// none.
 	RemovedContainerID string
+	// Changed reports that at least one container was changed, so the
+	// proxy must be reconciled even when an error is returned.
+	Changed bool
+}
+
+// Reasons a manual rollback refuses to touch the container named
+// <app>. The vocabulary is fixed.
+const (
+	RollbackRefusedCurrentUnmanaged   = "current_unmanaged"
+	RollbackRefusedNoDistinctDeployID = "no_distinct_deploy_id"
+	RollbackRefusedBothRunning        = "both_running"
+)
+
+// RollbackRefusedError reports that RollbackApp changed nothing because
+// the container named <app> is not a candidate it may remove. It
+// matches ErrConflict.
+type RollbackRefusedError struct {
+	Reason string
+}
+
+func (e *RollbackRefusedError) Error() string {
+	return fmt.Sprintf("%v: rollback refused (%s); nothing changed", ErrConflict, e.Reason)
+}
+
+func (e *RollbackRefusedError) Unwrap() error {
+	return ErrConflict
 }
 
 // Incomplete redeploy states (ADR-0009, States).
@@ -256,7 +293,8 @@ func (m *Manager) BeginRedeploy(
 	}
 
 	// F3: rename the current container to <name>_previous (first
-	// mutation).
+	// mutation). It runs on a detached, bounded context so a canceled
+	// request cannot leave its outcome unknown.
 	reportProgress(reporter, "redeploy", "Keeping current version as "+previousName(spec.Name))
 	if err := m.renamePrevious(ctx, h); err != nil {
 		return h, err
@@ -270,12 +308,26 @@ func (m *Manager) BeginRedeploy(
 		return fail(stage, RollbackRestored, cause)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return h, rollback(RedeployStageRename, err)
+	}
+
 	// F4: stop the previous version so the candidate can bind the host
-	// port and is the only writer of the volumes.
+	// port and is the only writer of the volumes. The stop also runs on a
+	// detached, bounded context: a stop abandoned by a canceled request
+	// would keep going in the daemon after the rollback had decided the
+	// previous version was still running.
 	if h.PreviousWasRunning {
 		reportProgress(reporter, "redeploy", "Stopping current version: "+spec.Name)
-		if _, err := m.client.ContainerStop(ctx, h.PreviousID, client.ContainerStopOptions{}); err != nil {
+		h.stopAttempted = true
+		stopCtx, cancel := detachedCleanupContext(ctx)
+		_, err := m.client.ContainerStop(stopCtx, h.PreviousID, client.ContainerStopOptions{})
+		cancel()
+		if err != nil {
 			return h, rollback(RedeployStageStop, fmt.Errorf("stop current container: %w", err))
+		}
+		if err := ctx.Err(); err != nil {
+			return h, rollback(RedeployStageStop, err)
 		}
 	}
 
@@ -300,11 +352,14 @@ func (m *Manager) redeployPreconditions(ctx context.Context, app string) (Redepl
 		return RedeployHandle{}, fmt.Errorf("check existing application: %w", err)
 	}
 
-	_, prevFound, err := m.inspectContainer(ctx, previousName(app))
+	prev, prevFound, err := m.inspectContainer(ctx, previousName(app))
 	if err != nil {
 		return RedeployHandle{}, fmt.Errorf("check previous version: %w", err)
 	}
 	if prevFound {
+		if !ownsApp(prev, app) {
+			return RedeployHandle{}, fmt.Errorf("%w: %w: application %s", ErrConflict, ErrPreviousUnmanaged, app)
+		}
 		return RedeployHandle{}, fmt.Errorf("%w: %w: application %s", ErrConflict, ErrPreviousExists, app)
 	}
 
@@ -336,7 +391,9 @@ func (m *Manager) redeployPreconditions(ctx context.Context, app string) (Redepl
 // uncertain, so the container is inspected on a detached context and
 // renamed back if the rename did happen.
 func (m *Manager) renamePrevious(ctx context.Context, h RedeployHandle) error {
-	_, err := m.client.ContainerRename(ctx, h.PreviousID, client.ContainerRenameOptions{NewName: previousName(h.App)})
+	renameCtx, cancelRename := detachedCleanupContext(ctx)
+	_, err := m.client.ContainerRename(renameCtx, h.PreviousID, client.ContainerRenameOptions{NewName: previousName(h.App)})
+	cancelRename()
 	if err == nil {
 		return nil
 	}
@@ -513,7 +570,13 @@ func (m *Manager) restorePrevious(ctx context.Context, h RedeployHandle, reporte
 		return fmt.Errorf("%w: previous container changed outside Atlas", ErrConflict)
 	}
 
-	// R2.
+	// R2. A failed F4 stop may still be in progress in the daemon; wait
+	// for it to settle so a version about to exit is started again.
+	if h.PreviousWasRunning && prev.State.Running && h.stopAttempted {
+		if prev, err = m.waitStopSettled(ctx, prev); err != nil {
+			return err
+		}
+	}
 	if h.PreviousWasRunning && !prev.State.Running {
 		reportProgress(reporter, "rollback", "Starting previous version: "+h.App)
 		if _, err := m.client.ContainerStart(ctx, prev.ID, client.ContainerStartOptions{}); err != nil {
@@ -530,6 +593,46 @@ func (m *Manager) restorePrevious(ctx context.Context, h RedeployHandle, reporte
 	}
 
 	return nil
+}
+
+// stopSettleTimeout returns the configured settle bound.
+func (m *Manager) stopSettleTimeout() time.Duration {
+	if m.stopSettle > 0 {
+		return m.stopSettle
+	}
+	return defaultStopSettleTimeout
+}
+
+// waitStopSettled re-inspects c (by ID) until it is no longer running
+// or the settle bound passes, and returns the last inspection. A
+// container that keeps running is taken to have survived the stop.
+func (m *Manager) waitStopSettled(ctx context.Context, c container.InspectResponse) (container.InspectResponse, error) {
+	settle := m.stopSettleTimeout()
+	poll := min(250*time.Millisecond, settle/5)
+	deadline := time.Now().Add(settle)
+
+	for c.State != nil && c.State.Running && time.Now().Before(deadline) {
+		timer := time.NewTimer(poll)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return c, fmt.Errorf("wait for previous container to stop: %w", ctx.Err())
+		case <-timer.C:
+		}
+
+		next, found, err := m.inspectContainer(ctx, c.ID)
+		if err != nil {
+			return c, fmt.Errorf("inspect previous container: %w", err)
+		}
+		if !found {
+			return c, errors.New("previous container no longer exists")
+		}
+		if next.ID != c.ID || next.State == nil {
+			return c, fmt.Errorf("%w: previous container changed outside Atlas", ErrConflict)
+		}
+		c = next
+	}
+	return c, nil
 }
 
 // RollbackApp restores <app>_previous as <app> after an incomplete
@@ -554,10 +657,13 @@ func (m *Manager) RollbackApp(ctx context.Context, app string) (RollbackResult, 
 		return RollbackResult{}, fmt.Errorf("%w: %s", ErrNoPreviousVersion, app)
 	}
 	if !ownsApp(prev, app) || prev.State == nil {
-		return RollbackResult{}, fmt.Errorf("%w: %s is not an Atlas-managed version of %s", ErrConflict, previousName(app), app)
+		return RollbackResult{}, fmt.Errorf("%w: %w: %s", ErrConflict, ErrPreviousUnmanaged, app)
 	}
 
 	result := RollbackResult{App: app, ContainerID: prev.ID}
+	refuse := func(reason string) (RollbackResult, error) {
+		return RollbackResult{}, &RollbackRefusedError{Reason: reason}
+	}
 
 	candidate, found, err := m.inspectContainer(ctx, app)
 	if err != nil {
@@ -570,11 +676,11 @@ func (m *Manager) RollbackApp(ctx context.Context, app string) (RollbackResult, 
 		}
 		switch {
 		case !ownsApp(candidate, app) || candidate.State == nil:
-			return RollbackResult{}, fmt.Errorf("%w: %s is not Atlas-managed; nothing changed", ErrConflict, app)
+			return refuse(RollbackRefusedCurrentUnmanaged)
 		case candidateNonce == "" || candidateNonce == prev.Config.Labels[labelDeployID]:
-			return RollbackResult{}, fmt.Errorf("%w: %s has no distinct deploy ID; nothing changed", ErrConflict, app)
+			return refuse(RollbackRefusedNoDistinctDeployID)
 		case prev.State.Running:
-			return RollbackResult{}, fmt.Errorf("%w: both versions exist and the previous one is running; nothing changed", ErrConflict)
+			return refuse(RollbackRefusedBothRunning)
 		}
 
 		if _, err := m.client.ContainerRemove(ctx, candidate.ID, client.ContainerRemoveOptions{
@@ -584,17 +690,20 @@ func (m *Manager) RollbackApp(ctx context.Context, app string) (RollbackResult, 
 			return RollbackResult{}, fmt.Errorf("remove new container: %w", err)
 		}
 		result.RemovedContainerID = candidate.ID
+		result.Changed = true
 	}
 
 	if !prev.State.Running {
 		if _, err := m.client.ContainerStart(ctx, prev.ID, client.ContainerStartOptions{}); err != nil {
 			return result, fmt.Errorf("start previous container: %w", err)
 		}
+		result.Changed = true
 	}
 
 	if _, err := m.client.ContainerRename(ctx, prev.ID, client.ContainerRenameOptions{NewName: app}); err != nil {
 		return result, fmt.Errorf("rename previous container: %w", err)
 	}
+	result.Changed = true
 
 	return result, nil
 }

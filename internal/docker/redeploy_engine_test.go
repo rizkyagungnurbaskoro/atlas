@@ -47,10 +47,23 @@ type redeployEngine struct {
 	// start, for example to make the candidate exit.
 	afterStart func(c *rdContainer)
 
+	// lateStop makes every stop fail with 500 (as a canceled or timed
+	// out request would) while the daemon keeps stopping: the container
+	// stays running and exits on its lateStopAfter-th later inspect, or
+	// when settleStops is called.
+	lateStop      bool
+	lateStopAfter int
+	// onStop, when set, is called (under mu) before a stop is applied.
+	onStop func()
+
 	violations []string
 }
 
 type rdContainer struct {
+	// stopping counts down the inspects until a late stop completes;
+	// 0 means no stop is in flight.
+	stopping int
+
 	ID        string
 	Name      string // without the leading slash
 	Image     string
@@ -89,6 +102,18 @@ func (e *redeployEngine) add(c rdContainer) string {
 	stored := c
 	e.containers[c.ID] = &stored
 	return c.ID
+}
+
+// settleStops completes every late stop still in flight.
+func (e *redeployEngine) settleStops() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, c := range e.containers {
+		if c.stopping > 0 {
+			c.stopping = 0
+			c.State = container.StateExited
+		}
+	}
 }
 
 func (e *redeployEngine) uncrash() {
@@ -272,10 +297,31 @@ func (e *redeployEngine) handle(w http.ResponseWriter, r *http.Request, path str
 			writeEngineError(w, http.StatusNotFound)
 			return true
 		}
+		if c.stopping > 0 {
+			c.stopping--
+			if c.stopping == 0 {
+				c.State = container.StateExited
+			}
+		}
 		writeEngineJSON(w, http.StatusOK, e.inspectBody(c))
 
 	case r.Method == http.MethodPost && op == "start":
 		e.serveStart(w, ref)
+
+	case r.Method == http.MethodPost && op == "restart":
+		if status := e.injected("restart"); status != 0 {
+			writeEngineError(w, status)
+			return true
+		}
+		c := e.resolve(ref)
+		if c == nil {
+			writeEngineError(w, http.StatusNotFound)
+			return true
+		}
+		c.State = container.StateRunning
+		e.checkSingleRunning(c)
+		e.mutated()
+		w.WriteHeader(http.StatusNoContent)
 
 	case r.Method == http.MethodPost && op == "stop":
 		if status := e.injected("stop"); status != 0 {
@@ -283,7 +329,13 @@ func (e *redeployEngine) handle(w http.ResponseWriter, r *http.Request, path str
 			return true
 		}
 		c := e.resolve(ref)
+		if e.onStop != nil {
+			e.onStop()
+		}
 		switch {
+		case c != nil && e.lateStop && c.State == container.StateRunning:
+			c.stopping = max(e.lateStopAfter, 1)
+			writeEngineError(w, http.StatusInternalServerError)
 		case c == nil:
 			writeEngineError(w, http.StatusNotFound)
 		case c.State != container.StateRunning && c.State != container.StateRestarting:

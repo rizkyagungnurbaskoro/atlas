@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 	"github.com/rizkyagungnurbaskoro/atlas/internal/testenv"
@@ -349,4 +352,91 @@ func requireNoIncompleteRedeploy(ctx context.Context, t *testing.T, manager *Man
 			t.Fatalf("incomplete redeploy left for %s: %s", app, fmt.Sprintf("%+v", r))
 		}
 	}
+}
+
+// TestRedeployRefusesAnonymousVolumeIntegration: a managed app whose
+// container has an image-style anonymous volume (Config.Volumes, not an
+// Atlas named volume) is refused before anything changes. DeploySpec
+// cannot declare one, so the container is created directly with the
+// labels and runtime policy deploys use.
+func TestRedeployRefusesAnonymousVolumeIntegration(t *testing.T) {
+	requireSharedAtlasEnv(t)
+	manager := requireDocker(t)
+	requireCachedImage(t, manager, atlasProxyImage)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	requireRunningAtlasProxy(ctx, t, manager)
+
+	name := uniqueName(t, "m9-anon")
+	requireNamesUnused(ctx, t, manager, []string{name, previousName(name)}, nil)
+
+	deployID, err := newDeployID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := DeploySpec{Name: name, Image: atlasProxyImage, HostPort: freeHostPort(t), ContainerPort: 80, MemoryMB: 128, CPUs: 0.5}
+	port := network.MustParsePort("80/tcp")
+	created, err := manager.client.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Name: name,
+		Config: &container.Config{
+			Image:        atlasProxyImage,
+			Labels:       appContainerLabels(spec, deployID, manager.baseDomain()),
+			ExposedPorts: network.PortSet{port: struct{}{}},
+			Volumes:      map[string]struct{}{"/data": {}},
+		},
+		HostConfig: &container.HostConfig{
+			NetworkMode:   container.NetworkMode(atlasNetworkName),
+			RestartPolicy: runtimeRestartPolicy(),
+			LogConfig:     runtimeLogConfig(),
+			Resources:     container.Resources{Memory: 128 * 1024 * 1024},
+		},
+		NetworkingConfig: &network.NetworkingConfig{
+			EndpointsConfig: map[string]*network.EndpointSettings{atlasNetworkName: {}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create %s: %v", name, err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		// TEST-ONLY: RemoveVolumes removes the anonymous volume this
+		// test's own container created (Docker never removes named
+		// volumes this way). Production code never removes volumes.
+		if _, err := manager.client.ContainerRemove(cleanupCtx, created.ID, client.ContainerRemoveOptions{
+			Force:         true,
+			RemoveVolumes: true,
+		}); err != nil && !errdefs.IsNotFound(err) {
+			t.Errorf("cleanup container %s (%s): %v", name, shortContainerID(created.ID), err)
+		}
+	})
+
+	if _, err := manager.client.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
+		t.Fatalf("start %s: %v", name, err)
+	}
+
+	before := inspectContainer(ctx, t, manager, name)
+	hasAnonymous := false
+	for _, mp := range before.Mounts {
+		if mp.Type == mount.TypeVolume && mp.Destination == "/data" {
+			hasAnonymous = true
+		}
+	}
+	if !hasAnonymous {
+		t.Fatalf("%s mounts = %+v, want an anonymous volume at /data (test setup)", name, before.Mounts)
+	}
+
+	_, err = manager.BeginRedeploy(ctx, spec, nil)
+	if !errors.Is(err, ErrAnonymousVolume) || !errors.Is(err, ErrConflict) {
+		t.Fatalf("BeginRedeploy error = %v, want ErrAnonymousVolume and ErrConflict", err)
+	}
+
+	// Nothing was renamed or stopped.
+	after := inspectContainer(ctx, t, manager, name)
+	if after.ID != created.ID || after.Name != "/"+name || !after.State.Running {
+		t.Fatalf("%s after refusal = %s %s running=%v, want unchanged and running",
+			name, shortContainerID(after.ID), after.Name, after.State.Running)
+	}
+	requireContainerAbsent(ctx, t, manager, previousName(name))
 }

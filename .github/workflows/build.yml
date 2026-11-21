@@ -1,0 +1,77 @@
+name: build
+
+# Cross-build the CLI and Controller with scripts/build.sh and keep them
+# as workflow run artifacts for a short time. This workflow never
+# creates releases or tags and never publishes binaries or images; see
+# docs/adr/0010-packaging.md.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: cross-build binaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+      # The version checks below must not need Docker.
+      DOCKER_HOST: unix:///tmp/atlas-ci-no-docker.sock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history and tags for `git describe`.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go version
+        run: go version
+
+      - name: build
+        run: scripts/build.sh
+
+      - name: verify checksums
+        working-directory: dist
+        run: sha256sum --check --strict SHA256SUMS
+
+      - name: verify native binaries report their version
+        run: |
+          for cmd in "dist/linux_amd64/atlas version" \
+                     "dist/linux_amd64/atlas --version" \
+                     "dist/linux_amd64/atlas-controller --version" \
+                     "dist/linux_amd64/atlas-controller -version"; do
+            out="$($cmd)"
+            echo "$cmd: $out"
+            case "$out" in
+              "atlas "*" (commit "*", built "*", go"*" linux/amd64)") ;;
+              *) echo "unexpected version output"; exit 1 ;;
+            esac
+          done
+
+      - name: verify the build is reproducible
+        run: |
+          cp dist/SHA256SUMS "$RUNNER_TEMP/SHA256SUMS.first"
+          scripts/build.sh
+          diff -u "$RUNNER_TEMP/SHA256SUMS.first" dist/SHA256SUMS
+
+      - name: upload workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: atlas-binaries-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7

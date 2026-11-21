@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -380,6 +381,14 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
+		// A valid app name or container ID never contains "/". Rejecting
+		// it stops an escaped %2F reference from bypassing the per-app lock.
+		if strings.Contains(containerID, "/") {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "invalid container reference"})
+			return
+		}
+
 		unlock, ok := locker.lockReference(w, containerID)
 		if !ok {
 			return
@@ -418,6 +427,14 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 		if containerID == "" {
 			writeJSON(w, http.StatusBadRequest,
 				map[string]string{"error": "container ID is required"})
+			return
+		}
+
+		// A valid app name or container ID never contains "/". Rejecting
+		// it stops an escaped %2F reference from bypassing the per-app lock.
+		if strings.Contains(containerID, "/") {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "invalid container reference"})
 			return
 		}
 
@@ -468,6 +485,14 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
+		// A valid app name or container ID never contains "/". Rejecting
+		// it stops an escaped %2F reference from bypassing the per-app lock.
+		if strings.Contains(containerID, "/") {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "invalid container reference"})
+			return
+		}
+
 		unlock, ok := locker.lockReference(w, containerID)
 		if !ok {
 			return
@@ -515,6 +540,14 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
+		// A valid app name or container ID never contains "/". Rejecting
+		// it stops an escaped %2F reference from bypassing the per-app lock.
+		if strings.Contains(containerID, "/") {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "invalid container reference"})
+			return
+		}
+
 		unlock, ok := locker.lockReference(w, containerID)
 		if !ok {
 			return
@@ -553,6 +586,14 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 		if containerID == "" {
 			writeJSON(w, http.StatusBadRequest,
 				map[string]string{"error": "container ID is required"})
+			return
+		}
+
+		// A valid app name or container ID never contains "/". Rejecting
+		// it stops an escaped %2F reference from bypassing the per-app lock.
+		if strings.Contains(containerID, "/") {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "invalid container reference"})
 			return
 		}
 

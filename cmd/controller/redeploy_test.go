@@ -922,3 +922,28 @@ func TestRedeployStreamUnmanagedPreviousMessage(t *testing.T) {
 		t.Errorf("redeploy = %d %q, want 409 %q", rec.Code, body["error"], want)
 	}
 }
+
+// TestLifecycleRejectsSlashInReference checks that an escaped "/" in the
+// container reference is refused before any lock or manager call, so it
+// cannot bypass the per-app lock.
+func TestLifecycleRejectsSlashInReference(t *testing.T) {
+	f := newRedeployControllerFake()
+	handler := newHandlerWithSyncer(f, authDisabled(), newTestSyncer(f))
+
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/apps/%2Fweb/stop"},
+		{http.MethodPost, "/apps/%2Fweb/start"},
+		{http.MethodPost, "/apps/%2Fweb/restart"},
+		{http.MethodDelete, "/apps/%2Fweb"},
+		{http.MethodGet, "/apps/%2Fweb/logs"},
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, newLocalRequest(tc.method, tc.path, ""))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid container reference") {
+			t.Errorf("%s %s = %d %q, want 400 invalid container reference", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+	if calls := f.callLog(); len(calls) != 0 {
+		t.Errorf("manager calls = %v, want none", calls)
+	}
+}

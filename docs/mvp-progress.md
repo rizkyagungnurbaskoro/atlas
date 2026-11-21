@@ -72,7 +72,7 @@ Use merge commits (not squash), so the stacked branches keep their SHAs.
 | M5b Controller/CLI configuration | review fixes applied; awaiting owner merge (after #9-#12) and owner decision on ADR-0006 deviations | `mvp/m5b-configuration` (base: M4 branch) | [#13](https://github.com/rizkyagungnurbaskoro/atlas/pull/13) | `77ad146` `df2ae2c` `834b2c0` `cb3bd8f` + review fixes | local suite pass; CI standard + integration pass (18/18 shared); reviewer: approve with minor changes (P3 only; all four applied) |
 | M6 Application reachability (loopback-only scope) | review fixes applied; awaiting owner merge (after #9-#13) and owner decisions (non-loopback opt-in blocked) | `mvp/m6-app-reachability` (base: M5b branch) | [#14](https://github.com/rizkyagungnurbaskoro/atlas/pull/14) | `7adbb35` `4391fb1` `cebe970` `b081dbe` `054397c` `0310699` + review fixes | local suite pass; CI standard + integration pass (19/19 shared); reviewer: approve with minor changes (P3-1..P3-5 applied) |
 | M8 Readiness | review fixes applied; awaiting owner merge (after #9-#14) | `mvp/m8-readiness` (base: M6 branch) | [#15](https://github.com/rizkyagungnurbaskoro/atlas/pull/15) | `2e7d855` `4565f63` `9045cd2` `13bb7db` `5b80f34` + review fixes | local suite pass; CI standard + integration pass (22/22 shared, incl. 3 readiness tests on a real daemon); reviewer: approve with minor changes (P2-1 streaming-body false negative fixed; P3-1..P3-6 applied) |
-| M9 Redeploy & rollback | pending | — | — | — | — |
+| M9 Redeploy & rollback | in progress (owner decisions 1-4 approved 2026-11-21) | `mvp/m9-redeploy-rollback` (base: M8 branch) | pending | — | groundwork S0/S1 local suite pass |
 | M10 Packaging & install | pending | — | — | — | — |
 | M11 Docs & end-to-end validation | pending | — | — | — | — |
 | Final release-readiness audit | pending | — | — | — | — |
@@ -107,14 +107,19 @@ None yet.
   lifecycle timeout is 4m; the probe relies on busybox `nc` in the
   unpinned `nginx:stable-alpine` (verified by CI integration tests,
   degrades to `unknown`); `--require-ready` deferred to M9.
+- **M9 approved by the owner (2026-11-21):** recreate-with-rollback,
+  strict success (readiness `unknown` = failure), previous container
+  removed after success, redeploy refused for anonymous volumes
+  (ADR-0009). To confirm in the PR: manual `atlas apps rollback <name>
+  --yes`, reserved `_previous` suffix, exit code 2, 409-busy, rollback on
+  Ctrl-C, no automatic mutation at startup.
 - Optional: making `ATLAS_API_TOKEN` mandatory (follow-up to M5a).
 - Optional: migrating or removing the unlabeled development volume
   `atlas-persist-test-data` (see `docs/volumes.md`).
 
 ## Next implementation task
 
-Finish M8 (CI + review), then M9 (stacked on M8): redeploy and rollback —
-ADR and state machine first. Start the new version alongside the old,
-gate on `WaitForReady`, switch the proxy only when ready, keep the old
-version until success, never delete persistent data, and roll back by
-keeping the old container when the new one is not ready.
+M9 slices S2-S6 on `mvp/m9-redeploy-rollback` (ADR-0009): redeploy
+state machine in `internal/docker/redeploy.go`, controller per-app lock
+and `POST /redeploy/stream` and `POST /apps/{id}/rollback`, CLI
+`apps redeploy` / `apps rollback`, CI integration tests. Then M10.

@@ -112,6 +112,8 @@ discovery.
   syncer's base context, which M4 shutdown cancels.
 - **Lifecycle trigger.** After a successful deploy, start, stop, restart,
   or delete, the controller waits up to 10s for the lock.
+  (Amended by [ADR-0009](0009-redeploy-rollback.md): redeploy and rollback
+  also trigger a sync.)
   - If it can't get the lock, it marks the syncer *dirty* and reports
     `deferred`.
   - Whoever holds the lock runs exactly one follow-up attempt if a change
@@ -137,6 +139,8 @@ discovery.
   itself succeeded.
 - **CLI timeout.** Lifecycle CLI calls now wait up to 3 minutes. That
   covers the operation, the lock wait, and up to two sync attempts.
+  (Amended by [ADR-0008](0008-readiness.md): raised to 4 minutes to cover
+  the readiness check.)
 
 ### Out of scope
 

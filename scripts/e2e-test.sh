@@ -545,7 +545,7 @@ ID1=$(container_id_from deploy)
 [ -n "$ID1" ] || fail "deploy output has no container ID"
 wait_http 200 "$HOSTNAME_APP" 30
 run_cli list1 30 apps list || fail "atlas apps list failed"
-grep -Eq "^$APP[[:space:]]+$IMAGE[[:space:]]+running" "$STATE/list1.out" || fail "apps list does not show $APP running"
+grep -Eq "^${APP}[[:space:]]+${IMAGE}[[:space:]]+running" "$STATE/list1.out" || fail "apps list does not show $APP running"
 run_cli inspect1 30 apps inspect "$APP" || fail "atlas apps inspect failed"
 expect_line inspect1 '^State: +running$'
 expect_line inspect1 '^Running: true$'
@@ -625,7 +625,7 @@ run_cli stop2 270 apps stop "$APP" || fail "atlas apps stop failed"
 run_cli delete 270 apps delete "$APP" --yes || fail "atlas apps delete failed"
 expect_line delete '^Status: +deleted$'
 run_cli list2 30 apps list || fail "atlas apps list failed"
-if grep -Eq "^$APP[[:space:]]" "$STATE/list2.out"; then fail "$APP still listed after delete"; fi
+if grep -Eq "^${APP}[[:space:]]" "$STATE/list2.out"; then fail "$APP still listed after delete"; fi
 dk ps -a --format '{{.Names}}' >"$STATE/names.out" || fail "docker ps failed"
 if grep -Fx -e "$APP" -e "${APP}_previous" "$STATE/names.out" >/dev/null; then
 	fail "a container of $APP still exists after delete"

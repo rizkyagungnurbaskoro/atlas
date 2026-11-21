@@ -84,11 +84,140 @@ loopback, because proxy tests send HTTP GETs to `127.0.0.1:<port>`.
    `/etc/docker/daemon.json`, reloads dockerd (or restarts it), and
    polls `docker info` for up to 60s.
 3. **Run the tests.** `scripts/integration-test.sh all` with
-   `ATLAS_TEST_DOCKER_HOST=unix:///var/run/docker.sock`. On failure,
-   read-only diagnostics are printed.
+   `ATLAS_TEST_DOCKER_HOST=unix:///var/run/docker.sock`.
+4. **Run the end-to-end test.** `scripts/e2e-test.sh` on the same
+   daemon (see [End-to-end test](#end-to-end-test)). The guard
+   self-test in step 1 also requires this script to exit 3 with
+   `refusing` on the unmarked daemon.
+
+On failure, read-only diagnostics are printed. The job timeout is 30
+minutes.
 
 The runner VM is destroyed after the job, which is what makes it
 disposable.
+
+## End-to-end test
+
+`scripts/e2e-test.sh` exercises the released artefacts the way an
+operator uses them: the binaries built by `scripts/build.sh`, a real
+`atlas-controller` process, and the real `atlas` CLI talking to it over
+HTTP with an API token. It complements the Go integration tests, which
+call the Docker manager directly.
+
+**It must never run against a development daemon.** It runs `atlas
+init`, publishes `127.0.0.1:8080` and `127.0.0.1:9000`, and creates and
+removes containers, a named volume, `atlas-proxy` and `atlas-network`.
+
+### Guard
+
+The script uses the same contract and a copy of the guard logic of
+`scripts/integration-test.sh`:
+
+- `ATLAS_TEST_DOCKER_HOST` must be a `unix://` socket (exit 2
+  otherwise); `DOCKER_CONTEXT`/TLS variables are unset, `DOCKER_CONFIG`
+  is an empty private directory, and every docker call is pinned with
+  `--host` and bounded.
+- One read-only `docker info` must show the engine label
+  `atlas.test.disposable=true` and must not be Docker Desktop. An
+  unreachable, unmarked, or Desktop daemon exits **3** with a
+  `refusing` message before anything is built, pulled or created. CI
+  checks this on the unmarked runner daemon.
+- The daemon must be clean: no `atlas-proxy`, no `atlas-network`, no
+  `atlas.managed`/`atlas.proxy` container, network or volume (exit 4,
+  nothing removed). `127.0.0.1:8080` and `127.0.0.1:9000` must be free
+  (exit 2).
+- Inherited `ATLAS_*` variables are cleared, so the defaults are used:
+  controller `127.0.0.1:9000`, proxy `127.0.0.1:8080`, base domain
+  `localhost`.
+
+### Coexistence with the integration phase
+
+`atlas init` is idempotent for one `ATLAS_HOME`, but an existing
+`atlas-proxy` whose config bind mount comes from a different
+`ATLAS_HOME` is refused (mount-source mismatch). The end-to-end test
+therefore never reuses the integration phase's proxy:
+`integration-test.sh` removes the `atlas-proxy` and `atlas-network` it
+created before it exits (and fails with exit 4 on any leak, which stops
+the job), so the end-to-end step starts on a clean daemon and runs its
+own `atlas init` with a private `ATLAS_HOME`
+(`$RUNNER_TEMP/atlas-e2e.XXXXXX/home`, or under `ATLAS_TEST_TMP_ROOT`).
+It runs `atlas init` twice to check that the second run detects the
+existing proxy and succeeds.
+
+### What it covers
+
+1. `scripts/build.sh` (recreates `dist/`); `atlas version` and
+   `atlas-controller --version` must match.
+2. `atlas init` (twice); the proxy answers `404` for an unknown host.
+3. `atlas-controller` in the background with a random 64-hex
+   `ATLAS_API_TOKEN` (`openssl rand -hex 32`, masked in GitHub Actions,
+   never printed; curl reads it from a 0600 header file). Readiness is
+   polled with `atlas apps list` for up to 60s.
+4. `atlas apps deploy` of `nginx:stable-alpine` with a named volume and
+   readiness path `/`: `Readiness:    ready`, the `URL:` line, `200`
+   through the proxy with `Host: <app>.localhost`, the app in `apps
+   list`, and `State`/`Running`/`Restarts` in `apps inspect` (`Health`
+   only if the image defines a health check).
+5. `stop` gives `404`: a stopped container is not discovered, so the
+   next proxy sync drops its server block and the default server
+   answers (a `502` is only possible before that sync, and the test
+   waits for `404`). `start` and `restart` report `Readiness: ready`,
+   then `200`.
+6. A marker file is written into the volume (`docker exec`), then
+   `atlas apps redeploy` with a changed env: exit 0, `Previous:` is the
+   old ID, the new container has the new env, `200`, the marker is
+   still there, no `<app>_previous` remains.
+7. A redeploy whose `container_port` (81) has no listener and
+   `timeout_seconds: 4`: exit **1** (2 would mean the previous version
+   was not restored), `Previous version restored.`, the previous
+   container (same ID, old env) serves `200`, the marker is intact, no
+   `<app>_previous`.
+8. `stop` and `atlas apps delete --yes`: the app is gone from the list
+   and the daemon, the host answers `404`, and the named volume still
+   exists with `atlas.managed=true`/`atlas.app=<app>`. The script then
+   removes that volume by exact name.
+9. `GET /proxy/status` with the token: `200`, `consecutive_failures`
+   `0`, `syncing` false.
+10. No token and a wrong token: `401`. A non-loopback `Host` header,
+    even with a valid token: `403` (`requireLocalRequest` runs before
+    authentication, `cmd/controller/security.go`).
+11. SIGTERM to the controller: it exits 0 within 90s and logs `HTTP
+    server stopped`.
+
+Every CLI, curl and docker call has a timeout (CLI calls slightly above
+the CLI's own bound).
+
+### Cleanup
+
+On every exit, including failures and SIGINT/SIGTERM, the script stops
+the controller (SIGTERM, up to 90s, then SIGKILL), re-verifies the
+daemon ID and marker, and removes only what it created: the app
+container and `<app>_previous` (labels `atlas.managed=true`,
+`atlas.app=<app>`), `atlas-proxy` (`atlas.proxy=true`), the test volume
+and `atlas-network` (`atlas.managed=true`), each by ID and only if the
+ID was absent from the pre-run snapshot. Anything else new on the
+daemon is reported as a leak (exit 4).
+
+Exit codes: `0` ok, `1` assertion failed, `2` usage or prerequisite,
+`3` daemon refused or unreachable, `4` daemon not clean or leaked
+resources, `130`/`143` interrupted.
+
+### Reading a failure
+
+- The summary names the failed step (`result: FAIL (exit N, step: ...)`)
+  and the line above it starts with `FAIL:` and the assertion.
+- Every CLI call's output is echoed indented with `| `, so the deploy
+  or redeploy progress lines show where it stopped.
+- On failure the script prints the last 150 lines of the controller
+  log, `docker ps -a --filter label=atlas.managed=true`, managed
+  volumes, and the `atlas-proxy` logs before cleanup removes them. The
+  workflow's diagnostics step then shows what is left on the daemon.
+- Exit 4 before any test ran means the integration phase left
+  resources behind; fix that leak first.
+
+To run it outside CI, use only a disposable environment such as the
+Linux VM in [(a)](#a-recommended-a-disposable-linux-vm):
+`ATLAS_TEST_DOCKER_HOST=unix:///var/run/docker.sock scripts/e2e-test.sh`.
 
 ## Running locally
 

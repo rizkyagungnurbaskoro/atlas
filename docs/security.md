@@ -9,14 +9,15 @@ authentication), and what it does not protect against.
 The Controller listens only on loopback: `127.0.0.1:9000` by default,
 or the address in `ATLAS_CONTROLLER_ADDR`, which must also be loopback
 (`127.0.0.1`, `[::1]` or `localhost`, see
-[Listen address and CLI URL](#listen-address-and-cli-url)). When `ATLAS_API_TOKEN`
-is set, every request must also carry that token (see
+[Listen address and CLI URL](#listen-address-and-cli-url)). Every
+request must also carry the API token in `ATLAS_API_TOKEN` (see
 [API token authentication](#api-token-authentication)); anything that
 holds the token and can reach the address has full control of
-Atlas-managed containers. When `ATLAS_API_TOKEN` is unset, the
-Controller has **no authentication** and logs a warning at startup:
-anything that can open a TCP connection to that address and pass the
-request checks below is trusted.
+Atlas-managed containers. Authentication fails closed: the Controller
+refuses to start without a token. Only an explicit
+`ATLAS_API_AUTH=disabled` runs it with **no authentication** (it then
+logs a warning at startup): anything that can open a TCP connection to
+that address and pass the request checks below is trusted.
 
 The M0 request checks are **not authentication**. They stop web pages in
 a browser from using the Controller. Only the API token stops other
@@ -48,7 +49,7 @@ headers. It reveals only that a server is listening.)
 | 1 | Host | `Host` is not exactly `localhost`, `127.0.0.1` or `[::1]` (case-insensitive) with an optional port `1`-`65535` (digits only, no leading zero). Alternate spellings such as `127.1`, `2130706433`, `[0:0:0:0:0:0:0:1]`, zone IDs, `localhost.`, `0.0.0.0` and `host.docker.internal` are rejected. | 403 `{"error":"forbidden"}` |
 | 2 | Browser origin | An `Origin` header is present (any value, including empty or `null`), or `Sec-Fetch-Site` is present with any value other than a single `none`. | 403 `{"error":"forbidden"}` |
 | 3 | Content-Type | For methods other than `GET`/`HEAD`: a `Content-Type` is sent or a body may be present, and the media type is not `application/json` (parameters such as `charset` allowed; unparsable values rejected). `POST /deploy`, `POST /deploy/stream` and `POST /redeploy/stream` always require `application/json`, even with an empty body. | 415 `{"error":"content type must be application/json"}` |
-| 4 | API token (only when `ATLAS_API_TOKEN` is set) | The request does not carry exactly one valid `Authorization: Bearer <token>` header matching the configured token. Applies to every path, including `/health` and unknown paths. | 401 `{"error":"unauthorized"}` |
+| 4 | API token (always, unless the Controller runs with `ATLAS_API_AUTH=disabled`) | The request does not carry exactly one valid `Authorization: Bearer <token>` header matching the configured token. Applies to every path, including `/health` and unknown paths. | 401 `{"error":"unauthorized"}` |
 
 Because checks 1-3 run first, a forged `Host`, a browser `Origin` or a
 non-JSON body is refused with 403/415 whether or not a valid token is
@@ -136,10 +137,27 @@ apps would receive it.
   alphabet (`A-Z a-z 0-9 - . _ ~ + /`, optionally followed by `=`
   padding). The value is not trimmed: a trailing newline, carriage
   return or space is an error, not part of the token.
-- **Startup.** The Controller reads `ATLAS_API_TOKEN` before connecting
-  to Docker. Unset: authentication is disabled and a warning is logged.
-  Set but invalid (including empty or whitespace-only): the Controller
-  exits with an error. Neither the value nor its length is ever logged.
+- **Startup (fails closed).** The Controller reads `ATLAS_API_TOKEN`
+  and `ATLAS_API_AUTH` before connecting to Docker, and exits with a
+  `configuration error` when:
+  - `ATLAS_API_TOKEN` is unset or empty and `ATLAS_API_AUTH` is not
+    `disabled`:
+    ``ATLAS_API_TOKEN is not set; generate one with `openssl rand -hex 32`, or set ATLAS_API_AUTH=disabled to run without authentication (not recommended)``;
+  - `ATLAS_API_TOKEN` is set but invalid (including whitespace-only);
+  - `ATLAS_API_AUTH` has any value other than `disabled` (an empty value
+    counts as unset);
+  - both a non-empty `ATLAS_API_TOKEN` and `ATLAS_API_AUTH=disabled` are
+    set (ambiguous).
+
+  Neither the token nor its length is ever logged or echoed.
+- **Explicit opt-out.** `ATLAS_API_AUTH=disabled` (exact, lowercase)
+  with no token runs the Controller without authentication, logs
+  `configuration: … auth=disabled` and
+  `WARNING: API authentication disabled by ATLAS_API_AUTH=disabled; any
+  local process can use the controller`. Use it only on a single-user
+  machine without untrusted containers. The CLI does not read
+  `ATLAS_API_AUTH`; with `ATLAS_API_TOKEN` unset it sends no
+  `Authorization` header.
 - **Request format.** Exactly one `Authorization` header of the form
   `Bearer <token>`: scheme case-insensitive, a single space, no extra
   whitespace. Two `Authorization` headers, comma-joined values, other
@@ -154,7 +172,10 @@ apps would receive it.
   `Authorization: Bearer <token>`. An invalid value is reported as an
   error before any request is sent. On `401` the CLI prints
   `controller requires a valid API token; set ATLAS_API_TOKEN to the
-  controller's token`. The token never appears in CLI output.
+  controller's token`. The token never appears in CLI output. The CLI
+  never follows a redirect (a `3xx` answer is reported as a failure), so
+  the header is never resent elsewhere, and it escapes control
+  characters in Controller-provided messages before printing them.
 - **curl.** Read the header from a 0600 file so the token is not
   visible in the process list or shell history:
   `(umask 077 && printf 'Authorization: Bearer %s\n' "$ATLAS_API_TOKEN" > ~/.config/atlas/auth.header)`
@@ -259,14 +280,16 @@ See [runtime.md](runtime.md#application-reachability).
 
 ## Residual risks and gaps
 
-- **Authentication is opt-in.** With `ATLAS_API_TOKEN` unset, any local
-  process or OS user that can reach the Controller's loopback port
-  (default `127.0.0.1:9000`) can use the full
-  API; the header checks do not stop it. Set the token on any machine
-  with other users or untrusted containers.
+- **Authentication can be turned off explicitly.** With
+  `ATLAS_API_AUTH=disabled`, any local process or OS user that can reach
+  the Controller's loopback port (default `127.0.0.1:9000`) can use the
+  full API; the header checks do not stop it. Never use the opt-out on a
+  machine with other users or untrusted containers. Before this release
+  an unset token silently disabled authentication; it is now a startup
+  error ([ADR-0006 amendment](adr/0006-configuration.md#amendment-fail-closed-api-authentication)).
 - **Containers on Docker Desktop and Colima** may reach the host loopback
   through `host.docker.internal` (or a gateway address) and can send any
-  `Host` header they like. Without a token they can control Atlas; with a
+  `Host` header they like. With authentication disabled they can control Atlas; with a
   token they must also know it.
 - **The token is a single shared bearer secret.** Anyone who can read
   the environment of the Controller or CLI process (same OS user, root,

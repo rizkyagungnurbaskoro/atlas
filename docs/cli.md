@@ -62,7 +62,10 @@ the Controller ([ADR-0006](adr/0006-configuration.md),
 Errors go to stderr as `Error: <message>`. For HTTP errors the CLI
 prints the status and, for commands that change something, the
 Controller's JSON body, for example
-`Error: operation failed (HTTP 409): {"error":"Conflict"}`. On `401` it
+`Error: operation failed (HTTP 409): {"error":"Conflict"}`. Control
+characters in text from the Controller (messages, errors, container
+IDs) are printed escaped (`\x1b`, `\x0a`), never raw. The CLI never
+follows an HTTP redirect; a `3xx` answer is reported as an error. On `401` it
 prints `controller requires a valid API token; set ATLAS_API_TOKEN to
 the controller's token`. The token is never printed.
 
@@ -274,13 +277,14 @@ through its environment and ignores its arguments, except `--version` or
 
 | Variable | Default | Notes |
 |---|---|---|
-| `ATLAS_API_TOKEN` | unset: authentication disabled, warning logged | Same rules as for the CLI |
+| `ATLAS_API_TOKEN` | required | Same rules as for the CLI. Unset or empty is a configuration error unless `ATLAS_API_AUTH=disabled` |
+| `ATLAS_API_AUTH` | unset | Only `disabled` is accepted: runs without authentication and logs a warning (not recommended). Setting it together with a non-empty `ATLAS_API_TOKEN` is a configuration error. The CLI does not read it |
 | `ATLAS_CONTROLLER_ADDR` | `127.0.0.1:9000` | Listen address; host `127.0.0.1`, `[::1]` or `localhost` (normalized to `127.0.0.1`) |
 | `ATLAS_BASE_DOMAIN` | `localhost` | Apps are routed at `<name>.<base>` |
 | `DOCKER_HOST`, `DOCKER_CONTEXT` | the active Docker CLI context | As for `atlas init` |
 
-It exits `1` on an invalid value (`configuration error: …`, before Docker
-is contacted), when it cannot create its Docker client, or when it
+It exits `1` on a missing token or an invalid value
+(`configuration error: …`, before Docker is contacted), when it cannot create its Docker client, or when it
 cannot listen, and `0` after a graceful
 shutdown on `SIGINT` or `SIGTERM`
 ([Stopping the controller](runtime.md#stopping-the-controller)).

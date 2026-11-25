@@ -25,7 +25,19 @@ const (
 	rdSecret      = "SECRET-redeploy-detail"
 	// rdPreviousFullID is the previous version's full container ID.
 	rdPreviousFullID = "3333333333333333333333333333333333333333333333333333333333333333"
+	// rdCurrentFullID is the current version's full container ID.
+	rdCurrentFullID = "4444444444444444444444444444444444444444444444444444444444444444"
+	// rdOtherFullID is the full container ID of the unrelated app "other".
+	rdOtherFullID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 )
+
+// rdContainers is what the fake's InspectApp reports, by full ID or ID
+// prefix, like Docker resolves a reference.
+var rdContainers = []atlasdocker.AppDetail{
+	{ID: rdCurrentFullID, Name: "/demo", State: "running", Running: true},
+	{ID: rdPreviousFullID, Name: "/demo_previous", State: "exited"},
+	{ID: rdOtherFullID, Name: "/other", State: "running", Running: true},
+}
 
 type redeployControllerFake struct {
 	*mockAppManager
@@ -168,6 +180,36 @@ func (f *redeployControllerFake) DeleteApp(ctx context.Context, id string) error
 func (f *redeployControllerFake) StopApp(ctx context.Context, id string) error {
 	f.record("stop " + id)
 	return nil
+}
+
+func (f *redeployControllerFake) StartApp(ctx context.Context, id string) error {
+	f.record("start " + id)
+	return nil
+}
+
+func (f *redeployControllerFake) RestartApp(ctx context.Context, id string) error {
+	f.record("restart " + id)
+	return nil
+}
+
+// InspectApp resolves a full ID or a unique ID prefix in rdContainers;
+// any other reference is answered by the embedded mock.
+func (f *redeployControllerFake) InspectApp(ctx context.Context, id string) (*atlasdocker.AppDetail, error) {
+	f.record("inspect " + id)
+	var match *atlasdocker.AppDetail
+	for i := range rdContainers {
+		if strings.HasPrefix(rdContainers[i].ID, id) {
+			if match != nil {
+				return nil, atlasdocker.ErrNotFound
+			}
+			d := rdContainers[i]
+			match = &d
+		}
+	}
+	if match != nil {
+		return match, nil
+	}
+	return f.mockAppManager.InspectApp(ctx, id)
 }
 
 func (f *redeployControllerFake) DeployFromSpecWithProgress(
@@ -582,14 +624,14 @@ func TestAppLockRefusesConcurrentOperations(t *testing.T) {
 		}
 	}
 
-	// Other apps, reads, and full container IDs are not locked.
+	// Other apps (also by full container ID) and reads are not locked.
 	free := []struct {
 		method, path, body string
 		want               int
 	}{
 		{http.MethodPost, "/deploy", strings.Replace(securityValidSpec, `"demo"`, `"other"`, 1), http.StatusCreated},
 		{http.MethodPost, "/apps/other/stop", "", http.StatusOK},
-		{http.MethodPost, "/apps/" + strings.Repeat("a", 64) + "/stop", "", http.StatusOK},
+		{http.MethodPost, "/apps/" + rdOtherFullID + "/stop", "", http.StatusOK},
 		{http.MethodGet, "/apps/demo", "", http.StatusOK},
 	}
 	for _, fr := range free {
@@ -790,6 +832,7 @@ func TestWriteAppErrorRedeploySentinels(t *testing.T) {
 		{fmt.Errorf("%w: %w: /data", atlasdocker.ErrConflict, atlasdocker.ErrAnonymousVolume), http.StatusConflict, msgAnonymousVol},
 		{fmt.Errorf("%w: %w", atlasdocker.ErrConflict, atlasdocker.ErrPreviousByNameOnly), http.StatusConflict, msgPreviousByName},
 		{fmt.Errorf("%w: %w: demo", atlasdocker.ErrConflict, atlasdocker.ErrPreviousUnmanaged), http.StatusConflict, msgPreviousUnmanagedGeneric},
+		{fmt.Errorf("%w: %w: application demo", atlasdocker.ErrConflict, atlasdocker.ErrTwoVersions), http.StatusConflict, msgTwoVersionsGeneric},
 	}
 	for _, tt := range tests {
 		rec := httptest.NewRecorder()
@@ -807,11 +850,35 @@ func TestWriteAppErrorRedeploySentinels(t *testing.T) {
 	}
 }
 
-// TestDeleteOfPreviousByIDDuringRedeployIsRefused: a full ID is not an
-// app name, so the app lock does not cover it; the manager refuses to
-// manage a previous version by ID, and the controller answers 409 with
-// a fixed message while the redeploy goes on to commit.
-func TestDeleteOfPreviousByIDDuringRedeployIsRefused(t *testing.T) {
+// TestStartTwoVersionsMessage checks that a start or restart refused by
+// I1 answers 409 with a fixed message naming the locked application and
+// the rollback command.
+func TestStartTwoVersionsMessage(t *testing.T) {
+	for _, path := range []string{"/apps/web_previous/start", "/apps/web/start", "/apps/web_previous/restart", "/apps/web/restart"} {
+		t.Run(path, func(t *testing.T) {
+			m := &mockAppManager{err: fmt.Errorf("%w: %w: application web", atlasdocker.ErrConflict, atlasdocker.ErrTwoVersions)}
+			rec := httptest.NewRecorder()
+			newRouter(m).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))
+
+			var body map[string]string
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			want := "Starting this container would run two versions of web; nothing changed; " +
+				"restore the previous version with: atlas apps rollback web --yes"
+			if rec.Code != http.StatusConflict || body["error"] != want {
+				t.Errorf("POST %s = %d %q, want 409 %q", path, rec.Code, body["error"], want)
+			}
+		})
+	}
+}
+
+// TestLifecycleByIDTakesAppLock holds a redeploy of demo and checks that
+// lifecycle calls addressing demo or demo_previous by full container ID
+// or ID prefix are refused as busy without any mutating manager call,
+// while the redeploy goes on to commit. An ID resolves to its
+// application before the lock is taken.
+func TestLifecycleByIDTakesAppLock(t *testing.T) {
 	f := newRedeployControllerFake()
 	f.beginBlock = make(chan struct{})
 	handler := newHandlerWithSyncer(f, authDisabled(), newTestSyncer(f))
@@ -828,14 +895,34 @@ func TestDeleteOfPreviousByIDDuringRedeployIsRefused(t *testing.T) {
 		t.Fatal("redeploy did not start")
 	}
 
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, newLocalRequest(http.MethodDelete, "/apps/"+rdPreviousFullID, ""))
-	var body map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	type request struct{ method, path string }
+	var busy []request
+	for _, ref := range []string{rdCurrentFullID, rdPreviousFullID, rdCurrentFullID[:12], rdPreviousFullID[:12]} {
+		busy = append(busy,
+			request{http.MethodDelete, "/apps/" + ref},
+			request{http.MethodPost, "/apps/" + ref + "/stop"},
+			request{http.MethodPost, "/apps/" + ref + "/start"},
+			request{http.MethodPost, "/apps/" + ref + "/restart"},
+		)
 	}
-	if rec.Code != http.StatusConflict || body["error"] != msgPreviousByName {
-		t.Errorf("DELETE by previous ID = %d %q, want 409 %q", rec.Code, body["error"], msgPreviousByName)
+	for _, b := range busy {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, newLocalRequest(b.method, b.path, ""))
+		var body map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode %q: %v", rec.Body.String(), err)
+		}
+		if rec.Code != http.StatusConflict || body["error"] != msgAppBusy {
+			t.Errorf("%s %s = %d %q, want 409 %q", b.method, b.path, rec.Code, body["error"], msgAppBusy)
+		}
+	}
+
+	for _, call := range f.callLog() {
+		op, _, _ := strings.Cut(call, " ")
+		switch op {
+		case "stop", "start", "restart", "delete":
+			t.Errorf("mutating manager call %q while the app is locked", call)
+		}
 	}
 
 	close(f.beginBlock)
@@ -846,6 +933,81 @@ func TestDeleteOfPreviousByIDDuringRedeployIsRefused(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("redeploy did not finish")
+	}
+}
+
+// TestLifecycleByIDActsOnResolvedID checks the unlocked path: the
+// reference is resolved, the operation addresses the full ID, the
+// response echoes the reference as sent, and the manager's refusal to
+// manage a previous version by ID is still mapped to 409.
+func TestLifecycleByIDActsOnResolvedID(t *testing.T) {
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		notFound   bool
+		wantStatus int
+		wantCalls  []string
+		wantError  string
+	}{
+		{
+			name: "stop by ID prefix", method: http.MethodPost, path: "/apps/" + rdCurrentFullID[:12] + "/stop",
+			wantStatus: http.StatusOK,
+			wantCalls:  []string{"inspect " + rdCurrentFullID[:12], "stop " + rdCurrentFullID, "reconcile"},
+		},
+		{
+			name: "delete previous by full ID", method: http.MethodDelete, path: "/apps/" + rdPreviousFullID,
+			wantStatus: http.StatusConflict, wantError: msgPreviousByName,
+			wantCalls: []string{"inspect " + rdPreviousFullID, "delete " + rdPreviousFullID},
+		},
+		{
+			name: "unknown ID", method: http.MethodPost, path: "/apps/" + strings.Repeat("9", 64) + "/stop",
+			notFound: true, wantStatus: http.StatusNotFound,
+			wantCalls: []string{"inspect " + strings.Repeat("9", 64)},
+		},
+		{
+			// A hex-only name is also an ID prefix, so it is resolved.
+			name: "hex name resolves", method: http.MethodPost, path: "/apps/4444/restart",
+			wantStatus: http.StatusOK,
+			wantCalls:  []string{"inspect 4444", "restart " + rdCurrentFullID, "reconcile"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newRedeployControllerFake()
+			if tt.notFound {
+				f.mockAppManager.err = atlasdocker.ErrNotFound
+			}
+			rec := httptest.NewRecorder()
+			newHandlerWithSyncer(f, authDisabled(), newTestSyncer(f)).
+				ServeHTTP(rec, newLocalRequest(tt.method, tt.path, ""))
+
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("%s %s = %d %q, want %d", tt.method, tt.path, rec.Code, rec.Body.String(), tt.wantStatus)
+			}
+			var body map[string]string
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode %q: %v", rec.Body.String(), err)
+			}
+			if tt.wantError != "" && body["error"] != tt.wantError {
+				t.Errorf("error = %q, want %q", body["error"], tt.wantError)
+			}
+			if tt.wantStatus == http.StatusOK {
+				ref, _, _ := strings.Cut(strings.TrimPrefix(tt.path, "/apps/"), "/")
+				if body["container_id"] != ref {
+					t.Errorf("container_id = %q, want the reference as sent %q", body["container_id"], ref)
+				}
+			}
+			var calls []string
+			for _, c := range f.callLog() {
+				if !strings.HasPrefix(c, "ready ") {
+					calls = append(calls, c)
+				}
+			}
+			if !reflect.DeepEqual(calls, tt.wantCalls) {
+				t.Errorf("calls = %q, want %q", calls, tt.wantCalls)
+			}
+		})
 	}
 }
 
@@ -936,6 +1098,10 @@ func TestLifecycleRejectsSlashInReference(t *testing.T) {
 		{http.MethodPost, "/apps/%2Fweb/restart"},
 		{http.MethodDelete, "/apps/%2Fweb"},
 		{http.MethodGet, "/apps/%2Fweb/logs"},
+		{http.MethodGet, "/apps/%2Fweb"},
+		{http.MethodGet, "/apps/web%2F..%2F..%2Fsecret"},
+		{http.MethodGet, "/apps/..%2F..%2Fcontainers"},
+		{http.MethodDelete, "/apps/web%2F..%2Fother"},
 	} {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, newLocalRequest(tc.method, tc.path, ""))
@@ -945,5 +1111,31 @@ func TestLifecycleRejectsSlashInReference(t *testing.T) {
 	}
 	if calls := f.callLog(); len(calls) != 0 {
 		t.Errorf("manager calls = %v, want none", calls)
+	}
+}
+
+// TestLifecycleLogQuotesReference checks that a reference carrying an
+// encoded newline is logged quoted on one line, so it cannot forge a log
+// entry.
+func TestLifecycleLogQuotesReference(t *testing.T) {
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/apps/web%0Aforged%20entry/stop"},
+		{http.MethodGet, "/apps/web%0Aforged%20entry/logs"},
+		{http.MethodGet, "/apps/web%0Aforged%20entry"},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			logs := captureLog(t)
+			m := &mockAppManager{err: atlasdocker.ErrNotFound}
+			rec := httptest.NewRecorder()
+			newRouter(m).ServeHTTP(rec, newLocalRequest(tc.method, tc.path, ""))
+
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("status = %d %q, want 404", rec.Code, rec.Body.String())
+			}
+			out := logs.String()
+			if strings.Count(out, "\n") != 1 || !strings.Contains(out, `"web\nforged entry"`) {
+				t.Errorf("log = %q, want one line with the quoted reference", out)
+			}
+		})
 	}
 }

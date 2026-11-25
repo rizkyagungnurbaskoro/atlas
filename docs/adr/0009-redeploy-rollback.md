@@ -112,6 +112,12 @@ after verification.
 - **Concurrency:**
   - A process-local lock per app covers deploy, redeploy, rollback and
     name-addressed lifecycle calls, and answers 409 when busy.
+  - *Amendment (M12, 2026-11-25):* lifecycle calls by container ID or ID
+    prefix (and hex-only names, which Docker also resolves as an ID
+    prefix) take the same lock: the Controller resolves the reference,
+    locks the app the container's name belongs to (`<name>` or
+    `<name>_previous` lock `<name>`), then acts on the full ID. The
+    name-only rule for `<name>_previous` below still applies.
   - Deploy also refuses with 409 while a managed `<name>_previous` exists.
 
 ### Success conditions (owner decision 2)
@@ -178,6 +184,14 @@ Rollback and commit run on a detached context with a 60s bound.
 ### Invariants
 
 - **I1:** at most one container per app is running, outside D7.
+  - *Amendment (M12, 2026-11-25):* manual start and restart now uphold
+    I1 too. `StartApp` and `RestartApp` refuse `<name>_previous` while a
+    container named exactly `<name>` exists, and refuse `<name>` while an
+    Atlas-managed `<name>_previous` is running. Both answer 409 with
+    `ErrTwoVersions` (also `ErrConflict`) and change nothing; the message
+    points at `atlas apps rollback <name> --yes`, the supported way back
+    to the previous version. Names are compared exactly, so an ID-prefix
+    match is never taken for `<name>`.
 - **I2:** no volume is ever removed, and no container DELETE sets `v=1`.
 - **I3:** a container is removed only by its inspected ID, after the nonce
   or handle check.

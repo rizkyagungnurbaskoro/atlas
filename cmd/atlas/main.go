@@ -12,6 +12,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/rizkyagungnurbaskoro/atlas/internal/apiauth"
 	"github.com/rizkyagungnurbaskoro/atlas/internal/controladdr"
@@ -63,6 +64,41 @@ func newControllerRequest(ctx context.Context, method, rawURL string, body io.Re
 	}
 
 	return req, nil
+}
+
+// newControllerClient returns the HTTP client for Controller requests.
+// It never follows a redirect: the Controller never sends one, and
+// following it could resend the Authorization header. The 3xx response
+// is returned as is, so callers report it as a failed request.
+func newControllerClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// terminalSafe escapes every control character in s (C0 including CR, LF
+// and ESC, DEL, and C1) as \xNN or \uNNNN, so text from the Controller
+// cannot move the cursor, change the terminal or forge output lines.
+func terminalSafe(s string) string {
+	if !strings.ContainsFunc(s, unicode.IsControl) {
+		return s
+	}
+
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case !unicode.IsControl(r):
+			b.WriteRune(r)
+		case r < 0x80:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		}
+	}
+	return b.String()
 }
 
 // App represents a container returned by the Controller.
@@ -201,9 +237,7 @@ func getJSONAt(baseURL, path string, destination any) error {
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	client := &http.Client{
-		Timeout: 15 * time.Second,
-	}
+	client := newControllerClient(15 * time.Second)
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -218,7 +252,7 @@ func getJSONAt(baseURL, path string, destination any) error {
 		return fmt.Errorf(
 			"Atlas Controller returned HTTP %d (%s): %s",
 			resp.StatusCode,
-			resp.Status,
+			terminalSafe(resp.Status),
 			unauthorizedHint,
 		)
 	}
@@ -227,7 +261,7 @@ func getJSONAt(baseURL, path string, destination any) error {
 		return fmt.Errorf(
 			"Atlas Controller returned HTTP %d (%s)",
 			resp.StatusCode,
-			resp.Status,
+			terminalSafe(resp.Status),
 		)
 	}
 

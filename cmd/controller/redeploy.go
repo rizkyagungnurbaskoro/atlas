@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -47,12 +48,32 @@ const (
 	msgPreviousByName = "A previous version can only be managed by its <name>_previous name"
 	// msgPreviousUnmanagedGeneric is used where the app name is unknown.
 	msgPreviousUnmanagedGeneric = "A container named <name>_previous exists that Atlas does not manage; resolve it manually"
+	// msgTwoVersionsGeneric is used where the app name is unknown.
+	msgTwoVersionsGeneric = "Starting this container would run two versions of the application; nothing changed; " +
+		"restore the previous version with: atlas apps rollback <name> --yes"
 )
 
 // Fixed messages that name the application. app must be a validated
 // application name.
 func msgPreviousUnmanaged(app string) string {
 	return "A container named " + app + "_previous exists that Atlas does not manage; resolve it manually"
+}
+
+// msgTwoVersions names the application in the ErrTwoVersions message.
+func msgTwoVersions(app string) string {
+	return "Starting this container would run two versions of " + app + "; nothing changed; " +
+		"restore the previous version with: atlas apps rollback " + app + " --yes"
+}
+
+// writeLifecycleError is writeAppError with the ErrTwoVersions message
+// naming app, the validated application whose lock is held ("" when
+// unknown).
+func writeLifecycleError(w http.ResponseWriter, app string, err error) {
+	if app != "" && errors.Is(err, atlasdocker.ErrTwoVersions) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": msgTwoVersions(app)})
+		return
+	}
+	writeAppError(w, err)
 }
 
 // rollbackRefusedMessage maps a RollbackRefusedError reason to a fixed
@@ -113,20 +134,74 @@ func (l *appLocker) Unlock(app string) {
 	delete(l.held, app)
 }
 
+// lockedReference is a lifecycle reference whose application lock is
+// held.
+type lockedReference struct {
+	// target is what the manager must act on: the reference itself when
+	// it is an application name, otherwise the full container ID it
+	// resolved to.
+	target string
+	// app is the locked application, or "" when the container's name is
+	// not an application name (so no name-addressed operation can reach
+	// it either).
+	app    string
+	unlock func()
+}
+
 // lockReference locks the application a lifecycle reference addresses
-// (<app> or <app>_previous). References that are not app names (such as
-// full container IDs) are not locked. It returns the unlock function,
-// or false after answering 409 when the application is busy.
-func (l *appLocker) lockReference(w http.ResponseWriter, ref string) (func(), bool) {
-	app, ok := atlasdocker.AppNameForReference(ref)
-	if !ok {
-		return func() {}, true
+// and returns the reference to act on. An application name (<app> or
+// <app>_previous) is locked directly. Any other reference (a full
+// container ID or an ID prefix) is resolved first: the container's name
+// selects the application to lock, and the operation then addresses the
+// full ID, so an ID can never bypass the lock that name-addressed calls
+// and redeploys take (ADR-0009, Concurrency). A name made only of hex
+// digits is resolved too, because Docker also accepts it as an ID prefix.
+//
+// It answers the request (409 busy, or the mapped resolution error) and
+// returns false when the operation must not run.
+func (l *appLocker) lockReference(ctx context.Context, w http.ResponseWriter, manager AppManager, ref string) (lockedReference, bool) {
+	if app, ok := atlasdocker.AppNameForReference(ref); ok && !isHexReference(ref) {
+		return l.lockApp(w, app, ref)
 	}
+
+	detail, err := manager.InspectApp(ctx, ref)
+	if err == nil && (detail == nil || detail.ID == "") {
+		err = errors.New("inspect returned no container ID")
+	}
+	if err != nil {
+		log.Printf("failed to resolve container reference %q: %v", truncateForLog(ref), err)
+		writeAppError(w, err)
+		return lockedReference{}, false
+	}
+
+	app, ok := atlasdocker.AppNameForReference(strings.TrimPrefix(detail.Name, "/"))
+	if !ok {
+		return lockedReference{target: detail.ID, unlock: func() {}}, true
+	}
+	return l.lockApp(w, app, detail.ID)
+}
+
+// lockApp takes the lock for app, answering 409 when it is busy.
+func (l *appLocker) lockApp(w http.ResponseWriter, app, target string) (lockedReference, bool) {
 	if !l.TryLock(app) {
 		writeAppBusy(w)
-		return nil, false
+		return lockedReference{}, false
 	}
-	return func() { l.Unlock(app) }, true
+	return lockedReference{target: target, app: app, unlock: func() { l.Unlock(app) }}, true
+}
+
+// isHexReference reports whether ref could be a container ID prefix.
+func isHexReference(ref string) bool {
+	if ref == "" {
+		return false
+	}
+	for i := 0; i < len(ref); i++ {
+		c := ref[i]
+		if !('0' <= c && c <= '9') && !('a' <= c && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func writeAppBusy(w http.ResponseWriter) {
@@ -231,7 +306,7 @@ func redeployErrorMessage(app string, err error) string {
 
 // registerRedeployRoutes adds POST /redeploy/stream and
 // POST /apps/{id}/rollback.
-func registerRedeployRoutes(mux *http.ServeMux, manager AppManager, syncer *proxySyncer, locker *appLocker) {
+func registerRedeployRoutes(mux *http.ServeMux, manager AppManager, syncer *proxySyncer, locker *appLocker, reserved reservedHostPorts) {
 	mux.HandleFunc("POST /redeploy/stream", func(w http.ResponseWriter, r *http.Request) {
 		if manager == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Docker manager unavailable"})
@@ -244,7 +319,7 @@ func registerRedeployRoutes(mux *http.ServeMux, manager AppManager, syncer *prox
 		}
 
 		spec, ok := decodeDeploySpec(w, r)
-		if !ok {
+		if !ok || !reserved.allow(w, spec) {
 			return
 		}
 
@@ -302,7 +377,7 @@ func registerRedeployRoutes(mux *http.ServeMux, manager AppManager, syncer *prox
 
 		result, err := redeployer.RollbackApp(ctx, app)
 		if err != nil {
-			log.Printf("failed to roll back application %s: %v", app, err)
+			log.Printf("failed to roll back application %q: %v", app, err)
 			if result.Changed {
 				// Containers changed before the failure: bring the routes
 				// in line with what is running now.

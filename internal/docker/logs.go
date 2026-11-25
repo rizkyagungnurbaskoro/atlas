@@ -38,10 +38,13 @@ func (m *Manager) GetAppLogs(
 		return "", ErrUnmanaged
 	}
 
-	// Request the last 100 log lines.
+	// Request the last 100 log lines of the inspected container, never
+	// the caller's reference: Docker resolves a reference by ID, then
+	// name, then ID prefix, so it could select a different container than
+	// the one whose ownership was checked.
 	logStream, err := m.client.ContainerLogs(
 		ctx,
-		containerID,
+		result.Container.ID,
 		client.ContainerLogsOptions{
 			ShowStdout: true,
 			ShowStderr: true,

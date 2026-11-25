@@ -24,7 +24,7 @@ A deploy spec is the JSON document that `atlas apps deploy --file` and
 
 | Field | Type | Required | Rule | Validation message |
 |---|---|---|---|---|
-| `name` | string | yes | `^[a-z][a-z0-9-]{0,39}$`: 1-40 lowercase letters, digits or hyphens, starting with a letter | `invalid application name: use 1-40 lowercase letters, numbers, or hyphens; start with a letter` |
+| `name` | string | yes | `^[a-z][a-z0-9-]{0,39}$`: 1-40 lowercase letters, digits or hyphens, starting with a letter; not `atlas-proxy` or `atlas-network` | `invalid application name: use 1-40 lowercase letters, numbers, or hyphens; start with a letter` / `invalid application name: <name> is reserved by Atlas` |
 | `image` | string | yes | Not empty; no leading or trailing whitespace; no space, tab, CR or LF anywhere | `Docker image cannot be empty` / `Docker image contains invalid whitespace` |
 | `host_port` | integer | yes | 1-65535 | `host port must be between 1 and 65535` |
 | `container_port` | integer | yes | 1-65535 | `container port must be between 1 and 65535` |
@@ -48,7 +48,8 @@ What the fields do:
   `http://127.0.0.1:<host_port>`. Pick a port that is free on the host and
   differs from the proxy port (`8080` by default) and the Controller port
   (`9000`); otherwise Docker cannot start the container and the deploy
-  fails.
+  fails. The Controller refuses its own listen port and the default
+  proxy port `8080` up front with `400` ([api.md](api.md#post-deploy)).
 - **`container_port`** is the TCP port the app listens on inside the
   container. The proxy routes to it, and the readiness probe connects to
   it. The app must listen on all interfaces (`0.0.0.0`), not only on

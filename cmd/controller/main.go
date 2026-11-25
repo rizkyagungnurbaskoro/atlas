@@ -560,7 +560,26 @@ func newRouterReserving(manager AppManager, syncer *proxySyncer, reserved reserv
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 
-		logs, err := manager.GetAppLogs(ctx, containerID)
+		// A short hex app name is resolved first, so Docker's ID-prefix
+		// fallback never returns another application's logs.
+		target := containerID
+		if isShortHexAppName(containerID) {
+			detail, err := manager.InspectApp(ctx, containerID)
+			if err == nil && (detail == nil || detail.ID == "") {
+				err = errors.New("inspect returned no container ID")
+			}
+			if err == nil && !resolvedAsNamed(containerID, detail.Name) {
+				err = fmt.Errorf("%w: application %q", atlasdocker.ErrNotFound, containerID)
+			}
+			if err != nil {
+				log.Printf("failed to retrieve logs for %q: %v", truncateForLog(containerID), err)
+				writeAppError(w, err)
+				return
+			}
+			target = detail.ID
+		}
+
+		logs, err := manager.GetAppLogs(ctx, target)
 		if err != nil {
 			log.Printf("failed to retrieve logs for %q: %v", truncateForLog(containerID), err)
 			writeAppError(w, err)
@@ -590,6 +609,9 @@ func newRouterReserving(manager AppManager, syncer *proxySyncer, reserved reserv
 		defer cancel()
 
 		app, err := manager.InspectApp(ctx, containerID)
+		if err == nil && app != nil && !resolvedAsNamed(containerID, app.Name) {
+			err = fmt.Errorf("%w: application %q", atlasdocker.ErrNotFound, containerID)
+		}
 		if err != nil {
 			log.Printf("failed to inspect application %q: %v", truncateForLog(containerID), err)
 			writeAppError(w, err)

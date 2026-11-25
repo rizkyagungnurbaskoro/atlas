@@ -93,7 +93,7 @@ func (m *Manager) removeInFlightContainer(
 			return "", nil
 		}
 
-		return "", fmt.Errorf("inspect container %s: %w", name, err)
+		return "", fmt.Errorf("inspect container %q: %w", name, err)
 	}
 
 	c := result.Container

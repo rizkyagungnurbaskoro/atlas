@@ -44,7 +44,7 @@ func (m *Manager) ensureImageWithProgress(
 	// Only pull when the image is not found.
 	// Other errors may indicate Docker connectivity problems.
 	if !errdefs.IsNotFound(err) {
-		return fmt.Errorf("inspect image %s: %w", imageName, err)
+		return fmt.Errorf("inspect image %q: %w", imageName, err)
 	}
 
 	// Step 2: Pull the missing image.
@@ -74,7 +74,7 @@ func (m *Manager) ensureImageWithProgress(
 		if event.Error != nil {
 			if event.Error.Code == http.StatusNotFound {
 				return fmt.Errorf(
-					"%w: image %s: %w",
+					"%w: image %q: %w",
 					ErrImageNotFound,
 					imageName,
 					event.Error,
@@ -141,7 +141,7 @@ func (m *Manager) ensureImageWithProgress(
 func classifyImagePullError(imageName string, err error) error {
 	if errdefs.IsNotFound(err) {
 		return fmt.Errorf(
-			"%w: image %s: %w",
+			"%w: image %q: %w",
 			ErrImageNotFound,
 			imageName,
 			err,
@@ -149,7 +149,7 @@ func classifyImagePullError(imageName string, err error) error {
 	}
 
 	return fmt.Errorf(
-		"%w: image %s: %w",
+		"%w: image %q: %w",
 		ErrImagePullFailed,
 		imageName,
 		err,

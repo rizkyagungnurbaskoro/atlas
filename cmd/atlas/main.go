@@ -280,13 +280,20 @@ func listApps() error {
 		return err
 	}
 
+	return printAppList(os.Stdout, apps)
+}
+
+// printAppList writes the list output. Every field comes from the
+// Controller, so control characters are escaped (terminalSafe); a tab
+// would also break the columns.
+func printAppList(w io.Writer, apps []App) error {
 	if len(apps) == 0 {
-		fmt.Println("No Atlas-managed applications found.")
+		fmt.Fprintln(w, "No Atlas-managed applications found.")
 		return nil
 	}
 
 	writer := tabwriter.NewWriter(
-		os.Stdout,
+		w,
 		0, 0, 3, ' ', 0,
 	)
 
@@ -296,10 +303,10 @@ func listApps() error {
 		fmt.Fprintf(
 			writer,
 			"%s\t%s\t%s\t%s\n",
-			strings.TrimPrefix(app.Name, "/"),
-			app.Image,
-			app.State,
-			app.Status,
+			terminalSafe(strings.TrimPrefix(app.Name, "/")),
+			terminalSafe(app.Image),
+			terminalSafe(app.State),
+			terminalSafe(app.Status),
 		)
 	}
 
@@ -326,14 +333,15 @@ func inspectApp(name string) error {
 }
 
 // printAppDetail writes the inspect output. Restarts and Health are
-// printed only when the controller reports them.
+// printed only when the controller reports them. Text fields from the
+// Controller are escaped (terminalSafe).
 func printAppDetail(w io.Writer, app AppDetail) {
 	fmt.Fprintln(w, "Application Details")
 	fmt.Fprintln(w, "-------------------")
-	fmt.Fprintf(w, "ID:      %s\n", app.ID)
-	fmt.Fprintf(w, "Name:    %s\n", strings.TrimPrefix(app.Name, "/"))
-	fmt.Fprintf(w, "Image:   %s\n", app.Image)
-	fmt.Fprintf(w, "State:   %s\n", app.State)
+	fmt.Fprintf(w, "ID:      %s\n", terminalSafe(app.ID))
+	fmt.Fprintf(w, "Name:    %s\n", terminalSafe(strings.TrimPrefix(app.Name, "/")))
+	fmt.Fprintf(w, "Image:   %s\n", terminalSafe(app.Image))
+	fmt.Fprintf(w, "State:   %s\n", terminalSafe(app.State))
 	fmt.Fprintf(w, "Running: %t\n", app.Running)
 	if app.RestartCount != nil {
 		fmt.Fprintf(w, "Restarts: %d\n", *app.RestartCount)
@@ -357,21 +365,28 @@ func getAppLogs(name string) error {
 		return err
 	}
 
-	fmt.Printf("Logs for %s\n", result.App)
-	fmt.Println("-------------------")
-
-	if result.Logs == "" {
-		fmt.Println("No logs available.")
-		return nil
-	}
-
-	fmt.Print(result.Logs)
-
-	if !strings.HasSuffix(result.Logs, "\n") {
-		fmt.Println()
-	}
+	printAppLogs(os.Stdout, result)
 
 	return nil
+}
+
+// printAppLogs writes the logs output. The header's app reference is
+// escaped (terminalSafe); the log content is the application's own
+// output and is written unchanged.
+func printAppLogs(w io.Writer, result AppLogs) {
+	fmt.Fprintf(w, "Logs for %s\n", terminalSafe(result.App))
+	fmt.Fprintln(w, "-------------------")
+
+	if result.Logs == "" {
+		fmt.Fprintln(w, "No logs available.")
+		return
+	}
+
+	fmt.Fprint(w, result.Logs)
+
+	if !strings.HasSuffix(result.Logs, "\n") {
+		fmt.Fprintln(w)
+	}
 }
 
 // printUsage displays available Atlas CLI commands.

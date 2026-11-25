@@ -169,7 +169,7 @@ func (m *Manager) StopApp(ctx context.Context, containerID string) error {
 	)
 	if err != nil {
 		if errdefs.IsNotFound(err) {
-			return fmt.Errorf("%w: %s", ErrNotFound, containerID)
+			return fmt.Errorf("%w: %q", ErrNotFound, containerID)
 		}
 
 		return fmt.Errorf("inspect container: %w", err)
@@ -212,7 +212,7 @@ func (m *Manager) StartApp(ctx context.Context, containerID string) error {
 	)
 	if err != nil {
 		if errdefs.IsNotFound(err) {
-			return fmt.Errorf("%w: %s", ErrNotFound, containerID)
+			return fmt.Errorf("%w: %q", ErrNotFound, containerID)
 		}
 
 		return fmt.Errorf("inspect container: %w", err)
@@ -257,7 +257,7 @@ func (m *Manager) RestartApp(ctx context.Context, containerID string) error {
 	)
 	if err != nil {
 		if errdefs.IsNotFound(err) {
-			return fmt.Errorf("%w: %s", ErrNotFound, containerID)
+			return fmt.Errorf("%w: %q", ErrNotFound, containerID)
 		}
 
 		return fmt.Errorf("inspect container: %w", err)
@@ -304,7 +304,7 @@ func (m *Manager) DeleteApp(ctx context.Context, containerID string) error {
 	)
 	if err != nil {
 		if errdefs.IsNotFound(err) {
-			return fmt.Errorf("%w: %s", ErrNotFound, containerID)
+			return fmt.Errorf("%w: %q", ErrNotFound, containerID)
 		}
 
 		return fmt.Errorf("inspect container: %w", err)

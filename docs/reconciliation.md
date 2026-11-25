@@ -45,10 +45,11 @@ seconds.
   streams) print a `[PROXY] ...` progress line before the final result,
   for example `Proxy routes synchronized`.
 - **`GET /proxy/status`** returns the status. It requires the API token
-  when `ATLAS_API_TOKEN` is set (see [security.md](security.md)):
+  when `ATLAS_API_TOKEN` is set; the header file is created as in
+  [security.md](security.md#api-token-authentication):
 
   ```bash
-  curl -H "Authorization: Bearer $ATLAS_API_TOKEN" http://127.0.0.1:9000/proxy/status
+  curl -H @"$HOME/.config/atlas/auth.header" http://127.0.0.1:9000/proxy/status
   ```
 
   | Field | Meaning |

@@ -44,6 +44,7 @@ readonly PROXY_PORT='8080'      # appaddr.DefaultProxyAddr
 readonly CONTROLLER_PORT='9000' # controladdr.DefaultAddr
 readonly CONTROLLER_URL="http://127.0.0.1:$CONTROLLER_PORT"
 readonly DOCKER_TIMEOUT=60
+readonly KILL_GRACE=10 # with_timeout: seconds between SIGTERM and SIGKILL
 readonly SHUTDOWN_WAIT=90 # cmd/controller/shutdown.go worst case is about 85s
 readonly VOLUME_PATH='/data'
 readonly MARKER_FILE="$VOLUME_PATH/atlas-e2e-marker"
@@ -68,6 +69,7 @@ SNAPSHOT=0       # 1 once the pre-run snapshot exists
 APP=''           # application name (random)
 VOLUME=''        # named volume (random)
 CTRL_LOG=''
+PROXY_ID=''      # atlas-proxy container ID created by this run's atlas init
 CURRENT_STEP='startup'
 
 kill_tree() {
@@ -78,8 +80,8 @@ kill_tree() {
 	kill -"$sig" "$1" 2>/dev/null || true
 }
 
-# with_timeout SECS CMD...: as in scripts/integration-test.sh. Returns
-# 124 on timeout.
+# with_timeout SECS CMD...: SIGTERM after SECS, then SIGKILL (to the
+# whole tree) after KILL_GRACE more seconds. Returns 124 on timeout.
 with_timeout() {
 	local secs=$1 pid rc=0
 	shift
@@ -93,11 +95,20 @@ with_timeout() {
 			kill -0 "$pid" 2>/dev/null || exit 0
 			i=$((i + 1))
 		done
-		kill -TERM "$pid" 2>/dev/null && echo "atlas-e2e: timed out after ${secs}s: $*" >&2
+		kill -TERM "$pid" 2>/dev/null || exit 0
+		echo "atlas-e2e: timed out after ${secs}s: $*" >&2
+		i=0
+		while [ "$i" -lt "$KILL_GRACE" ]; do
+			sleep 1
+			kill -0 "$pid" 2>/dev/null || exit 0
+			i=$((i + 1))
+		done
+		echo "atlas-e2e: still running ${KILL_GRACE}s after SIGTERM; sending SIGKILL: $*" >&2
+		kill_tree "$pid" KILL
 	) </dev/null >/dev/null &
 	wait "$pid" || rc=$?
 	CHILD_PID=''
-	if [ "$rc" -eq 143 ]; then rc=124; fi
+	case $rc in 137 | 143) rc=124 ;; esac
 	return "$rc"
 }
 
@@ -219,7 +230,9 @@ remove_created() {
 	fi
 	id=$(dk container inspect --format '{{.Id}}' "$PROXY_NAME" 2>/dev/null) || id=''
 	if [ -n "$id" ]; then
-		if [ "$(dk container inspect --format '{{index .Config.Labels "atlas.proxy"}}' "$id" 2>/dev/null)" != true ] ||
+		if [ -n "$PROXY_ID" ] && [ "$id" != "$PROXY_ID" ]; then
+			log "skip $PROXY_NAME ($id): not the container this run's atlas init created ($PROXY_ID)"
+		elif [ "$(dk container inspect --format '{{index .Config.Labels "atlas.proxy"}}' "$id" 2>/dev/null)" != true ] ||
 			! new_since_snapshot container "$id"; then
 			log "skip $PROXY_NAME ($id): not created by this run"
 		elif dk rm -f "$id" >/dev/null; then
@@ -390,9 +403,10 @@ expect_line() { # LABEL ERE
 }
 
 # http_code HOST: status of GET / through the proxy with Host HOST
-# ("000" when the connection fails).
+# ("000" when the connection fails). Every curl call starts with -q (no
+# ~/.curlrc) and --noproxy '*' (no HTTP(S)_PROXY): loopback only.
 http_code() {
-	curl -sS -o /dev/null -w '%{http_code}' --max-time 5 -H "Host: $1" \
+	curl -q --noproxy '*' -sS -o /dev/null -w '%{http_code}' --max-time 5 -H "Host: $1" \
 		"http://$PROXY_HOST:$PROXY_PORT/" 2>/dev/null || true
 }
 
@@ -415,7 +429,7 @@ wait_http() {
 controller_code() {
 	local path=$1
 	shift
-	curl -sS -o "$STATE/body.out" -w '%{http_code}' --max-time 10 "$@" \
+	curl -q --noproxy '*' -sS -o "$STATE/body.out" -w '%{http_code}' --max-time 10 "$@" \
 		"$CONTROLLER_URL$path" 2>/dev/null || true
 }
 
@@ -512,8 +526,13 @@ done
 CURRENT_STEP='atlas init'
 step "atlas init"
 run_cli init 180 init || fail "atlas init failed"
+PROXY_ID=$(dk container inspect --format '{{.Id}}' "$PROXY_NAME") || fail "atlas init did not create $PROXY_NAME"
+new_since_snapshot container "$PROXY_ID" || fail "$PROXY_NAME ($PROXY_ID) existed before this run"
+log "atlas init created $PROXY_NAME ($PROXY_ID)"
 run_cli init-again 180 init || fail "second atlas init (idempotency) failed"
 expect_line init-again 'Existing Atlas proxy detected$'
+id=$(dk container inspect --format '{{.Id}}' "$PROXY_NAME") || fail "$PROXY_NAME missing after the second atlas init"
+[ "$id" = "$PROXY_ID" ] || fail "second atlas init replaced $PROXY_NAME ($PROXY_ID -> $id)"
 wait_http 404 "unknown-host.localhost" 30
 
 CURRENT_STEP='controller start'
@@ -538,7 +557,7 @@ log "controller ready"
 CURRENT_STEP='deploy'
 step "deploy $APP"
 write_spec "$STATE/spec1.json" 80 1 30
-run_cli deploy 330 apps deploy --file "$STATE/spec1.json" || fail "atlas apps deploy exited non-zero"
+run_cli deploy 500 apps deploy --file "$STATE/spec1.json" || fail "atlas apps deploy exited non-zero"
 expect_line deploy '^Readiness:    ready$'
 expect_line deploy "^URL: +http://$HOSTNAME_APP:$PROXY_PORT\$"
 ID1=$(container_id_from deploy)

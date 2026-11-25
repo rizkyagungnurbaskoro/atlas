@@ -97,8 +97,9 @@ configurable, but only to loopback. The rules are in
   such a URL reached the request code by another path.
 - **No secrets in output.** Errors never echo the configured value (a
   URL may contain a password). At startup the Controller logs
-  `configuration: listen=<addr> (source=default|ATLAS_CONTROLLER_ADDR) auth=enabled|disabled`
-  and `Atlas Controller listening on <addr>`; neither contains the token.
+  `configuration: listen=<addr> (source=default|ATLAS_CONTROLLER_ADDR) auth=enabled|disabled`,
+  `configuration: base_domain=<domain> (source=default|ATLAS_BASE_DOMAIN)`
+  and `Atlas Controller listening on <addr>`; none contains the token.
 - **Host allowlist unchanged.** The `Host` check accepts any valid port,
   so a custom listen port needs no further configuration.
 
@@ -154,9 +155,10 @@ apps would receive it.
   error before any request is sent. On `401` the CLI prints
   `controller requires a valid API token; set ATLAS_API_TOKEN to the
   controller's token`. The token never appears in CLI output.
-- **curl.** `curl -H "Authorization: Bearer $ATLAS_API_TOKEN" http://127.0.0.1:9000/apps`
-  (prefer reading the header from a file with `-H @file` on shared
-  machines so the token is not visible in the process list).
+- **curl.** Read the header from a 0600 file so the token is not
+  visible in the process list or shell history:
+  `(umask 077 && printf 'Authorization: Bearer %s\n' "$ATLAS_API_TOKEN" > ~/.config/atlas/auth.header)`
+  once, then `curl -H @"$HOME/.config/atlas/auth.header" http://127.0.0.1:9000/apps`.
 - **Rotation.** Restart the Controller with the new value and update
   every client; there is no overlap period.
 

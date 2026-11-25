@@ -32,9 +32,13 @@ never echo request values.
 | 4 | Token (only when `ATLAS_API_TOKEN` is set) | Not exactly one `Authorization: Bearer <token>` header with the configured token | `401 {"error":"unauthorized"}` with `WWW-Authenticate: Bearer realm="atlas"` and `Cache-Control: no-store` |
 
 Body-less `POST` and `DELETE` calls (stop, start, restart, delete,
-rollback) need no `Content-Type`. With a token configured, add
-`-H "Authorization: Bearer $ATLAS_API_TOKEN"` to every `curl` call
-below.
+rollback) need no `Content-Type`. With a token configured, write the
+header to a 0600 file once and add `-H @"$HOME/.config/atlas/auth.header"`
+to every `curl` call below, so the token stays off the command line:
+
+```bash
+(umask 077 && printf 'Authorization: Bearer %s\n' "$ATLAS_API_TOKEN" > ~/.config/atlas/auth.header)
+```
 
 ## Conventions
 

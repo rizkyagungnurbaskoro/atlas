@@ -185,7 +185,11 @@ existing proxy and succeeds.
     server stopped`.
 
 Every CLI, curl and docker call has a timeout (CLI calls slightly above
-the CLI's own bound).
+the CLI's own bound, for example 500s for `apps deploy` against its 8
+minute limit). A call that ignores SIGTERM is sent SIGKILL 10s later.
+curl runs with `-q --noproxy '*'`, so a `~/.curlrc` or `HTTP_PROXY` on
+the machine cannot redirect the loopback requests. In CI the step has
+its own 15 minute `timeout-minutes`.
 
 ### Cleanup
 
@@ -193,7 +197,8 @@ On every exit, including failures and SIGINT/SIGTERM, the script stops
 the controller (SIGTERM, up to 90s, then SIGKILL), re-verifies the
 daemon ID and marker, and removes only what it created: the app
 container and `<app>_previous` (labels `atlas.managed=true`,
-`atlas.app=<app>`), `atlas-proxy` (`atlas.proxy=true`), the test volume
+`atlas.app=<app>`), `atlas-proxy` (`atlas.proxy=true`, and only the
+container ID recorded right after this run's `atlas init`), the test volume
 and `atlas-network` (`atlas.managed=true`), each by ID and only if the
 ID was absent from the pre-run snapshot. Anything else new on the
 daemon is reported as a leak (exit 4).

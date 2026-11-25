@@ -83,6 +83,7 @@ atlas-controller
 
 Its log starts with `version: atlas dev (…)`, then
 `configuration: listen=127.0.0.1:9000 (source=default) auth=enabled`,
+`configuration: base_domain=localhost (source=default)`,
 `API authentication enabled` and
 `Atlas Controller listening on 127.0.0.1:9000`. Leave it running.
 
@@ -238,8 +239,12 @@ app stays stopped across Docker and host restarts until you start it.
 
 ## 9. Proxy status
 
+`curl` reads the token from a header file, so it never appears on the
+command line or in the process list. Create the file once:
+
 ```bash
-curl -sS -H "Authorization: Bearer $ATLAS_API_TOKEN" http://127.0.0.1:9000/proxy/status
+(umask 077 && printf 'Authorization: Bearer %s\n' "$ATLAS_API_TOKEN" > ~/.config/atlas/auth.header)
+curl -sS -H @"$HOME/.config/atlas/auth.header" http://127.0.0.1:9000/proxy/status
 ```
 
 `consecutive_failures` `0` and `routes` `1` mean the route for `hello`
@@ -262,8 +267,9 @@ same volume name reuses its data ([volumes.md](volumes.md)).
 
 ## 11. Shut down
 
-Press Ctrl-C in terminal 1. The Controller drains requests for up to 60
-seconds and logs `HTTP server stopped`
+Press Ctrl-C in terminal 1. The Controller gives running requests up to
+60 seconds to finish, then logs `HTTP server stopped` and exits; a full
+stop takes at most about 85 seconds
 ([Stopping the controller](runtime.md#stopping-the-controller)).
 `atlas-proxy` and any remaining apps keep running without it; only the
 API is gone. Start `atlas-controller` again to continue.

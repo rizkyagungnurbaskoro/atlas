@@ -118,6 +118,9 @@ jobs:
       # leak), so this step runs its own atlas init on a clean daemon and
       # removes only what it created. See docs/testing-integration.md.
       - name: End-to-end test
+        # About 3 minutes on CI; the bound leaves room for slow pulls
+        # while keeping time for the diagnostics step within the job's 30.
+        timeout-minutes: 15
         env:
           ATLAS_TEST_DOCKER_HOST: unix:///var/run/docker.sock
         run: scripts/e2e-test.sh

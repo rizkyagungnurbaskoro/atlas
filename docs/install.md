@@ -23,7 +23,7 @@ Atlas has two binaries:
 - Network access to Docker Hub for the first `atlas init`, which pulls
   the pinned proxy image
   `nginx:1.30-alpine@sha256:8eb2b5540eae779603cc3db84b3986a15ecb5308b54303146eee9837c137b51a`.
-- For source builds: Go at the version in `go.mod` (`go 1.27.3`) or
+- For source builds: Go at the version in `go.mod` (`go 1.27.4`) or
   newer, and Git. No C toolchain is needed (`CGO_ENABLED=0`).
 
 ## Build from source

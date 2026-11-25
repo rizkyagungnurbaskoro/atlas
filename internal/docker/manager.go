@@ -493,6 +493,11 @@ func (m *Manager) createAndStartApp(
 		LogConfig:     runtimeLogConfig(),
 	}
 
+	// Drop capabilities, forbid privilege gain, bound tasks, and
+	// disable swap beyond the memory limit (docs/runtime.md). Applies
+	// to first deploys and redeploy candidates alike.
+	applyAppHardening(hostConfig)
+
 	reportProgress(
 		reporter,
 		"container",

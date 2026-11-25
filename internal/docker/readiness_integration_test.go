@@ -28,7 +28,7 @@ func removeContainerByID(t *testing.T, manager *Manager, name, id string) {
 	})
 }
 
-// deployReadinessApp deploys cached nginx:stable-alpine under a unique
+// deployReadinessApp deploys cached pinned nginx alpine (atlasProxyImage) under a unique
 // name with the given container port (nginx listens on 80 only).
 func deployReadinessApp(ctx context.Context, t *testing.T, manager *Manager, base string, containerPort uint16) (string, string) {
 	t.Helper()

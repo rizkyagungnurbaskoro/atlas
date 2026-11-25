@@ -50,6 +50,11 @@ jobs:
       - name: go mod verify
         run: go mod verify
 
+      - name: govulncheck
+        # Pinned release (2026-10-11), verified by the Go checksum
+        # database. Fails on vulnerabilities reachable from Atlas code.
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+
       - name: go mod tidy
         run: go mod tidy -diff
 

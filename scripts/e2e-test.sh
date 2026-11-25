@@ -36,7 +36,10 @@ export LC_ALL=C
 exec 8>&1 9>&2
 
 readonly MARKER='atlas.test.disposable=true'
-readonly IMAGE='nginx:stable-alpine'
+readonly IMAGE='nginx:1.30-alpine@sha256:8eb2b5540eae779603cc3db84b3986a15ecb5308b54303146eee9837c137b51a' # internal/docker atlasProxyImage
+# IMAGE as a literal ERE (its '.' must not match any character).
+IMAGE_RE=$(printf '%s' "$IMAGE" | sed 's/[].[\*^$+?(){}|]/\\&/g')
+readonly IMAGE_RE
 readonly PROXY_NAME='atlas-proxy'
 readonly NETWORK_NAME='atlas-network'
 readonly PROXY_HOST='127.0.0.1'
@@ -564,15 +567,21 @@ ID1=$(container_id_from deploy)
 [ -n "$ID1" ] || fail "deploy output has no container ID"
 wait_http 200 "$HOSTNAME_APP" 30
 run_cli list1 30 apps list || fail "atlas apps list failed"
-grep -Eq "^${APP}[[:space:]]+${IMAGE}[[:space:]]+running" "$STATE/list1.out" || fail "apps list does not show $APP running"
+grep -Eq "^${APP}[[:space:]]+${IMAGE_RE}[[:space:]]+running" "$STATE/list1.out" || fail "apps list does not show $APP running"
 run_cli inspect1 30 apps inspect "$APP" || fail "atlas apps inspect failed"
 expect_line inspect1 '^State: +running$'
 expect_line inspect1 '^Running: true$'
 expect_line inspect1 '^Restarts: [0-9]+$'
-# nginx:stable-alpine defines no HEALTHCHECK, so Health is normally absent.
+# The pinned nginx alpine image defines no HEALTHCHECK, so Health is
+# normally absent.
 if grep -q '^Health:' "$STATE/inspect1.out"; then
 	expect_line inspect1 '^Health: +healthy$'
 fi
+# Runtime hardening (docs/runtime.md): PID 1 of the app cannot gain
+# privileges. Read-only exec.
+nnp=$(app_exec "$ID1" grep '^NoNewPrivs:' /proc/1/status 2>&1) || fail "cannot read /proc/1/status in $APP: $nnp"
+printf '%s\n' "$nnp" | grep -Eq '^NoNewPrivs:[[:space:]]+1$' || fail "$APP PID 1 has '$nnp', want NoNewPrivs: 1"
+log "app PID 1 runs with NoNewPrivs: 1"
 
 # ---- 5. Lifecycle -------------------------------------------------------------
 CURRENT_STEP='stop'

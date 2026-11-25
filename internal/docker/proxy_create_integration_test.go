@@ -157,5 +157,12 @@ func TestCreateProxyWithOptionsIntegration(t *testing.T) {
 		t.Fatalf("invalid proxy mount: %v", err)
 	}
 
+	// The daemon-normalized HostConfig carries the full runtime
+	// hardening, so a freshly created proxy is never warned about.
+	if gaps := proxyHardeningGaps(proxy.HostConfig); len(gaps) != 0 {
+		t.Fatalf("created proxy lacks runtime hardening: %q (HostConfig CapAdd=%q CapDrop=%q SecurityOpt=%q)",
+			gaps, proxy.HostConfig.CapAdd, proxy.HostConfig.CapDrop, proxy.HostConfig.SecurityOpt)
+	}
+
 	t.Logf("Isolated proxy created successfully: %s", id)
 }

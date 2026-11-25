@@ -61,8 +61,8 @@ Before M8, "deployed" meant "the Engine accepted `ContainerStart`":
   and apps that do not answer HTTP; the probe travels the same network
   the proxy uses; no host port or route sync needed; works with any
   `DOCKER_HOST` because the probe runs inside the daemon's network.
-- Cons: relies on busybox `nc` in the unpinned `nginx:stable-alpine`
-  proxy image; adds an exec per poll until the first HTTP answer.
+- Cons: relies on busybox `nc` in the proxy image (unpinned
+  `nginx:stable-alpine` at the time; pinned since M12, see Amendment); adds an exec per poll until the first HTTP answer.
 - Contract impact: additive fields and a new `readiness` progress stage.
 - Failure behavior: when the probe cannot run, the state layer still
   decides crashes; everything else degrades to `unknown`.
@@ -132,8 +132,8 @@ but never serves, without host-network assumptions.
 - Start and restart wait up to 10s (at least the 3s stability window)
   with the default probe on the validated route port; the CLI
   `lifecycleTimeout` is raised to 4 minutes.
-- The probe relies on busybox `nc` in the unpinned `nginx:stable-alpine`
-  proxy image. CI integration tests verify it on every run; if `nc` is
+- The probe relies on busybox `nc` in the proxy image (unpinned
+  `nginx:stable-alpine` at the time; pinned since M12, see Amendment). CI integration tests verify it on every run; if `nc` is
   missing (exit 126/127) the result degrades to `unknown`
   (`probe_unavailable`), never to a failure.
 - `requireAtlasProxy` returns the inspected proxy ID so the probe execs
@@ -153,7 +153,8 @@ but never serves, without host-network assumptions.
   - The proxy sync for a not-ready app is delayed by up to the timeout,
     because readiness runs before the sync. Its route still converges
     via the periodic reconcile (ADR-0004).
-  - Reliance on busybox `nc` in an unpinned image (see Owner decisions).
+  - Reliance on busybox `nc` in the proxy image (see Owner decisions;
+    the image is pinned since M12).
   - The probe addresses the container's atlas-network IP, while Nginx
     resolves `<name>` through Docker DNS. A hostile container with a
     network alias equal to an app name could make the two differ; that
@@ -164,8 +165,9 @@ but never serves, without host-network assumptions.
 - Operational impact: none at init or upgrade; nothing is persisted.
   Older CLIs ignore the new fields; newer CLIs print nothing when an
   older controller omits them.
-- Follow-up debt: M9 gate and `unknown` policy; pinning or vendoring the
-  probe tool if `nginx:stable-alpine` ever drops `nc`.
+- Follow-up debt: M9 gate and `unknown` policy; vendoring the probe tool
+  if a future pinned proxy image drops `nc` (the pin bump PR would fail
+  the CI readiness tests first).
 
 ## Failure modes
 
@@ -212,3 +214,16 @@ Revert the M8 change. Nothing is persisted: no labels, files, or proxy
 configuration are written by readiness, so containers, routes and
 volumes are unaffected. Clients that read the new fields see them
 disappear; the CLI already treats their absence as "not reported".
+
+## Amendment (M12, 2026-11): pinned proxy image and hardened proxy
+
+- The proxy image is pinned by tag and digest
+  (`nginx:1.30-alpine@sha256:8eb2b554…`, `atlasProxyImage`); the probe's
+  busybox `nc` therefore no longer changes underneath Atlas. Proxies
+  created before the pin keep `nginx:stable-alpine` until recreated
+  ([ADR-0010 amendment](0010-packaging.md#amendment-m12-2026-11-pinned-proxy-image)).
+- A newly created proxy runs with all capabilities dropped except
+  `CHOWN SETGID SETUID NET_BIND_SERVICE KILL`, `no-new-privileges`, a
+  512-task limit and 256 MiB without swap. The `nc` exec inherits these
+  restrictions and needs none of the dropped capabilities;
+  `TestProxyHardeningIntegration` verifies the probe on every CI run.

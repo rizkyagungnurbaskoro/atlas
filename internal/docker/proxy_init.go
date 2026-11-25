@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
@@ -19,6 +20,9 @@ type ProxyStatus struct {
 	Exists  bool
 	Running bool
 	Image   string
+	// Warnings lists non-fatal upgrade notices for an existing proxy
+	// (legacy image, missing runtime hardening). atlas init prints them.
+	Warnings []string
 }
 
 // InspectAtlasProxy checks whether the Atlas proxy exists.
@@ -55,10 +59,38 @@ func (m *Manager) InspectAtlasProxy(
 	}
 
 	return ProxyStatus{
-		Exists:  true,
-		Running: result.Container.State.Running,
-		Image:   result.Container.Config.Image,
+		Exists:   true,
+		Running:  result.Container.State.Running,
+		Image:    result.Container.Config.Image,
+		Warnings: proxyWarnings(result.Container),
 	}, nil
+}
+
+// proxyWarnings returns the upgrade warnings for an existing Atlas
+// proxy: a legacy (unpinned) image, or a container created before
+// runtime hardening. Neither makes the proxy invalid; adopting either
+// requires recreating it (docs/runtime.md). A container that is not
+// labeled atlas.proxy=true gets no warnings: validation refuses it.
+func proxyWarnings(c container.InspectResponse) []string {
+	if c.Config == nil || c.Config.Labels["atlas.proxy"] != "true" {
+		return nil
+	}
+
+	var warnings []string
+	// Any other image is refused by validation, not warned about.
+	if isLegacyProxyImage(c.Config.Image) {
+		warnings = append(warnings, fmt.Sprintf(
+			"%s uses the legacy image %q, not the pinned %q; recreate it to adopt the pin (see docs/runtime.md, \"Recreating the proxy\")",
+			atlasProxyContainer, c.Config.Image, atlasProxyImage,
+		))
+	}
+	if gaps := proxyHardeningGaps(c.HostConfig); len(gaps) > 0 {
+		warnings = append(warnings, fmt.Sprintf(
+			"%s was created without runtime hardening (missing: %s); recreate it to adopt (see docs/runtime.md, \"Recreating the proxy\")",
+			atlasProxyContainer, strings.Join(gaps, ", "),
+		))
+	}
+	return warnings
 }
 
 // CreateAtlasProxy creates the Atlas Nginx proxy container.
@@ -141,6 +173,18 @@ func (m *Manager) createProxyWithOptions(
 		)
 	}
 
+	// The hardened proxy has no DAC_OVERRIDE, so root inside it can
+	// read the bind-mounted file only through its "other" permission
+	// bits. Refuse before creating a proxy that could not start.
+	if info.Mode().Perm()&0o004 == 0 {
+		return "", fmt.Errorf(
+			"proxy configuration file must be world-readable (mode %#o); "+
+				"run: chmod 0644 %s",
+			info.Mode().Perm(),
+			configPath,
+		)
+	}
+
 	// Reject an incomplete configuration before contacting Docker.
 
 	if opts.ContainerName == "" ||
@@ -212,6 +256,10 @@ func (m *Manager) createProxyWithOptions(
 		RestartPolicy: runtimeRestartPolicy(),
 		LogConfig:     runtimeLogConfig(),
 	}
+
+	// Harden only newly created proxies; an existing proxy is never
+	// updated in place (docs/runtime.md, "Container runtime hardening").
+	applyProxyHardening(hostConfig)
 
 	result, err := m.client.ContainerCreate(
 		ctx,

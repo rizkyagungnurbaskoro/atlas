@@ -16,7 +16,7 @@ func TestDeployIdentityLabelsIntegration(t *testing.T) {
 
 	manager := requireDocker(t)
 
-	const imageName = "nginx:stable-alpine"
+	const imageName = atlasProxyImage
 	requireCachedImage(t, manager, imageName)
 
 	name := uniqueName(t, "atlas-identity")

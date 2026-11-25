@@ -58,6 +58,19 @@ Containerized Application
 - [ ] Phase 4 — Health checks and deployment reliability
 - [ ] Phase 5 — CI/CD and observability
 
+## Install
+
+There are no official published binaries yet. Build from source with
+`scripts/build.sh` (reproducible cross-build into `dist/` with
+`SHA256SUMS`) or `go build`. Then follow
+[docs/install.md](docs/install.md) for installing, first run, upgrade
+and uninstall. Check which build you run with:
+
+```bash
+atlas version
+atlas-controller --version
+```
+
 ## Testing
 
 Tests run in three tiers. CI runs the unit tier in `.github/workflows/ci.yml`,
@@ -143,6 +156,7 @@ atlas apps stop <name>              Stop an application
 atlas apps start <name>             Start an application
 atlas apps restart <name>           Restart an application
 atlas apps delete <name> --yes      Delete a stopped application
+atlas version                       Print the Atlas version (also: atlas --version)
 ```
 
 `atlas apps redeploy` exits 0 on success, 1 when it failed and nothing
@@ -162,6 +176,7 @@ Detailed planning and engineering notes are available in the `docs/` directory.
 - [Runtime behavior after restarts](docs/runtime.md) (restart policy, log rotation, upgrade steps; [ADR-0002](docs/adr/0002-reboot-safe-runtime.md))
 - [Proxy reconciliation](docs/reconciliation.md) (desired vs observed routes, `GET /proxy/status`, skipped containers; [ADR-0004](docs/adr/0004-proxy-reconciliation.md))
 - [Application readiness](docs/runtime.md#application-readiness) (`readiness` spec field, statuses and reasons; [ADR-0008](docs/adr/0008-readiness.md))
+- [Installing Atlas](docs/install.md) (build, checksums, install, upgrade, uninstall; [ADR-0010](docs/adr/0010-packaging.md))
 - [Redeploying and rolling back](docs/runtime.md#redeploying-and-rolling-back) (`atlas apps redeploy`, `atlas apps rollback`, success conditions, data rules, recovery; [ADR-0009](docs/adr/0009-redeploy-rollback.md))
 
 *Documentation links will become active as the corresponding files are created.*

@@ -17,6 +17,7 @@ import (
 
 	"github.com/rizkyagungnurbaskoro/atlas/internal/apiauth"
 	"github.com/rizkyagungnurbaskoro/atlas/internal/appaddr"
+	"github.com/rizkyagungnurbaskoro/atlas/internal/buildinfo"
 	"github.com/rizkyagungnurbaskoro/atlas/internal/controladdr"
 	atlasdocker "github.com/rizkyagungnurbaskoro/atlas/internal/docker"
 )
@@ -726,6 +727,15 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 }
 
 func main() {
+	// Before any configuration or Docker access.
+	if handled, err := handleVersionFlag(os.Args[1:], os.Stdout); handled {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Atlas Controller: write version:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	if err := run(); err != nil {
 		log.Printf("Atlas Controller: %v", err)
 		os.Exit(1)
@@ -802,6 +812,8 @@ func logControllerConfig(cfg controllerConfig) {
 // run starts the Controller and blocks until it has shut down. It returns
 // errors instead of exiting so deferred cleanup always runs.
 func run() error {
+	log.Printf("version: %s", buildinfo.String())
+
 	// Load the configuration before touching Docker so a bad token,
 	// listen address or base domain fails fast. The error and log text never include the
 	// token or its length.

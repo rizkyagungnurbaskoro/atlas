@@ -20,7 +20,12 @@ import (
 const deployTimeout = 8 * time.Minute
 
 func deployApp(filePath string) error {
-	return deployAppAt(controllerURL, filePath)
+	baseURL, err := controllerBaseURL()
+	if err != nil {
+		return err
+	}
+
+	return deployAppAt(baseURL, filePath)
 }
 
 func deployAppAt(baseURL, filePath string) error {

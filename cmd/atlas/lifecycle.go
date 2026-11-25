@@ -20,7 +20,12 @@ import (
 const lifecycleTimeout = 3 * time.Minute
 
 func appAction(name, action string) error {
-	return appActionAt(controllerURL, name, action)
+	baseURL, err := controllerBaseURL()
+	if err != nil {
+		return err
+	}
+
+	return appActionAt(baseURL, name, action)
 }
 
 func appActionAt(baseURL, name, action string) error {

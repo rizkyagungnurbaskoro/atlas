@@ -768,7 +768,7 @@ func TestProxyStatusEndpointIsHardened(t *testing.T) {
 func TestServerSharesSyncer(t *testing.T) {
 	f := newFakeReconciler()
 	s := newTestSyncer(f)
-	server := newServer(f, authDisabled(), s)
+	server := newServer(defaultListenAddr(), f, authDisabled(), s)
 
 	rec := httptest.NewRecorder()
 	server.Handler.ServeHTTP(rec, newLocalRequest(http.MethodPost, "/apps/demo/stop", ""))

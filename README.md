@@ -106,10 +106,24 @@ profile.
 
 ## Security
 
-The Controller listens on `127.0.0.1:9000`. It rejects requests with non-local `Host` headers, browser `Origin`/`Sec-Fetch-Site` headers, or non-JSON request bodies to block CSRF and DNS rebinding.
+The Controller listens on loopback only (`127.0.0.1:9000` by default). It rejects requests with non-local `Host` headers, browser `Origin`/`Sec-Fetch-Site` headers, or non-JSON request bodies to block CSRF and DNS rebinding.
 These checks are not authentication.
 
 To require authentication, set the same `ATLAS_API_TOKEN` (32-512 characters, for example `openssl rand -hex 32`) for the Controller and the `atlas` CLI. Every request must then send `Authorization: Bearer <token>`, otherwise the Controller answers `401`. If `ATLAS_API_TOKEN` is unset, authentication is disabled and the Controller logs a warning at startup. See [docs/security.md](docs/security.md) for the threat model and residual risks.
+
+### Configuration
+
+Both the Controller and the CLI read their configuration from environment variables. Leaving them unset keeps the defaults below. A set but invalid value is an error, never a silent fallback ([ADR-0006](docs/adr/0006-configuration.md)).
+
+| Variable | Used by | Default | Notes |
+|---|---|---|---|
+| `ATLAS_API_TOKEN` | Controller, CLI | unset (authentication disabled, warning logged) | 32-512 characters; same value on both sides. Load it from a `0600` file, never commit it |
+| `ATLAS_CONTROLLER_ADDR` | Controller | `127.0.0.1:9000` | Listen address; host must be `127.0.0.1`, `[::1]` or `localhost` |
+| `ATLAS_CONTROLLER_URL` | CLI | `http://127.0.0.1:9000` | `http://host:port` on `127.0.0.1`, `[::1]` or `localhost`; no path, query or credentials |
+| `ATLAS_HOME` | CLI (`atlas init`) | current directory | Holds `.atlas-local/nginx/default.conf`, which `atlas-proxy` bind-mounts; set it to a fixed directory |
+| `DOCKER_HOST` | Controller, CLI (`atlas init`) | Docker's default socket | Standard Docker client setting; an explicit `DOCKER_CONTEXT` takes precedence |
+
+Remote management is not supported over the network; use an SSH tunnel to the loopback-bound Controller (see [Remote management via SSH tunnel](docs/security.md#remote-management-via-ssh-tunnel)). For running the Controller under systemd, see [docs/runtime.md](docs/runtime.md#running-under-systemd).
 
 Apps can only mount named volumes they own (labels `atlas.managed=true` and `atlas.app=<app>`). Volumes from other apps, or created before M2 without these labels, are rejected with `409`. See [docs/volumes.md](docs/volumes.md) for the ownership model and the manual migration steps.
 

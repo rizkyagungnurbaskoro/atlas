@@ -19,8 +19,8 @@ flowchart LR
 
 | Unit | Source | Runtime | Notes |
 |---|---|---|---|
-| `atlas` CLI | `cmd/atlas` | host binary | Talks to the controller at hardcoded `http://127.0.0.1:9000` (`cmd/atlas/main.go:15`); `atlas init` talks to Docker directly |
-| Controller | `cmd/controller` | host process | `127.0.0.1:9000`, no auth |
+| `atlas` CLI | `cmd/atlas` | host binary | Talks to the controller at `ATLAS_CONTROLLER_URL` (loopback `http://host:port` only, default `http://127.0.0.1:9000`; `controllerBaseURL` in `cmd/atlas/main.go`, rules in `internal/controladdr`); `atlas init` talks to Docker directly |
+| Controller | `cmd/controller` | host process | Loopback `ATLAS_CONTROLLER_ADDR` (default `127.0.0.1:9000`; `listenAddr` in `cmd/controller/security.go`); optional `ATLAS_API_TOKEN` |
 | Docker Manager | `internal/docker` | library in both binaries | Only package importing `moby/moby/client` |
 | `atlas-proxy` | `infra/nginx/*.conf` + generated routes | container on `atlas-network`, host `127.0.0.1:8080` | Config bind-mounted read-only, routes written into the container |
 | App containers | `DeploySpec` | containers on `atlas-network` | Labels: `atlas.managed`, `atlas.app`, `atlas.route.hostname`, `atlas.route.port` |

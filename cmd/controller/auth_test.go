@@ -351,7 +351,7 @@ func TestLoadAuthConfig(t *testing.T) {
 func TestAuthServerRequiresToken(t *testing.T) {
 	token := randomTestToken(t)
 	m := &recordingManager{}
-	server := newServer(m, newAuthConfig(token, true), newProxySyncer(context.Background(), m))
+	server := newServer(defaultListenAddr(), m, newAuthConfig(token, true), newProxySyncer(context.Background(), m))
 
 	if server.Addr != "127.0.0.1:9000" {
 		t.Fatalf("server.Addr = %q, want loopback 127.0.0.1:9000", server.Addr)

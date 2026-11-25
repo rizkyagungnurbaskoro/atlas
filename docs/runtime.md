@@ -119,6 +119,53 @@ in a container, `docker stop` waits only 10 seconds by default; use
 during the shutdown terminates the controller immediately, without
 cleanup; use it only when you accept a possible leftover container.
 
+## Running under systemd
+
+Keep the Controller's configuration in an environment file that only the
+service user can read, not in inline `Environment=` lines (they show up
+in `systemctl show`). Never commit this file. See
+[security.md](security.md) for the variables and
+[ADR-0006](adr/0006-configuration.md) for the rules.
+
+```bash
+# Assumes a dedicated "atlas" service user.
+sudo install -d -m 0750 /etc/atlas
+sudo install -m 0600 -o atlas -g atlas /dev/null /etc/atlas/controller.env
+```
+
+`/etc/atlas/controller.env` (mode `0600`):
+
+```ini
+# Loopback only; 127.0.0.1, [::1] or localhost. Omit for 127.0.0.1:9000.
+ATLAS_CONTROLLER_ADDR=127.0.0.1:9000
+# Generate with: openssl rand -hex 32
+ATLAS_API_TOKEN=<64 hex characters>
+```
+
+Unit excerpt:
+
+```ini
+[Service]
+User=atlas
+EnvironmentFile=/etc/atlas/controller.env
+# The binary built from ./cmd/controller (go build -o atlas-controller ./cmd/controller).
+ExecStart=/usr/local/bin/atlas-controller
+TimeoutStopSec=90
+```
+
+`User=atlas` needs access to the Docker socket (for example membership of
+the `docker` group), or the service fails when it connects to Docker.
+That access is equivalent to root on the host; see
+[security.md](security.md).
+
+An invalid value stops the service at startup with
+`configuration error: invalid ATLAS_CONTROLLER_ADDR: …` (or
+`… ATLAS_API_TOKEN …`) in the journal, before Docker is contacted. A
+good start logs
+`configuration: listen=127.0.0.1:9000 (source=ATLAS_CONTROLLER_ADDR) auth=enabled`.
+If you change the port, set `ATLAS_CONTROLLER_URL` to match for the CLI,
+for example `ATLAS_CONTROLLER_URL=http://127.0.0.1:19000`.
+
 ## Troubleshooting
 
 | Symptom | Likely cause | What to do |

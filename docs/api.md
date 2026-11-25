@@ -327,7 +327,7 @@ Errors:
 | `409` | `The container named <name> is not an Atlas-managed version of this application; nothing changed; resolve it manually` |
 | `409` | `The container named <name> has no deploy ID distinct from the previous version; nothing changed; resolve it manually` |
 | `409` | `Both versions exist and the previous one is running; nothing changed; resolve it manually` |
-| `500` | `Internal Server Error` (containers may have changed; the proxy is synced anyway) |
+| `500` | `Internal Server Error` (containers may have changed; if they did, the proxy is synced anyway) |
 
 ### POST /apps/{id}/stop, /start, /restart and DELETE /apps/{id}
 
@@ -368,7 +368,7 @@ event is one JSON object on its own line, flushed as it happens.
 | `stage` | always for events from these endpoints | See the tables below |
 | `message` | always | Human-readable text. Final events use fixed messages (some include the app name); progress messages may contain the app, image or volume name or Docker pull status |
 | `container_id` | `success`; redeploy `error` with `rollback: restored` | Full container ID of the app now running under `<name>` |
-| `previous_container_id` | redeploy `success` | The replaced (now removed) container |
+| `previous_container_id` | redeploy `success` | The replaced container; removed unless the stream reported `Warning: previous version kept; …` |
 | `readiness`, `readiness_reason` | `success`; redeploy `error` with `rollback: restored` | Readiness of that container; the reason is omitted when ready |
 | `rollback` | redeploy `error` after the previous version was taken out of service | `restored` or `failed` |
 

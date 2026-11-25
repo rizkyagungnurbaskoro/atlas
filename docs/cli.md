@@ -212,6 +212,13 @@ URL:          http://hello.localhost:8080
 | Failed, previous version not restored | `Error: redeploy failed and the previous version was not restored: …` | `2` |
 | Stream ended without a result | `Error: redeploy stream ended without a final result; check: atlas apps list; if <name>_previous exists, run: atlas apps rollback <name> --yes` | `2` |
 
+A proxy sync that fails after the commit or the rollback is printed as
+`[PROXY] Proxy sync failed; it will be retried automatically` before the
+result; it does not change the outcome or the exit code. If the old
+version kept after the commit could not be removed, the stream prints
+`[REDEPLOY] Warning: previous version kept; remove it with: atlas apps delete <name>_previous --yes`
+and the redeploy still succeeds.
+
 Against a Controller without redeploy support it prints
 `controller does not support redeploy; upgrade it`.
 
@@ -232,7 +239,10 @@ Removed:      7b1e04…
 Readiness:    ready
 ```
 
-`Removed:` is printed only when a container was removed. Without a
+`Removed:` is printed only when a container was removed. The CLI does
+not print the Controller's `proxy_sync` result for `rollback`, `stop`,
+`start`, `restart` or `delete`; check it with `GET /proxy/status`
+([api.md](api.md#get-proxystatus)). Without a
 previous version it fails with
 `Error: rollback failed (HTTP 404): {"error":"No previous version to roll back to"}`.
 To return to an older release after a successful redeploy, redeploy the

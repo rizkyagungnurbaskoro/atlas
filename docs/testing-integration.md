@@ -38,7 +38,9 @@ Two layers enforce the contract:
   4. Refuses a daemon that already has `atlas-proxy`, `atlas-network`,
      or any `atlas.managed`/`atlas.proxy` resource.
   5. Snapshots container, network, and volume IDs.
-  6. Pulls `nginx:stable-alpine`, retrying up to 3 times.
+  6. Pulls the pinned proxy image (`IMAGE`, equal to `atlasProxyImage`,
+     `nginx:1.30-alpine@sha256:…`) and the hardening compatibility image
+     `redis:7.4-alpine` (`COMPAT_IMAGE`), retrying each up to 3 times.
   7. Proves that the daemon can bind-mount host paths under the run
      directory.
   8. Runs `atlas init` for the shared tier.
@@ -153,11 +155,13 @@ existing proxy and succeeds.
    `ATLAS_API_TOKEN` (`openssl rand -hex 32`, masked in GitHub Actions,
    never printed; curl reads it from a 0600 header file). Readiness is
    polled with `atlas apps list` for up to 60s.
-4. `atlas apps deploy` of `nginx:stable-alpine` with a named volume and
+4. `atlas apps deploy` of the pinned `nginx:1.30-alpine@sha256:…` image
+   with a named volume and
    readiness path `/`: `Readiness:    ready`, the `URL:` line, `200`
    through the proxy with `Host: <app>.localhost`, the app in `apps
    list`, and `State`/`Running`/`Restarts` in `apps inspect` (`Health`
-   only if the image defines a health check).
+   only if the image defines a health check). PID 1 of the app must
+   show `NoNewPrivs: 1` in `/proc/1/status` (runtime hardening).
 5. `stop` gives `404`: a stopped container is not discovered, so the
    next proxy sync drops its server block and the default server
    answers (a `502` is only possible before that sync, and the test

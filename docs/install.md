@@ -16,9 +16,13 @@ Atlas has two binaries:
 ## Prerequisites
 
 - Linux or macOS on amd64 or arm64.
-- Docker Engine running on the same host. The user who runs
-  `atlas init` and the Controller needs access to the Docker socket.
-  That access is equivalent to root ([security.md](security.md)).
+- Docker Engine **28.0 or newer** running on the same host (CI verifies
+  Docker Engine 28.0.4). The user who runs `atlas init` and the
+  Controller needs access to the Docker socket. That access is
+  equivalent to root ([security.md](security.md)).
+- Network access to Docker Hub for the first `atlas init`, which pulls
+  the pinned proxy image
+  `nginx:1.30-alpine@sha256:8eb2b5540eae779603cc3db84b3986a15ecb5308b54303146eee9837c137b51a`.
 - For source builds: Go at the version in `go.mod` (`go 1.27.3`) or
   newer, and Git. No C toolchain is needed (`CGO_ENABLED=0`).
 
@@ -99,12 +103,19 @@ and `atlas-controller -version` do the same.
 
 ## First run
 
-1. Pick a fixed directory for `ATLAS_HOME`. `atlas init` writes the
-   proxy configuration to `$ATLAS_HOME/.atlas-local/nginx/default.conf`,
+1. Create the `atlas` service user (a system account in the `docker`
+   group, which is root-equivalent) as shown in
+   [Running under systemd](runtime.md#running-under-systemd), and pick a
+   fixed directory for `ATLAS_HOME`. `atlas init` writes the
+   proxy configuration to `$ATLAS_HOME/.atlas-local/nginx/default.conf`
+   (mode `0644`: the hardened proxy reads it without `DAC_OVERRIDE`),
    and `atlas-proxy` bind-mounts that file. Running init from another
    directory without `ATLAS_HOME` would use a different file.
 
    ```bash
+   sudo useradd --system --user-group --home-dir /var/lib/atlas --no-create-home \
+     --shell /usr/sbin/nologin atlas
+   sudo usermod -aG docker atlas
    sudo install -d -m 0750 -o atlas -g atlas /var/lib/atlas
    ```
 
@@ -155,7 +166,13 @@ Configuration variables are listed in the README under
 4. Run `sudo -u atlas env ATLAS_HOME=/var/lib/atlas /usr/local/bin/atlas init`
    again. On an existing
    installation it validates `atlas-proxy` and updates its restart
-   policy in place, without recreating it. See
+   policy in place, without recreating it. A proxy created before M12
+   still validates, and init prints a `Warning:` line that it lacks
+   runtime hardening and uses the legacy `nginx:stable-alpine` image;
+   adopting both means
+   [recreating the proxy](runtime.md#recreating-the-proxy) (owner
+   approval needed). Apps adopt the hardening on their next deploy or
+   redeploy. See
    [Upgrading an existing installation](runtime.md#upgrading-an-existing-installation)
    for what changes and what stays unchanged on older installations.
 5. Start the Controller again and check that the `version:` line in its

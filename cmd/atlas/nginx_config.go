@@ -63,6 +63,16 @@ func ensureNginxConfig() (string, error) {
 	}
 	defer file.Close()
 
+	// Defeat a restrictive umask: the hardened proxy has no
+	// DAC_OVERRIDE and reads this bind-mounted file as "other". It
+	// holds no secrets.
+	if err := file.Chmod(0644); err != nil {
+		return "", fmt.Errorf(
+			"set Nginx configuration permissions: %w",
+			err,
+		)
+	}
+
 	if _, err := file.WriteString(defaultNginxConfig); err != nil {
 		return "", fmt.Errorf(
 			"write Nginx configuration: %w",

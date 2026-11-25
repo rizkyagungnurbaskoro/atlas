@@ -146,3 +146,53 @@ or volumes depend on it.
    `cmd/controller`, and existing local builds are named `controller`).
 5. **`GET /version` endpoint:** possible additive follow-up, so the CLI
    can show the Controller's version.
+
+## Amendment (M12, 2026-11): pinned proxy image
+
+Context: `atlas-proxy` used the floating tag `nginx:stable-alpine`, so
+two installs (or one install before and after a pull) could run
+different Nginx and busybox builds, and an upstream change could alter
+the readiness probe (`nc`, ADR-0008) or Nginx behaviour without any
+Atlas change.
+
+Decision:
+
+- `atlasProxyImage` (`internal/docker/proxy_validate.go`) is
+  `nginx:1.30-alpine@sha256:8eb2b5540eae779603cc3db84b3986a15ecb5308b54303146eee9837c137b51a`:
+  the tag documents the version, the multi-arch index digest decides
+  what is pulled and run (Docker ignores the tag when a digest is
+  present). As of 2026-11-23 both `nginx:stable-alpine` and
+  `nginx:1.30-alpine` pointed to this digest on Docker Hub. Image
+  inspection and pulls by this reference use the digest, so the cache
+  lookup in `ensureImage` works unchanged.
+- **Legacy acceptance.** Validation also accepts an existing proxy
+  created with an image in `legacyAtlasProxyImages` (today only
+  `nginx:stable-alpine`), so an
+  upgrade never breaks a running proxy. `atlas init` prints a warning;
+  adopting the pin means recreating the proxy
+  ([runtime.md](../runtime.md#recreating-the-proxy)). Any other image is
+  still refused.
+- `scripts/integration-test.sh` and `scripts/e2e-test.sh` use the same
+  string (`IMAGE`); `TestProxyImagePinMatchesScripts` fails when they
+  differ or when the constant is not `nginx:<version>-alpine@sha256:<64 hex>`.
+  The integration workflow records `nginx -v` of the pinned image.
+
+Update procedure:
+
+1. Pick the new tag and read its multi-arch index digest from the
+   registry (for example `docker buildx imagetools inspect nginx:<tag>`;
+   use the index digest, not a per-platform manifest digest).
+2. In **one** pull request, change the tag and digest together in
+   `atlasProxyImage` and in both scripts (and the version mentioned in
+   this amendment and in `docs/runtime.md`).
+3. Merge only after the CI `integration` workflow (isolated + shared
+   tiers, including the hardening and readiness tests) and the
+   end-to-end test pass with the new digest.
+4. Append the previous pin to `legacyAtlasProxyImages`, so existing
+   proxies keep validating (with the `atlas init` warning) until their
+   operators recreate them. Recreating is a documented manual step that
+   needs owner approval; Atlas never does it automatically.
+
+Consequences: reproducible proxy behaviour and reviewable image updates;
+security fixes in Nginx/Alpine now require a deliberate pin bump instead
+of arriving with the next pull.

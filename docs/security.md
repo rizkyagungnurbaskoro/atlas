@@ -300,3 +300,44 @@ See [runtime.md](runtime.md#application-reachability).
 - **Any port is accepted** in the `Host` header. Anything that forwards
   traffic to the Controller's port while keeping a `localhost`/`127.0.0.1`
   Host is trusted the same as a direct local client.
+
+## Container runtime hardening
+
+Atlas applies a fixed runtime policy to every container it creates
+(details and compatibility notes in
+[runtime.md](runtime.md#container-runtime-hardening)):
+
+| | Application containers (deploy and redeploy) | `atlas-proxy` (newly created) |
+|---|---|---|
+| Capabilities | drop `ALL`, add `CHOWN DAC_OVERRIDE FOWNER FSETID KILL NET_BIND_SERVICE SETGID SETUID` | drop `ALL`, add `CHOWN SETGID SETUID NET_BIND_SERVICE KILL` |
+| `no-new-privileges` | yes | yes |
+| Task limit (`pids-limit`) | 1024 | 512 |
+| Memory / swap | spec `memory_mb`, no swap beyond it | 256 MiB, no swap |
+| Privileged, host network, Docker socket | never | never |
+
+Compared with Docker's defaults, this removes `NET_RAW` (raw sockets,
+ARP/ICMP spoofing on the shared bridge), `MKNOD`, `SYS_CHROOT`,
+`SETFCAP`, `SETPCAP` and `AUDIT_WRITE`, and stops setuid/setgid binaries
+and file capabilities from raising privileges. There is no per-app
+opt-out in the MVP.
+
+Existing containers are never changed in place: apps adopt the policy
+on their next deploy or redeploy, and an existing `atlas-proxy` keeps
+its settings (and still validates) until it is recreated; `atlas init`
+warns about it.
+
+Residual risks:
+
+- **No isolation between apps.** All apps share the `atlas-network`
+  bridge and can reach each other on any port. Do not co-host mutually
+  untrusted apps.
+- **Cloud metadata egress.** Containers can reach the host's network,
+  including cloud instance metadata (`169.254.169.254`) unless you block
+  it, for example with a `DOCKER-USER` rule (see
+  [runtime.md](runtime.md#residual-risks)).
+- **No disk quotas.** Writable layers, named volumes and logs beyond the
+  rotation limit share the host's disk.
+- **Root inside the container.** Images that run as root still do so
+  (without the dropped capabilities); user namespaces are not enabled.
+- **Docker socket access is root-equivalent.** The controller's service
+  user is in the `docker` group; protect that account accordingly.

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/moby/moby/api/types/container"
@@ -15,9 +16,40 @@ import (
 )
 
 const (
-	atlasProxyImage       = "nginx:stable-alpine"
+	// atlasProxyImage is the image of newly created proxies, pinned by
+	// tag and multi-arch index digest. The tag documents the version;
+	// the digest decides what runs. Bump both together in one change
+	// and let the CI integration and e2e workflows pass
+	// (docs/adr/0010-packaging.md, Amendment). scripts/integration-test.sh
+	// and scripts/e2e-test.sh must use the same string
+	// (TestProxyImagePinMatchesScripts).
+	atlasProxyImage = "nginx:1.30-alpine@sha256:8eb2b5540eae779603cc3db84b3986a15ecb5308b54303146eee9837c137b51a"
+
+	// legacyAtlasProxyImage is the unpinned image proxies were created
+	// with before the pin.
+	legacyAtlasProxyImage = "nginx:stable-alpine"
+
 	atlasProxyConfigMount = "/etc/nginx/conf.d/default.conf"
 )
+
+// legacyAtlasProxyImages are images earlier Atlas versions created the
+// production proxy with. Such a proxy still validates (init warns), so
+// upgrading Atlas never breaks a running proxy. A pin bump appends the
+// previous atlasProxyImage here.
+var legacyAtlasProxyImages = []string{legacyAtlasProxyImage}
+
+// isLegacyProxyImage reports whether image is in legacyAtlasProxyImages.
+func isLegacyProxyImage(image string) bool {
+	return slices.Contains(legacyAtlasProxyImages, image)
+}
+
+// proxyImageAccepted reports whether an existing proxy's image got
+// satisfies the expected image want: an exact match, or a legacy image
+// when the production pin is expected.
+func proxyImageAccepted(got, want string) bool {
+	return got == want ||
+		(want == atlasProxyImage && isLegacyProxyImage(got))
+}
 
 // ValidateAtlasProxy verifies that an existing proxy
 // matches Atlas's expected infrastructure configuration.
@@ -92,7 +124,9 @@ func (m *Manager) validateProxyWithOptions(
 		)
 	}
 
-	if proxy.Config.Image != opts.Image {
+	// Runtime hardening is deliberately not checked here: a proxy
+	// created before it remains valid (InspectAtlasProxy warns).
+	if !proxyImageAccepted(proxy.Config.Image, opts.Image) {
 		return fmt.Errorf(
 			"proxy image mismatch: expected %q, got %q",
 			opts.Image,

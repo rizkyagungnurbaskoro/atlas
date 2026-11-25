@@ -71,6 +71,13 @@ func writeAtlasHomeNotice(w io.Writer) {
 		"Set ATLAS_HOME to a fixed directory so later runs of atlas init use the same proxy configuration.\n", home)
 }
 
+// writeProxyWarnings prints each proxy upgrade warning on its own line.
+func writeProxyWarnings(w io.Writer, warnings []string) {
+	for _, warning := range warnings {
+		fmt.Fprintf(w, "Warning: %s\n", warning)
+	}
+}
+
 // initializeInfrastructure orchestrates Atlas initialization.
 // Dependencies are injected to allow isolated testing.
 func initializeInfrastructure(
@@ -109,6 +116,11 @@ func initializeInfrastructure(
 
 	fmt.Println("✓ Atlas proxy configuration is valid")
 	fmt.Println("✓ Atlas proxy is running")
+
+	// Upgrade notices for a proxy created by an older Atlas (legacy
+	// image, no runtime hardening). They never fail init: the proxy is
+	// valid and is never recreated automatically.
+	writeProxyWarnings(os.Stderr, status.Warnings)
 
 	// Upgrade proxies created before restart policies were applied.
 	// Runs after StartAtlasProxy validated the container, so only a

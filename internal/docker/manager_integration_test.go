@@ -18,7 +18,7 @@ func TestDeployCanceledAfterCreateIntegration(t *testing.T) {
 
 	manager := requireDocker(t)
 
-	const imageName = "nginx:stable-alpine"
+	const imageName = atlasProxyImage
 
 	// Require the image to be cached to avoid downloading.
 	requireCachedImage(t, manager, imageName)
@@ -125,7 +125,7 @@ func TestDeployEnvironmentVariablesIntegration(t *testing.T) {
 	)
 	defer cancel()
 
-	const imageName = "nginx:stable-alpine"
+	const imageName = atlasProxyImage
 
 	// Require a cached image for predictable testing.
 	requireCachedImage(t, manager, imageName)
@@ -232,11 +232,11 @@ func TestVolumePersistsAcrossRecreationIntegration(t *testing.T) {
 	})
 
 	// Require an image already available locally.
-	requireCachedImage(t, manager, "nginx:stable-alpine")
+	requireCachedImage(t, manager, atlasProxyImage)
 
 	spec := DeploySpec{
 		Name:          appName,
-		Image:         "nginx:stable-alpine",
+		Image:         atlasProxyImage,
 		HostPort:      freeHostPort(t),
 		ContainerPort: 80,
 		MemoryMB:      256,

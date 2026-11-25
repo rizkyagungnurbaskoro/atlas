@@ -18,7 +18,7 @@ import (
 
 const integrationBaseDomain = "atlas-it.test"
 
-// deployBaseDomainApp deploys a cached nginx:stable-alpine app under a
+// deployBaseDomainApp deploys a cached pinned nginx alpine (atlasProxyImage) app under a
 // unique generated name through manager and registers removal of the
 // created container by its ID.
 func deployBaseDomainApp(ctx context.Context, t *testing.T, manager *Manager, base string) (name, id string) {

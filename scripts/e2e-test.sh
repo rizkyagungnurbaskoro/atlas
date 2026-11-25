@@ -679,6 +679,11 @@ fi
 nnp=$(app_exec "$ID1" grep '^NoNewPrivs:' /proc/1/status 2>&1) || fail "cannot read /proc/1/status in $APP: $nnp"
 printf '%s\n' "$nnp" | grep -Eq '^NoNewPrivs:[[:space:]]+1$' || fail "$APP PID 1 has '$nnp', want NoNewPrivs: 1"
 log "app PID 1 runs with NoNewPrivs: 1"
+# atlas apps logs: the 200s above were served by nginx, which writes an
+# access-log line per request to stdout (the container log).
+run_cli logs1 30 apps logs "$APP" || fail "atlas apps logs failed"
+expect_line logs1 '"GET / HTTP/1\.[01]" 200 '
+log "atlas apps logs shows the app's access log"
 
 # ---- 5. Lifecycle -------------------------------------------------------------
 CURRENT_STEP='stop'

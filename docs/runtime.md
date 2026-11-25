@@ -62,6 +62,100 @@ of this:
   a runtime `502`, not a configuration error. App names, hostnames, and
   ports are still validated before Atlas writes any configuration.
 
+## Application reachability
+
+Each app is served by `atlas-proxy` at `http://<name>.<base domain>`, on
+the host address the proxy publishes. Both parts are configurable since
+M6 ([ADR-0007](adr/0007-app-reachability.md)); leaving the variables
+unset keeps `http://<name>.localhost:8080`. The rules are in
+`internal/appaddr`.
+
+| Variable | Used by | Default | Accepted values |
+|---|---|---|---|
+| `ATLAS_BASE_DOMAIN` | Controller (labels and routing), CLI (printed URL) | `localhost` | Lowercase DNS labels (`a-z`, `0-9`, `-`) separated by single dots, each 1-63 characters without a leading or trailing hyphen, at most 212 characters; not an IP address; not under `.invalid` |
+| `ATLAS_PROXY_ADDR` | CLI (`atlas init`, printed URL) | `127.0.0.1:8080` | `host:port` with host exactly `127.0.0.1`, `[::1]` or `localhost` (normalized to `127.0.0.1`) and port `1`-`65535` |
+
+- **Same value everywhere.** Set `ATLAS_BASE_DOMAIN` identically for the
+  controller and the CLI, and `ATLAS_PROXY_ADDR` identically for
+  `atlas init` and `atlas apps deploy`. The controller does not read
+  `ATLAS_PROXY_ADDR`.
+- **Fail closed.** A set but invalid value, including an empty one, is an
+  error; nothing falls back to the default and values are not trimmed.
+  The controller exits with `configuration error: invalid
+  ATLAS_BASE_DOMAIN: …` before contacting Docker; `atlas init` fails
+  before contacting Docker; `atlas apps deploy` sends no request.
+- **Loopback only.** Serving applications on other interfaces is not
+  supported in this release; `0.0.0.0`, LAN and public addresses are
+  refused.
+- **No TLS, no DNS.** Atlas serves plain HTTP and never creates DNS
+  records or edits hosts files. `*.localhost` resolves to loopback in
+  most browsers and resolvers. For another base, point the names at the
+  proxy address yourself, for example in `/etc/hosts`
+  (`127.0.0.1 demo.apps.home.arpa`, or `::1 demo.apps.home.arpa` if the
+  proxy is published on `[::1]`) or a local DNS server. Prefer
+  `localhost`, a `.test` domain or a `home.arpa` subdomain. Do not use
+  `.local`: it is reserved for mDNS and resolves unpredictably.
+- **Ports below 1024.** `ATLAS_PROXY_ADDR=127.0.0.1:80` gives URLs
+  without a port, but the Docker daemon must be allowed to bind
+  privileged ports (rootless Docker usually is not).
+
+A successful deploy prints where the app is reached:
+
+```
+Container ID: 3f2a…
+URL:          http://demo.localhost:8080
+```
+
+The port is omitted when it is `80`. The CLI builds this line from its
+own environment; it does not ask the controller.
+
+### Changing the base domain
+
+1. Set `ATLAS_BASE_DOMAIN` for the controller and restart it. The
+   startup log shows
+   `configuration: base_domain=<base> (source=ATLAS_BASE_DOMAIN)`.
+2. Set the same value for the CLI.
+3. Redeploy each app (`atlas apps delete <app> --yes`, then
+   `atlas apps deploy --file <path>`). Until then, apps deployed under the
+   old base are skipped as `hostname mismatch` (see
+   [reconciliation.md](reconciliation.md#skipped-containers)) and their
+   old and new hostnames return `404`; Docker cannot change labels on an
+   existing container. Named volumes survive a redeploy.
+
+To undo, restore the previous value and restart the controller: the next
+reconcile (within about 30 seconds) routes the old apps again.
+
+### Changing the proxy address
+
+`atlas init` never recreates an existing `atlas-proxy`. If the proxy
+publishes a different address than `ATLAS_PROXY_ADDR`, init stops with
+`proxy port binding mismatch: expected <want>, got <have>; …` and changes
+nothing. To move the proxy (this removes it, so it needs owner
+approval):
+
+1. Verify that the container is the Atlas proxy. The output must be the
+   container ID followed by `true`; if it is not, stop and do not remove
+   the container:
+
+   ```bash
+   docker inspect atlas-proxy --format '{{.Id}} {{index .Config.Labels "atlas.proxy"}}'
+   ```
+
+   Note the container ID it prints; step 3 removes that exact container.
+
+2. Set the new address, for example `export ATLAS_PROXY_ADDR=127.0.0.1:18080`.
+3. Remove only that proxy, by the ID from step 1: `docker rm -f <id>`. Apps, volumes and
+   `atlas-network` are not affected; apps are unreachable until step 4
+   completes.
+4. Run `atlas init` with the same `ATLAS_HOME` as before. It creates the
+   proxy on the new address and checks readiness there.
+5. With the controller running, routes return within about 30 seconds
+   (the next reconcile rewrites the routes file).
+
+Use the same `ATLAS_PROXY_ADDR` for later `atlas init` and
+`atlas apps deploy` runs. To go back, repeat the procedure with the old
+address (or with the variable unset for `127.0.0.1:8080`).
+
 ## Upgrading an existing installation
 
 1. Update Atlas and run `atlas init` again. If `atlas-proxy` already
@@ -175,6 +269,9 @@ for example `ATLAS_CONTROLLER_URL=http://127.0.0.1:19000`.
 | `404` for an app hostname | Proxy routes are older than the app, or the app was skipped | Check `GET /proxy/status` (see [reconciliation.md](reconciliation.md)); routes reconcile within about 30s |
 | Proxy not running after reboot | Docker not started at boot, or a pre-upgrade proxy with the old policy and static upstreams | Start Docker; run `atlas init`; check `docker logs atlas-proxy` for `host not found in upstream` (old config): start the missing app so the proxy can start (a sync cannot run while the proxy is down) |
 | App keeps restarting | The app's process exits | `atlas apps logs <app>`; stop it with `atlas apps stop <app>` to stop the loop |
+| `atlas init`: `proxy port binding mismatch: expected …, got …` | `ATLAS_PROXY_ADDR` differs from the existing proxy's binding | Unset it or set it to the "got" address, or follow [Changing the proxy address](#changing-the-proxy-address) |
+| `atlas init`: `not labeled atlas.proxy=true` | A container named `atlas-proxy` that Atlas did not create | Rename or remove that container yourself after checking what it is; Atlas never touches it |
+| `404` for every app after changing `ATLAS_BASE_DOMAIN` | Apps carry the old hostname label | Redeploy them, or restore the old value (see [Changing the base domain](#changing-the-base-domain)) |
 
 After a daemon restart, the controller reconciles proxy routes on its
 own: at startup and then every 30 seconds (see

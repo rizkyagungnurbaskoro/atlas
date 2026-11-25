@@ -10,7 +10,7 @@ Re-check with:
 ```mermaid
 flowchart LR
   dev[Developer / operator] -->|atlas CLI| atlas[Atlas PaaS]
-  user[End-user browser] -->|http://name.localhost:8080| atlas
+  user[End-user browser] -->|"http://name.<ATLAS_BASE_DOMAIN> on ATLAS_PROXY_ADDR (default name.localhost:8080)"| atlas
   atlas -->|Docker Engine API via DOCKER_CONTEXT / DOCKER_HOST| engine[(Docker Engine)]
   engine -->|pull| registry[(Image registry)]
 ```
@@ -22,8 +22,8 @@ flowchart LR
 | `atlas` CLI | `cmd/atlas` | host binary | Talks to the controller at `ATLAS_CONTROLLER_URL` (loopback `http://host:port` only, default `http://127.0.0.1:9000`; `controllerBaseURL` in `cmd/atlas/main.go`, rules in `internal/controladdr`); `atlas init` talks to Docker directly |
 | Controller | `cmd/controller` | host process | Loopback `ATLAS_CONTROLLER_ADDR` (default `127.0.0.1:9000`; `listenAddr` in `cmd/controller/security.go`); optional `ATLAS_API_TOKEN` |
 | Docker Manager | `internal/docker` | library in both binaries | Only package importing `moby/moby/client` |
-| `atlas-proxy` | `infra/nginx/*.conf` + generated routes | container on `atlas-network`, host `127.0.0.1:8080` | Config bind-mounted read-only, routes written into the container |
-| App containers | `DeploySpec` | containers on `atlas-network` | Labels: `atlas.managed`, `atlas.app`, `atlas.route.hostname`, `atlas.route.port` |
+| `atlas-proxy` | `infra/nginx/*.conf` + generated routes | container on `atlas-network`, loopback host address from `ATLAS_PROXY_ADDR` at `atlas init` (default `127.0.0.1:8080`; rules in `internal/appaddr`, ADR-0007) | Config bind-mounted read-only, routes written into the container; routes only `<name>.<ATLAS_BASE_DOMAIN>` (default `localhost`) |
+| App containers | `DeploySpec` | containers on `atlas-network` | Labels: `atlas.managed`, `atlas.app`, `atlas.route.hostname` (`<name>.<base domain>`), `atlas.route.port` |
 | Diagnostics | `cmd/dockercheck`, `cmd/proxycheck` | dev tools | Not part of runtime contract |
 
 ## Level 3 — Components

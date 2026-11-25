@@ -73,7 +73,7 @@ apps are not affected. The reason is one of:
 | `incomplete route labels` | Only one of the two route labels is set | Redeploy the app with Atlas |
 | `invalid route port` | Port is not a number from 1 to 65535 | Fix the port in the spec and redeploy |
 | `invalid app name` | Container name is not a valid Atlas name | Redeploy under a valid name |
-| `hostname mismatch` | Hostname label is not `<name>.localhost` | Redeploy with Atlas; do not edit labels by hand |
+| `hostname mismatch` | Hostname label is not `<name>.<configured base domain>` (`ATLAS_BASE_DOMAIN`, default `localhost`), for example after the base domain changed | Redeploy with Atlas, or restore the previous base domain; do not edit labels by hand |
 | `duplicate hostname` | Two or more containers claim the same hostname; all of them are skipped | Remove the extra containers |
 
 `skipped_routes` identifies the container by its short ID. Use

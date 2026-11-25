@@ -9,6 +9,7 @@ import (
 
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/client"
+	"github.com/rizkyagungnurbaskoro/atlas/internal/appaddr"
 )
 
 // Container label schema v1 for application containers created by
@@ -45,14 +46,15 @@ func newDeployID() (string, error) {
 }
 
 // appContainerLabels returns the schema v1 labels for an application
-// container. A fresh map is returned on every call.
-func appContainerLabels(spec DeploySpec, deployID string) map[string]string {
+// container routed under baseDomain. A fresh map is returned on every
+// call.
+func appContainerLabels(spec DeploySpec, deployID, baseDomain string) map[string]string {
 	return map[string]string{
 		labelManaged:       "true",
 		labelSchema:        appLabelSchemaVersion,
 		labelApp:           spec.Name,
 		labelDeployID:      deployID,
-		labelRouteHostname: spec.Name + ".localhost",
+		labelRouteHostname: appaddr.Hostname(spec.Name, baseDomain),
 		labelRoutePort:     fmt.Sprintf("%d", spec.ContainerPort),
 	}
 }

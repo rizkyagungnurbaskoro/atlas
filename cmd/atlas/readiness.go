@@ -4,15 +4,29 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"time"
+
+	"github.com/rizkyagungnurbaskoro/atlas/internal/appaddr"
 )
 
-const atlasProxyURL = "http://127.0.0.1:8080/"
+// readinessHost is the Host header of readiness probes. It can never be
+// an application hostname: app names cannot contain an underscore, and
+// the .invalid domain is rejected as a base domain, so the request must
+// reach the default 404 server.
+const readinessHost = "atlas_readiness_check.invalid"
 
-// waitForProxyReady verifies that the production Atlas proxy
-// responds with HTTP 404 for an unknown hostname.
+// proxyReadinessURL returns the readiness probe URL for a proxy
+// published on addr, for example http://127.0.0.1:8080/ or
+// http://[::1]:18080/.
+func proxyReadinessURL(addr netip.AddrPort) string {
+	return "http://" + addr.String() + "/"
+}
+
+// waitForProxyReady verifies that the production Atlas proxy on the
+// default address responds with HTTP 404 for an unknown hostname.
 func waitForProxyReady(ctx context.Context) error {
-	return waitForProxyReadyAt(ctx, atlasProxyURL)
+	return waitForProxyReadyAt(ctx, proxyReadinessURL(netip.MustParseAddrPort(appaddr.DefaultProxyAddr)))
 }
 
 // waitForProxyReadyAt checks HTTP readiness at a supplied URL.
@@ -48,7 +62,7 @@ func waitForProxyReadyAt(
 			)
 		}
 
-		req.Host = "atlas-readiness-check.invalid"
+		req.Host = readinessHost
 
 		resp, err := httpClient.Do(req)
 		if err == nil {

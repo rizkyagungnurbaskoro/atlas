@@ -89,7 +89,7 @@ func (m *Manager) ReconcileProxyConfig(ctx context.Context) (ProxyReconcileResul
 	}
 
 	// The generator re-validates every route (defense in depth).
-	config, err := GenerateNginxAppServers(routes)
+	config, err := generateNginxAppServers(routes, m.baseDomain())
 	if err != nil {
 		return result, fmt.Errorf("generate proxy config: %w", err)
 	}

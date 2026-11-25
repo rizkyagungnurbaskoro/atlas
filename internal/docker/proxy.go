@@ -10,6 +10,7 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
+	"github.com/rizkyagungnurbaskoro/atlas/internal/appaddr"
 )
 
 // ProxyRoute describes an application exposed through the proxy.
@@ -68,7 +69,7 @@ func (m *Manager) discoverProxyRoutes(
 		return nil, nil, fmt.Errorf("list containers for proxy: %w", err)
 	}
 
-	routes, skipped := selectProxyRoutes(result.Items)
+	routes, skipped := selectProxyRoutes(result.Items, m.baseDomain())
 	return routes, skipped, nil
 }
 
@@ -80,12 +81,12 @@ func shortContainerID(id string) string {
 	return id
 }
 
-// selectProxyRoutes applies the routing rules to listed containers.
-// It is pure and deterministic: routes are sorted by hostname and
-// skipped entries by short container ID. Every container that shares a
+// selectProxyRoutes applies the routing rules to listed containers for
+// the base domain baseDomain. It is pure and deterministic: routes are
+// sorted by hostname and skipped entries by short container ID. Every container that shares a
 // hostname with another valid container is skipped, so no container
 // wins a collision by list order.
-func selectProxyRoutes(items []container.Summary) ([]ProxyRoute, []SkippedRoute) {
+func selectProxyRoutes(items []container.Summary, baseDomain string) ([]ProxyRoute, []SkippedRoute) {
 	var (
 		valid   []ProxyRoute
 		validID []string
@@ -121,7 +122,7 @@ func selectProxyRoutes(items []container.Summary) ([]ProxyRoute, []SkippedRoute)
 		}
 
 		id := shortContainerID(item.ID)
-		route, reason := proxyRouteFromLabels(name, item.Labels)
+		route, reason := proxyRouteFromLabels(name, item.Labels, baseDomain)
 		if reason != "" {
 			skipped = append(skipped, SkippedRoute{Container: id, Reason: reason})
 			continue
@@ -159,10 +160,13 @@ func selectProxyRoutes(items []container.Summary) ([]ProxyRoute, []SkippedRoute)
 }
 
 // proxyRouteFromLabels validates routing metadata before it can reach
-// Nginx. It returns a skip reason, or "" when the route is valid.
+// Nginx. The hostname label must be exactly <name>.<baseDomain>, so a
+// label can never widen routing beyond the configured base domain. It
+// returns a skip reason, or "" when the route is valid.
 func proxyRouteFromLabels(
 	name string,
 	labels map[string]string,
+	baseDomain string,
 ) (ProxyRoute, string) {
 	hostname, hasHostname := labels[labelRouteHostname]
 	portText, hasPort := labels[labelRoutePort]
@@ -175,7 +179,7 @@ func proxyRouteFromLabels(
 		return ProxyRoute{}, skipInvalidName
 	}
 
-	if hostname != name+".localhost" {
+	if hostname != appaddr.Hostname(name, baseDomain) {
 		return ProxyRoute{}, skipHostnameMismatch
 	}
 
@@ -191,9 +195,21 @@ func proxyRouteFromLabels(
 	}, ""
 }
 
-// GenerateNginxConfig builds an Nginx configuration from Atlas routes.
-// It does not modify the running proxy.
+// GenerateNginxAppServers builds the Nginx server blocks for Atlas
+// routes under the default base domain. It does not modify the running
+// proxy.
 func GenerateNginxAppServers(routes []ProxyRoute) (string, error) {
+	return generateNginxAppServers(routes, appaddr.DefaultBaseDomain)
+}
+
+// generateNginxAppServers builds the Nginx server blocks for routes
+// under baseDomain. Every route is re-validated (defense in depth): its
+// hostname must be exactly <name>.<baseDomain>.
+func generateNginxAppServers(routes []ProxyRoute, baseDomain string) (string, error) {
+	if !appaddr.ValidBaseDomain(baseDomain) {
+		return "", fmt.Errorf("invalid proxy base domain")
+	}
+
 	// Sort a copy to avoid modifying the caller's routes.
 	ordered := append([]ProxyRoute(nil), routes...)
 
@@ -208,7 +224,7 @@ func GenerateNginxAppServers(routes []ProxyRoute) (string, error) {
 	for _, route := range ordered {
 		// Validate before inserting values into Nginx config.
 		if !proxyAppNamePattern.MatchString(route.Name) ||
-			route.Hostname != route.Name+".localhost" ||
+			route.Hostname != appaddr.Hostname(route.Name, baseDomain) ||
 			route.ContainerPort == 0 {
 			return "", fmt.Errorf(
 				"invalid proxy route for %q",
@@ -269,7 +285,7 @@ func (m *Manager) BuildProxyConfig(ctx context.Context) (string, error) {
 	}
 
 	// Step 2: Generate Nginx configuration.
-	config, err := GenerateNginxConfig(routes)
+	config, err := generateNginxConfig(routes, m.baseDomain())
 	if err != nil {
 		return "", fmt.Errorf(
 			"generate Nginx configuration: %w",
@@ -280,10 +296,16 @@ func (m *Manager) BuildProxyConfig(ctx context.Context) (string, error) {
 	return config, nil
 }
 
-// GenerateNginxConfig generates a complete Nginx configuration,
-// including the fallback 404 server.
+// GenerateNginxConfig generates a complete Nginx configuration under the
+// default base domain, including the fallback 404 server.
 func GenerateNginxConfig(routes []ProxyRoute) (string, error) {
-	appServers, err := GenerateNginxAppServers(routes)
+	return generateNginxConfig(routes, appaddr.DefaultBaseDomain)
+}
+
+// generateNginxConfig generates a complete Nginx configuration for
+// routes under baseDomain, including the fallback 404 server.
+func generateNginxConfig(routes []ProxyRoute, baseDomain string) (string, error) {
+	appServers, err := generateNginxAppServers(routes, baseDomain)
 	if err != nil {
 		return "", err
 	}

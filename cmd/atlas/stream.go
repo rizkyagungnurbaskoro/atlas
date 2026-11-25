@@ -5,11 +5,15 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/rizkyagungnurbaskoro/atlas/internal/appaddr"
 )
 
 // readDeploymentStream processes deployment events
-// until success, failure, or unexpected stream termination.
-func readDeploymentStream(r io.Reader, payload []byte) error {
+// until success, failure, or unexpected stream termination, writing
+// progress and the result to w. On success it prints the URL the
+// application is reached at under reach.
+func readDeploymentStream(w io.Writer, r io.Reader, payload []byte, reach reachability) error {
 	decoder := json.NewDecoder(r)
 
 	for {
@@ -41,7 +45,7 @@ func readDeploymentStream(r io.Reader, payload []byte) error {
 				stage = "DEPLOYMENT"
 			}
 
-			fmt.Printf("[%s] %s\n", stage, event.Message)
+			fmt.Fprintf(w, "[%s] %s\n", stage, event.Message)
 
 		case "error":
 			return fmt.Errorf(
@@ -67,11 +71,12 @@ func readDeploymentStream(r io.Reader, payload []byte) error {
 				)
 			}
 
-			fmt.Println()
-			fmt.Println("Application deployed successfully!")
-			fmt.Printf("Name:         %s\n", submitted.Name)
-			fmt.Println("Status:       deployed")
-			fmt.Printf("Container ID: %s\n", event.ContainerID)
+			fmt.Fprintln(w)
+			fmt.Fprintln(w, "Application deployed successfully!")
+			fmt.Fprintf(w, "Name:         %s\n", submitted.Name)
+			fmt.Fprintln(w, "Status:       deployed")
+			fmt.Fprintf(w, "Container ID: %s\n", event.ContainerID)
+			fmt.Fprintf(w, "URL:          %s\n", appaddr.AppURL(submitted.Name, reach.baseDomain, reach.proxyPort))
 
 			return nil
 

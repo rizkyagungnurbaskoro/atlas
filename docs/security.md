@@ -236,6 +236,24 @@ not against anyone with Docker access, who can forge the labels. See
 [volumes.md](volumes.md) for the lifecycle, limits, breaking changes and
 the manual migration steps.
 
+## Application proxy exposure
+
+`atlas-proxy` serves deployed applications over plain HTTP and publishes
+`80/tcp` on loopback only: `127.0.0.1:8080` by default, or the address in
+`ATLAS_PROXY_ADDR`, which must be `127.0.0.1`, `[::1]` or `localhost`
+([ADR-0007](adr/0007-app-reachability.md)). Serving applications on a
+non-loopback interface is not supported in this release; `0.0.0.0`, LAN
+and public addresses are refused, and there is no opt-in. Any local
+process can reach the published apps; the proxy adds no authentication.
+
+The proxy routes only hostnames of the form `<name>.<base domain>`, where
+the base is the controller's `ATLAS_BASE_DOMAIN` (default `localhost`). A
+container's `atlas.route.hostname` label is routed only if it equals that
+exact value, so a label cannot claim another hostname or domain. `atlas
+init` never recreates an existing proxy, and refuses to validate or start
+a container named `atlas-proxy` that is not labeled `atlas.proxy=true`.
+See [runtime.md](runtime.md#application-reachability).
+
 ## Residual risks and gaps
 
 - **Authentication is opt-in.** With `ATLAS_API_TOKEN` unset, any local

@@ -12,6 +12,7 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+	"github.com/rizkyagungnurbaskoro/atlas/internal/appaddr"
 )
 
 type App struct {
@@ -24,16 +25,75 @@ type App struct {
 
 type Manager struct {
 	client *client.Client
+	cfg    Config
 }
 
-// NewManager creates a Docker manager using the selected Docker endpoint.
+// Config selects where applications are reached. The zero value of
+// each field selects the default, so Config{} behaves exactly like
+// NewManager.
+type Config struct {
+	// BaseDomain is the domain application hostnames are built from
+	// (<name>.<BaseDomain>). Empty means appaddr.DefaultBaseDomain.
+	BaseDomain string
+	// ProxyAddr is the loopback host address atlas-proxy publishes
+	// 80/tcp on. The zero value means appaddr.DefaultProxyAddr.
+	ProxyAddr netip.AddrPort
+}
+
+// NewManager creates a Docker manager using the selected Docker endpoint
+// and the default configuration.
 func NewManager() (*Manager, error) {
+	return NewManagerWithConfig(Config{})
+}
+
+// NewManagerWithConfig creates a Docker manager using the selected Docker
+// endpoint and cfg. A non-empty BaseDomain must satisfy
+// appaddr.ValidBaseDomain, and a non-zero ProxyAddr must be 127.0.0.1 or
+// ::1 with a non-zero port; otherwise an error is returned before Docker
+// is contacted. Errors never contain the configured values.
+func NewManagerWithConfig(cfg Config) (*Manager, error) {
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+
 	cli, err := NewClient()
 	if err != nil {
 		return nil, err
 	}
 
-	return &Manager{client: cli}, nil
+	return &Manager{client: cli, cfg: cfg}, nil
+}
+
+// validate checks the non-zero fields of cfg. Errors never contain the
+// configured values.
+func (cfg Config) validate() error {
+	if cfg.BaseDomain != "" && !appaddr.ValidBaseDomain(cfg.BaseDomain) {
+		return fmt.Errorf("invalid base domain: see %s in docs/runtime.md", appaddr.EnvBaseDomain)
+	}
+
+	if cfg.ProxyAddr != (netip.AddrPort{}) && !validProxyAddr(cfg.ProxyAddr) {
+		return fmt.Errorf("invalid proxy address: must be 127.0.0.1 or ::1 with a port 1-65535")
+	}
+
+	return nil
+}
+
+// validProxyAddr reports whether addr is a loopback address Atlas may
+// publish the proxy on: exactly 127.0.0.1 or ::1 (no zone, no
+// IPv4-mapped form) with a non-zero port.
+func validProxyAddr(addr netip.AddrPort) bool {
+	ip := addr.Addr()
+	return addr.Port() != 0 &&
+		(ip == netip.AddrFrom4([4]byte{127, 0, 0, 1}) || ip == netip.IPv6Loopback())
+}
+
+// baseDomain returns the configured base domain, or the default when
+// none is configured (including a Manager built directly in tests).
+func (m *Manager) baseDomain() string {
+	if m.cfg.BaseDomain == "" {
+		return appaddr.DefaultBaseDomain
+	}
+	return m.cfg.BaseDomain
 }
 
 // Close releases the Docker client resources.
@@ -306,7 +366,7 @@ func (m *Manager) DeployFromSpecWithProgress(
 	config := &container.Config{
 		Image:  spec.Image,
 		Env:    envVars,
-		Labels: appContainerLabels(spec, deployID),
+		Labels: appContainerLabels(spec, deployID, m.baseDomain()),
 		ExposedPorts: network.PortSet{
 			port: struct{}{},
 		},

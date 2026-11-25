@@ -32,7 +32,7 @@ readonly IMAGE='nginx:stable-alpine'
 readonly PROXY_NAME='atlas-proxy'
 readonly NETWORK_NAME='atlas-network'
 readonly PROXY_HOST='127.0.0.1'
-readonly PROXY_PORT='8080' # fixed by internal/docker/proxy_options.go
+readonly PROXY_PORT='8080' # appaddr.DefaultProxyAddr; ATLAS_PROXY_ADDR is unset below
 readonly PKGS='./internal/docker/... ./cmd/atlas/...'
 readonly DOCKER_TIMEOUT=60
 readonly SHARED_GATE_MSG='ATLAS_INTEGRATION_SHARED=1' # in requireSharedAtlasEnv's Skipf
@@ -127,6 +127,9 @@ ORIG_TMP=${TMPDIR:-/tmp}
 TMP_ROOT=${ATLAS_TEST_TMP_ROOT:-$ORIG_TMP}
 unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
 unset ATLAS_INTEGRATION_TEST ATLAS_INTEGRATION_SHARED ATLAS_PROXY_CONFIG ATLAS_HOME ATLAS_TEST_DAEMON_ID
+# atlas init and the shared tier use the default base domain and the
+# fixed proxy address below; never inherit custom values from the caller.
+unset ATLAS_BASE_DOMAIN ATLAS_PROXY_ADDR
 export ATLAS_TEST_DOCKER_HOST=$host DOCKER_HOST=$host
 # STATE exists before the first docker call so the CLI never reads ~/.docker.
 STATE=$(mktemp -d "${ORIG_TMP%/}/atlas-it-state.XXXXXX") || die 2 "cannot create state dir under $ORIG_TMP"

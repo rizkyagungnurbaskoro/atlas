@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rizkyagungnurbaskoro/atlas/internal/apiauth"
+	"github.com/rizkyagungnurbaskoro/atlas/internal/appaddr"
 	"github.com/rizkyagungnurbaskoro/atlas/internal/controladdr"
 	atlasdocker "github.com/rizkyagungnurbaskoro/atlas/internal/docker"
 )
@@ -585,11 +586,14 @@ type controllerConfig struct {
 	auth        authConfig
 	addr        listenAddr
 	addrFromEnv bool
+	baseDomain  string
+	baseFromEnv bool
 }
 
-// loadControllerConfig reads the API token and then the listen address
-// through lookup (normally os.LookupEnv), so a bad token is reported
-// first. Errors never contain the token or the configured address.
+// loadControllerConfig reads the API token, then the listen address, then
+// the application base domain through lookup (normally os.LookupEnv), so
+// a bad token is reported first. Errors never contain the token, the
+// configured address or the base domain.
 func loadControllerConfig(lookup func(string) (string, bool)) (controllerConfig, error) {
 	auth, err := loadAuthConfig(lookup)
 	if err != nil {
@@ -601,7 +605,18 @@ func loadControllerConfig(lookup func(string) (string, bool)) (controllerConfig,
 		return controllerConfig{}, err
 	}
 
-	return controllerConfig{auth: auth, addr: addr, addrFromEnv: fromEnv}, nil
+	base, baseFromEnv, err := appaddr.LoadBaseDomain(lookup)
+	if err != nil {
+		return controllerConfig{}, err
+	}
+
+	return controllerConfig{
+		auth:        auth,
+		addr:        addr,
+		addrFromEnv: fromEnv,
+		baseDomain:  base,
+		baseFromEnv: baseFromEnv,
+	}, nil
 }
 
 // logControllerConfig logs the effective configuration once at startup.
@@ -619,6 +634,12 @@ func logControllerConfig(cfg controllerConfig) {
 
 	log.Printf("configuration: listen=%s (source=%s) auth=%s", cfg.addr, source, authState)
 
+	baseSource := "default"
+	if cfg.baseFromEnv {
+		baseSource = appaddr.EnvBaseDomain
+	}
+	log.Printf("configuration: base_domain=%s (source=%s)", cfg.baseDomain, baseSource)
+
 	if cfg.auth.enabled {
 		log.Printf("API authentication enabled")
 	} else {
@@ -629,8 +650,8 @@ func logControllerConfig(cfg controllerConfig) {
 // run starts the Controller and blocks until it has shut down. It returns
 // errors instead of exiting so deferred cleanup always runs.
 func run() error {
-	// Load the configuration before touching Docker so a bad token or
-	// listen address fails fast. The error and log text never include the
+	// Load the configuration before touching Docker so a bad token,
+	// listen address or base domain fails fast. The error and log text never include the
 	// token or its length.
 	cfg, err := loadControllerConfig(os.LookupEnv)
 	if err != nil {
@@ -638,7 +659,7 @@ func run() error {
 	}
 	logControllerConfig(cfg)
 
-	manager, err := atlasdocker.NewManager()
+	manager, err := atlasdocker.NewManagerWithConfig(atlasdocker.Config{BaseDomain: cfg.baseDomain})
 	if err != nil {
 		return fmt.Errorf("create Docker manager: %w", err)
 	}

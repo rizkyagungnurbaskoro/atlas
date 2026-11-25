@@ -9,6 +9,9 @@ import (
 	"github.com/rizkyagungnurbaskoro/atlas/internal/docker"
 )
 
+// main is a development tool. It uses the default base domain
+// (localhost) and ignores ATLAS_BASE_DOMAIN, so with a custom base it
+// reports every app as skipped (hostname mismatch).
 func main() {
 	ctx, cancel := context.WithTimeout(
 		context.Background(),

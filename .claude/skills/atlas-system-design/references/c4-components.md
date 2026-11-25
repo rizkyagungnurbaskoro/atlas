@@ -42,7 +42,7 @@ flowchart TB
     router[newRouter ServeMux]
     stream[POST /deploy/stream emitter]
     errs[writeAppError]
-    sync[syncProxyAfterChange + proxySyncMu]
+    sync[proxySyncer: startup/periodic/lifecycle reconcile]
   end
   subgraph dk[internal/docker]
     mgr[Manager lifecycle]
@@ -73,8 +73,8 @@ no SDK seam, so Docker behavior is covered by integration tests only.
 
 - Legacy `DeployApp` (fixed `atlas-web`) still in `AppManager` beside `DeployFromSpec`.
 - All handlers inline in `cmd/controller/main.go` (~600 lines).
-- `proxySyncMu` is a package global: correct for one controller process only.
-- Proxy sync after deploy/lifecycle failure is logged, not retried or reconciled.
+- `proxySyncer` serializes proxy reconciles within one controller process only (ADR-0004).
+- Proxy sync failures are reported (`proxy_sync`, `GET /proxy/status`) and repaired by startup and 30s periodic reconcile (ADR-0004).
 - No authentication; safety relies on loopback binding.
 
 ## Describing a change

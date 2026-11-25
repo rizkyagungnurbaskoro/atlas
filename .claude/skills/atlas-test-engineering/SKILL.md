@@ -118,7 +118,7 @@ gated proxy validate/apply path.
 
 ## 5. Concurrency testing
 
-- Run `go test -race` on any package where goroutines, `proxySyncMu`,
+- Run `go test -race` on any package where goroutines, `proxySyncer`,
   streaming, or shared mocks are involved.
 - Existing mocks are **not** goroutine-safe; add a `sync.Mutex` to a copy
   or the mock before calling the router from multiple goroutines.

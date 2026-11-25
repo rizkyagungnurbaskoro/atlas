@@ -94,9 +94,11 @@ func TestDeployStreamSuccess(t *testing.T) {
 		events = append(events, event)
 	}
 
-	// Expected: accepted + two progress events + success.
-	if len(events) != 4 {
-		t.Fatalf("expected 4 events, got %d", len(events))
+	// Expected: accepted + two progress events + proxy progress + success.
+	// This manager cannot reconcile the proxy, so the proxy event
+	// reports it as unavailable.
+	if len(events) != 5 {
+		t.Fatalf("expected 5 events, got %d", len(events))
 	}
 
 	if events[0].Type != "progress" ||
@@ -110,6 +112,12 @@ func TestDeployStreamSuccess(t *testing.T) {
 
 	if events[2].Stage != "container" {
 		t.Errorf("expected container progress event")
+	}
+
+	if events[3].Type != "progress" ||
+		events[3].Stage != "proxy" ||
+		events[3].Message != "Proxy sync unavailable" {
+		t.Errorf("unexpected proxy event: %+v", events[3])
 	}
 
 	last := events[len(events)-1]

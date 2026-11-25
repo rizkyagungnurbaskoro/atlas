@@ -33,16 +33,16 @@ func (m *proxySyncTestManager) DeployFromSpecWithProgress(
 	return "test-container-id", nil
 }
 
-func (m *proxySyncTestManager) SyncProxyConfig(
+func (m *proxySyncTestManager) ReconcileProxyConfig(
 	ctx context.Context,
-) (string, error) {
+) (atlasdocker.ProxyReconcileResult, error) {
 	m.syncCalls++
 
 	if m.syncErr != nil {
-		return "", m.syncErr
+		return atlasdocker.ProxyReconcileResult{}, m.syncErr
 	}
 
-	return "proxy synchronized", nil
+	return atlasdocker.ProxyReconcileResult{Changed: true, Routes: 1}, nil
 }
 
 func TestStreamingDeploymentProxySync(t *testing.T) {
@@ -52,11 +52,13 @@ func TestStreamingDeploymentProxySync(t *testing.T) {
 		syncErr   error
 		wantSync  int
 		wantEvent string
+		wantProxy string // proxy progress message; "" means none
 	}{
 		{
 			name:      "successful deployment synchronizes proxy",
 			wantSync:  1,
 			wantEvent: "success",
+			wantProxy: "Proxy routes synchronized",
 		},
 		{
 			name:      "failed deployment does not synchronize",
@@ -69,6 +71,7 @@ func TestStreamingDeploymentProxySync(t *testing.T) {
 			syncErr:   errors.New("proxy unavailable"),
 			wantSync:  1,
 			wantEvent: "success",
+			wantProxy: "Proxy sync failed; it will be retried automatically",
 		},
 	}
 
@@ -112,6 +115,19 @@ func TestStreamingDeploymentProxySync(t *testing.T) {
 					tt.wantSync,
 					manager.syncCalls,
 				)
+			}
+
+			proxyEvent := `{"type":"progress","stage":"proxy","message":"` + tt.wantProxy + `"}`
+			if tt.wantProxy == "" {
+				if strings.Contains(rec.Body.String(), `"stage":"proxy"`) {
+					t.Errorf("unexpected proxy event: %s", rec.Body.String())
+				}
+			} else if !strings.Contains(rec.Body.String(), proxyEvent) {
+				t.Errorf("expected proxy event %s, got: %s", proxyEvent, rec.Body.String())
+			}
+
+			if strings.Contains(rec.Body.String(), "proxy unavailable") {
+				t.Errorf("stream leaks the proxy error text: %s", rec.Body.String())
 			}
 
 			expectedEvent := `"type":"` + tt.wantEvent + `"`

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
 
@@ -20,22 +21,81 @@ type ProxyRoute struct {
 
 var proxyAppNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 
+// Skip reasons reported in SkippedRoute.Reason. The vocabulary is fixed
+// so callers can display or match it; it never contains label values.
+const (
+	skipIncompleteLabels = "incomplete route labels"
+	skipInvalidPort      = "invalid route port"
+	skipInvalidName      = "invalid app name"
+	skipHostnameMismatch = "hostname mismatch"
+	skipDuplicateHost    = "duplicate hostname"
+)
+
+// SkippedRoute describes an Atlas-managed container on atlas-network
+// that was deliberately left out of the proxy configuration.
+type SkippedRoute struct {
+	// Container is the short (12-character) container ID. The name is
+	// not used because an invalid name is itself untrusted input.
+	Container string
+	// Reason is one of the fixed skip reasons; it never contains
+	// container names or label values.
+	Reason string
+}
+
 // DiscoverProxyRoutes finds running Atlas applications
 // connected to the shared Atlas Docker network.
+//
+// Containers with invalid routing metadata, or whose hostnames
+// collide, are skipped instead of failing discovery, so one bad
+// container cannot block routing for every other application.
+// ReconcileProxyConfig reports what was skipped. A failure to list
+// containers is always an error, never an empty route set.
 func (m *Manager) DiscoverProxyRoutes(ctx context.Context) ([]ProxyRoute, error) {
+	routes, _, err := m.discoverProxyRoutes(ctx)
+	return routes, err
+}
+
+// discoverProxyRoutes lists running containers and selects routes.
+func (m *Manager) discoverProxyRoutes(
+	ctx context.Context,
+) ([]ProxyRoute, []SkippedRoute, error) {
+	// The default list contains running containers only.
 	result, err := m.client.ContainerList(
 		ctx,
 		client.ContainerListOptions{},
 	)
 	if err != nil {
-		return nil, fmt.Errorf("list containers for proxy: %w", err)
+		return nil, nil, fmt.Errorf("list containers for proxy: %w", err)
 	}
 
-	var routes []ProxyRoute
+	routes, skipped := selectProxyRoutes(result.Items)
+	return routes, skipped, nil
+}
 
-	for _, item := range result.Items {
+// shortContainerID returns the 12-character form of a container ID.
+func shortContainerID(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+// selectProxyRoutes applies the routing rules to listed containers.
+// It is pure and deterministic: routes are sorted by hostname and
+// skipped entries by short container ID. Every container that shares a
+// hostname with another valid container is skipped, so no container
+// wins a collision by list order.
+func selectProxyRoutes(items []container.Summary) ([]ProxyRoute, []SkippedRoute) {
+	var (
+		valid   []ProxyRoute
+		validID []string
+		skipped []SkippedRoute
+	)
+	hostCount := make(map[string]int)
+
+	for _, item := range items {
 		// Ignore containers not managed by Atlas.
-		if item.Labels["atlas.managed"] != "true" {
+		if item.Labels[labelManaged] != "true" {
 			continue
 		}
 
@@ -47,55 +107,88 @@ func (m *Manager) DiscoverProxyRoutes(ctx context.Context) ([]ProxyRoute, error)
 			continue
 		}
 
-		// Legacy Atlas containers may not have routing labels.
-		// Skip them rather than rejecting the entire configuration.
-		hostname, hasHostname := item.Labels["atlas.route.hostname"]
-		portText, hasPort := item.Labels["atlas.route.port"]
-
+		// Legacy Atlas containers may have no routing labels at all.
+		// They are intentionally unrouted, not misconfigured.
+		_, hasHostname := item.Labels[labelRouteHostname]
+		_, hasPort := item.Labels[labelRoutePort]
 		if !hasHostname && !hasPort {
 			continue
 		}
 
-		// Incomplete routing metadata is still an error.
-		if !hasHostname || !hasPort {
-			return nil, fmt.Errorf(
-				"incomplete proxy routing labels for container %s",
-				item.ID,
-			)
+		var name string
+		if len(item.Names) > 0 {
+			name = strings.TrimPrefix(item.Names[0], "/")
 		}
 
-		if len(item.Names) == 0 {
-			return nil, fmt.Errorf("Atlas container %s has no name", item.ID)
+		id := shortContainerID(item.ID)
+		route, reason := proxyRouteFromLabels(name, item.Labels)
+		if reason != "" {
+			skipped = append(skipped, SkippedRoute{Container: id, Reason: reason})
+			continue
 		}
 
-		name := strings.TrimPrefix(item.Names[0], "/")
-
-		// Validate metadata before using it in Nginx.
-		if !proxyAppNamePattern.MatchString(name) ||
-			hostname != name+".localhost" {
-			return nil, fmt.Errorf("invalid proxy hostname for %s", name)
-		}
-
-		port, err := strconv.ParseUint(
-			portText, 10, 16,
-		)
-		if err != nil || port == 0 {
-			return nil, fmt.Errorf("invalid proxy port for %s", name)
-		}
-
-		routes = append(routes, ProxyRoute{
-			Name:          name,
-			Hostname:      hostname,
-			ContainerPort: uint16(port),
-		})
+		hostCount[route.Hostname]++
+		valid = append(valid, route)
+		validID = append(validID, id)
 	}
 
-	// Keep route ordering deterministic.
+	var routes []ProxyRoute
+	for i, route := range valid {
+		if hostCount[route.Hostname] > 1 {
+			skipped = append(skipped, SkippedRoute{
+				Container: validID[i],
+				Reason:    skipDuplicateHost,
+			})
+			continue
+		}
+		routes = append(routes, route)
+	}
+
+	// Keep ordering deterministic.
 	sort.Slice(routes, func(i, j int) bool {
 		return routes[i].Hostname < routes[j].Hostname
 	})
+	sort.Slice(skipped, func(i, j int) bool {
+		if skipped[i].Container != skipped[j].Container {
+			return skipped[i].Container < skipped[j].Container
+		}
+		return skipped[i].Reason < skipped[j].Reason
+	})
 
-	return routes, nil
+	return routes, skipped
+}
+
+// proxyRouteFromLabels validates routing metadata before it can reach
+// Nginx. It returns a skip reason, or "" when the route is valid.
+func proxyRouteFromLabels(
+	name string,
+	labels map[string]string,
+) (ProxyRoute, string) {
+	hostname, hasHostname := labels[labelRouteHostname]
+	portText, hasPort := labels[labelRoutePort]
+
+	if !hasHostname || !hasPort {
+		return ProxyRoute{}, skipIncompleteLabels
+	}
+
+	if !proxyAppNamePattern.MatchString(name) {
+		return ProxyRoute{}, skipInvalidName
+	}
+
+	if hostname != name+".localhost" {
+		return ProxyRoute{}, skipHostnameMismatch
+	}
+
+	port, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil || port == 0 {
+		return ProxyRoute{}, skipInvalidPort
+	}
+
+	return ProxyRoute{
+		Name:          name,
+		Hostname:      hostname,
+		ContainerPort: uint16(port),
+	}, ""
 }
 
 // GenerateNginxConfig builds an Nginx configuration from Atlas routes.

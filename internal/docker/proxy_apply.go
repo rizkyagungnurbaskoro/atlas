@@ -30,8 +30,12 @@ func (m *Manager) StageProxyConfig(ctx context.Context) error {
 		return fmt.Errorf("generate proxy config: %w", err)
 	}
 
-	content := []byte(config)
+	return m.stageProxyContent(ctx, []byte(config))
+}
 
+// stageProxyContent copies content to the candidate file inside the
+// proxy. It does not modify the active configuration or reload Nginx.
+func (m *Manager) stageProxyContent(ctx context.Context, content []byte) error {
 	// Docker's copy API requires a TAR archive.
 	var archive bytes.Buffer
 	writer := tar.NewWriter(&archive)
@@ -55,7 +59,7 @@ func (m *Manager) StageProxyConfig(ctx context.Context) error {
 	}
 
 	// Stage only. Do not overwrite the live Nginx config.
-	_, err = m.client.CopyToContainer(
+	_, err := m.client.CopyToContainer(
 		ctx,
 		atlasProxyContainer,
 		client.CopyToContainerOptions{
@@ -86,6 +90,13 @@ func (m *Manager) ValidateStagedProxyConfig(
 
 // execProxyCommand executes a shell command inside atlas-proxy.
 // It captures output and verifies the actual process exit code.
+//
+// The hijacked output stream is not bound to ctx by the Docker client,
+// so it is closed when ctx ends; the call then returns an error that
+// wraps ctx.Err() (errors.Is works for context.DeadlineExceeded and
+// context.Canceled). Closing the stream does NOT stop the process
+// inside the container: a cancelled activation may still be running,
+// including its rollback trap and an Nginx reload, after this returns.
 func (m *Manager) execProxyCommand(
 	ctx context.Context,
 	command string,
@@ -114,8 +125,15 @@ func (m *Manager) execProxyCommand(
 	}
 	defer attached.Close()
 
+	// Unblock the read below when ctx ends.
+	stop := context.AfterFunc(ctx, attached.Close)
+	defer stop()
+
 	output, err := io.ReadAll(attached.Reader)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", fmt.Errorf("read proxy command output: %w", ctxErr)
+		}
 		return "", fmt.Errorf("read proxy command output: %w", err)
 	}
 
@@ -204,12 +222,6 @@ func (m *Manager) ActivateStagedProxyConfig(
 
 # Replace the managed configuration.
 mv -f "$pending" "$active"
-
-# TEMPORARY TEST HOOK — remove after rollback verification.
-if [ -f /tmp/atlas-dev-fail-after-install ]; then
-    echo "Simulated failure after installation" >&2
-    exit 97
-fi
 
 # Validate the complete live Nginx configuration.
 nginx -t

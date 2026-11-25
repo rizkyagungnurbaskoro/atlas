@@ -48,7 +48,7 @@ extend the existing mock. Do not add interfaces in `internal/docker`.
   new code prefer `context.WithTimeout(context.WithoutCancel(ctx), …)` so
   values survive while cancellation does not.
 - Work that must complete after the client leaves (proxy sync) uses its
-  own timeout — see `syncProxyAfterChange`.
+  own timeout — see `proxySyncer.Trigger` (cmd/controller/reconcile.go).
 - CLI: one top-level `context.WithTimeout` per command plus an
   `http.Client{Timeout: …}` sized to the server-side budget (deploy 6m >
   controller 5m).
@@ -87,8 +87,8 @@ without the name/hostname regex check.
 - NDJSON streaming: single writer goroutine (the handler); stop emitting
   after the first encode error and `cancel()` (see `emit`); flush after
   each event; never write after the handler returns.
-- `proxySyncMu` serializes proxy updates within one process; do not add
-  parallel sync paths that bypass `syncProxyAfterChange`.
+- `proxySyncer` is the only owner of proxy reconciliation in one process;
+  do not add parallel sync paths that bypass it.
 - Shared mocks/state touched from multiple goroutines need a mutex; run
   `go test -race` on the package.
 

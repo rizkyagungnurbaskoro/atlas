@@ -35,7 +35,7 @@ created it. That caused three problems:
    interface only because of history.
 
 Constraints: single Docker host, Docker labels are the only persistent
-app state (no Atlas database), `proxySyncMu` serializes work only within
+app state (no Atlas database), the controller's proxy-sync lock serializes work only within
 one controller process, and existing REST/CLI/NDJSON contracts must not
 change.
 

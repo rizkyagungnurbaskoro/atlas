@@ -93,6 +93,32 @@ of this:
    which needs explicit owner approval. Named volumes survive an app
    redeploy (see [volumes.md](volumes.md)).
 
+## Stopping the controller
+
+Stop the controller with `SIGTERM` (`systemctl stop`, `kill <pid>`) or
+Ctrl-C (`SIGINT`). It then shuts down gracefully
+([ADR-0005](adr/0005-graceful-shutdown.md)):
+
+1. It logs `shutting down` and stops accepting connections. New CLI
+   calls fail with "connection refused".
+2. Requests already running get up to 60 seconds to finish, including
+   their proxy sync.
+3. Requests still running after 60 seconds, typically long deploys, have
+   their connection closed and are canceled. A canceled deploy removes
+   the container it created, as it does when the client disconnects. The
+   CLI reports `deployment stream ended without a final result`; run
+   `atlas apps list` after the restart and deploy again if needed.
+4. The background proxy sync stops, the Docker client closes, and the
+   controller logs `HTTP server stopped` and exits with status 0.
+
+A full stop takes at most about 85 seconds. Under systemd, keep
+`TimeoutStopSec` at 90 seconds or more (90s is the default), or the
+service is killed before cleanup finishes. If you ever run the controller
+in a container, `docker stop` waits only 10 seconds by default; use
+`docker stop -t 90` (or `--stop-timeout 90`). A second Ctrl-C or `SIGTERM`
+during the shutdown terminates the controller immediately, without
+cleanup; use it only when you accept a possible leftover container.
+
 ## Troubleshooting
 
 | Symptom | Likely cause | What to do |

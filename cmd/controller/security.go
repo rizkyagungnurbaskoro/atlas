@@ -80,6 +80,9 @@ func newServer(manager AppManager, auth authConfig, syncer *proxySyncer) *http.S
 		Addr:              controllerAddr,
 		Handler:           newHandlerWithSyncer(manager, auth, syncer),
 		ReadHeaderTimeout: 5 * time.Second,
+		// IdleTimeout closes idle keep-alive connections. There is no
+		// WriteTimeout: POST /deploy/stream streams for up to 5 minutes.
+		IdleTimeout: 120 * time.Second,
 	}
 }
 

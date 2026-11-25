@@ -176,17 +176,46 @@ existing proxy and succeeds.
    was not restored), `Previous version restored.`, the previous
    container (same ID, old env) serves `200`, the marker is intact, no
    `<app>_previous`.
-8. `stop` and `atlas apps delete --yes`: the app is gone from the list
-   and the daemon, the host answers `404`, and the named volume still
-   exists with `atlas.managed=true`/`atlas.app=<app>`. The script then
-   removes that volume by exact name.
-9. `GET /proxy/status` with the token: `200`, `consecutive_failures`
-   `0`, `syncing` false.
-10. No token and a wrong token: `401`. A non-loopback `Host` header,
+8. Interrupted redeploy (ADR-0009, Recovery). A fresh marker is
+   written into the volume, then a redeploy (`container_port` 81,
+   `timeout_seconds: 60`) runs in the background. Once the daemon shows
+   `<app>_previous` with the current ID and a different, running
+   container named `<app>`, the controller is sent **SIGKILL** in the
+   readiness gate (exit 137). The CLI exits **2** with the
+   `atlas apps rollback <app> --yes` hint (the stream ended without a
+   result). The daemon must be in state D5: `<app>_previous` is the old
+   ID, stopped, with its own `atlas.deploy.id`; the candidate is
+   running, `atlas.managed=true`/`atlas.app=<app>`, with a different
+   `atlas.deploy.id`. The restarted controller (same environment and
+   token, log appended) must log `incomplete redeploy of <app> (state
+   D5): restore the previous version with ...` within 40s. `atlas apps
+   rollback <app> --yes` then exits 0 with `Status: rolled_back`,
+   `Readiness: ready`, `Container ID:` the old ID and `Removed:` the
+   candidate; `<app>` is the old ID with the old env, the marker is
+   intact, no `<app>_previous` and no candidate remain, `200`.
+9. SIGTERM during a redeploy (`timeout_seconds: 20`): SIGTERM is sent
+   while the candidate is in the readiness gate. The 60s drain lets the
+   in-flight request finish: the CLI exits **1** with `Previous version
+   restored.`, the controller exits 0 and logs the drain message and
+   `HTTP server stopped`. The old container is back (same ID, env,
+   marker), no `<app>_previous` or candidate remains, the proxy answers
+   `200` while no controller runs, and the controller is started again.
+   The drain-expiry path (a gate longer than the 60s drain, which would
+   add over 75s) is left to the unit tests
+   `TestRunServerForcedCloseCancelsStreamingDeploy` and
+   `TestRedeployStreamClientDisconnectRollsBack`.
+10. `stop` and `atlas apps delete --yes`: the app is gone from the list
+    and the daemon, the host answers `404`, and the named volume still
+    exists with `atlas.managed=true`/`atlas.app=<app>`. The script then
+    removes that volume by exact name.
+11. `GET /proxy/status` with the token: `200`, `consecutive_failures`
+    `0`, `syncing` false.
+12. No token and a wrong token: `401`. A non-loopback `Host` header,
     even with a valid token: `403` (`requireLocalRequest` runs before
     authentication, `cmd/controller/security.go`).
-11. SIGTERM to the controller: it exits 0 within 90s and logs `HTTP
-    server stopped`.
+13. SIGTERM to the controller: it exits 0 within 90s and logs `HTTP
+    server stopped` (checked in the current controller instance's part
+    of the log).
 
 Every CLI, curl and docker call has a timeout (CLI calls slightly above
 the CLI's own bound, for example 500s for `apps deploy` against its 8
@@ -198,9 +227,11 @@ its own 15 minute `timeout-minutes`.
 ### Cleanup
 
 On every exit, including failures and SIGINT/SIGTERM, the script stops
-the controller (SIGTERM, up to 90s, then SIGKILL), re-verifies the
-daemon ID and marker, and removes only what it created: the app
-container and `<app>_previous` (labels `atlas.managed=true`,
+a still-running background redeploy CLI (its disconnect makes a live
+controller roll the redeploy back), then the controller (SIGTERM, up
+to 90s, then SIGKILL), re-verifies the daemon ID and marker, and
+removes only what it created: the containers named `<app>` (the app
+or a redeploy candidate) and `<app>_previous` (labels `atlas.managed=true`,
 `atlas.app=<app>`), `atlas-proxy` (`atlas.proxy=true`, and only the
 container ID recorded right after this run's `atlas init`), the test volume
 and `atlas-network` (`atlas.managed=true`), each by ID and only if the

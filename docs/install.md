@@ -126,10 +126,21 @@ and `atlas-controller -version` do the same.
    [Running under systemd](runtime.md#running-under-systemd)):
 
    ```bash
-   sudo -u atlas env ATLAS_HOME=/var/lib/atlas /usr/local/bin/atlas init
+   sudo -u atlas env ATLAS_HOME=/var/lib/atlas DOCKER_HOST=unix:///var/run/docker.sock \
+     /usr/local/bin/atlas init
    ```
 
-   Use the same user and `ATLAS_HOME` for every later `atlas init`.
+   Use the same user, `ATLAS_HOME` and `DOCKER_HOST` for every later
+   `atlas init`. Set `DOCKER_HOST` to the same socket as in
+   `/etc/atlas/controller.env`. Without `DOCKER_HOST` (and without
+   `DOCKER_CONTEXT`), Atlas runs `docker context show` and
+   `docker context inspect` to find the daemon
+   (`internal/docker/context.go`). That needs the `docker` CLI, and it
+   reads the Docker CLI configuration under `$HOME/.docker`. Depending
+   on the sudo policy, `$HOME` may still be the calling user's home, so
+   init could pick a different context (for example a rootless or
+   Desktop daemon) than the controller. `DOCKER_CONTEXT` takes
+   precedence over `DOCKER_HOST`, so do not set it here.
 
 3. Start the Controller. For a quick test, run `atlas-controller` in a
    terminal. Its first log line is `version: atlas …`, followed by the
@@ -163,7 +174,8 @@ Configuration variables are listed in the README under
    traffic. Only the API is unavailable.
 3. Replace the binaries with `sudo install -m 0755 …` as in
    [Install](#install).
-4. Run `sudo -u atlas env ATLAS_HOME=/var/lib/atlas /usr/local/bin/atlas init`
+4. Run
+   `sudo -u atlas env ATLAS_HOME=/var/lib/atlas DOCKER_HOST=unix:///var/run/docker.sock /usr/local/bin/atlas init`
    again. On an existing
    installation it validates `atlas-proxy` and updates its restart
    policy in place, without recreating it. A proxy created before M12

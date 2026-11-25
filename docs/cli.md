@@ -31,7 +31,11 @@ to stdout and exits with `1`.
 
 `<name>` is normally the app name. The `apps` commands also accept
 `<name>_previous` (during an incomplete redeploy) and a container ID or
-ID prefix. `rollback` accepts only the app name.
+ID prefix. `rollback` accepts only the app name. An app name made only
+of the hex digits `0-9a-f` and shorter than 12 characters (for example
+`cafe`) is only ever that app: if no container has that name, the
+command fails with `404` (`Not Found`) instead of matching another
+container's ID prefix. Use at least 12 characters for an ID prefix.
 
 ## Environment
 
@@ -62,7 +66,13 @@ the Controller ([ADR-0006](adr/0006-configuration.md),
 Errors go to stderr as `Error: <message>`. For HTTP errors the CLI
 prints the status and, for commands that change something, the
 Controller's JSON body, for example
-`Error: operation failed (HTTP 409): {"error":"Conflict"}`. On `401` it
+`Error: operation failed (HTTP 409): {"error":"Conflict"}`. Control
+characters in text from the Controller (messages, errors, container
+IDs, and the fields of `apps list`, `apps inspect` and the `Logs for`
+header of `apps logs`) are printed escaped (`\x1b`, `\x0a`), never raw.
+The log content of `apps logs` is the application's own output and is
+printed unchanged, including any control characters it contains. The CLI never
+follows an HTTP redirect; a `3xx` answer is reported as an error. On `401` it
 prints `controller requires a valid API token; set ATLAS_API_TOKEN to
 the controller's token`. The token is never printed.
 
@@ -94,9 +104,13 @@ again after an upgrade. It is idempotent.
    file is kept as is.
 3. Ensures the bridge network `atlas-network` exists (created with
    `atlas.managed=true`; an existing one must use the `bridge` driver).
-4. Creates `atlas-proxy` (`nginx:stable-alpine`, label
-   `atlas.proxy=true`, `80/tcp` published on `ATLAS_PROXY_ADDR`) if it
-   does not exist, and starts it. An existing proxy is never recreated:
+4. Creates `atlas-proxy` (the pinned image
+   `nginx:1.30-alpine@sha256:8eb2b554…`, label `atlas.proxy=true`,
+   `80/tcp` published on `ATLAS_PROXY_ADDR`, runtime hardening as in
+   [runtime.md](runtime.md#container-runtime-hardening)) if it does not
+   exist, and starts it. An existing proxy created from the legacy
+   `nginx:stable-alpine` image or without hardening is still accepted;
+   init prints a `Warning:` line for each. An existing proxy is never recreated:
    it must carry `atlas.proxy=true` and publish exactly
    `ATLAS_PROXY_ADDR`, otherwise init stops and changes nothing
    ([Changing the proxy address](runtime.md#changing-the-proxy-address)).
@@ -205,6 +219,13 @@ URL:          http://hello.localhost:8080
 | Failed, previous version not restored | `Error: redeploy failed and the previous version was not restored: …` | `2` |
 | Stream ended without a result | `Error: redeploy stream ended without a final result; check: atlas apps list; if <name>_previous exists, run: atlas apps rollback <name> --yes` | `2` |
 
+A proxy sync that fails after the commit or the rollback is printed as
+`[PROXY] Proxy sync failed; it will be retried automatically` before the
+result; it does not change the outcome or the exit code. If the old
+version kept after the commit could not be removed, the stream prints
+`[REDEPLOY] Warning: previous version kept; remove it with: atlas apps delete <name>_previous --yes`
+and the redeploy still succeeds.
+
 Against a Controller without redeploy support it prints
 `controller does not support redeploy; upgrade it`.
 
@@ -225,7 +246,10 @@ Removed:      7b1e04…
 Readiness:    ready
 ```
 
-`Removed:` is printed only when a container was removed. Without a
+`Removed:` is printed only when a container was removed. The CLI does
+not print the Controller's `proxy_sync` result for `rollback`, `stop`,
+`start`, `restart` or `delete`; check it with `GET /proxy/status`
+([api.md](api.md#get-proxystatus)). Without a
 previous version it fails with
 `Error: rollback failed (HTTP 404): {"error":"No previous version to roll back to"}`.
 To return to an older release after a successful redeploy, redeploy the
@@ -274,13 +298,14 @@ through its environment and ignores its arguments, except `--version` or
 
 | Variable | Default | Notes |
 |---|---|---|
-| `ATLAS_API_TOKEN` | unset: authentication disabled, warning logged | Same rules as for the CLI |
+| `ATLAS_API_TOKEN` | required | Same rules as for the CLI. Unset or empty is a configuration error unless `ATLAS_API_AUTH=disabled` |
+| `ATLAS_API_AUTH` | unset | Only `disabled` is accepted: runs without authentication and logs a warning (not recommended). Setting it together with a non-empty `ATLAS_API_TOKEN` is a configuration error. The CLI does not read it |
 | `ATLAS_CONTROLLER_ADDR` | `127.0.0.1:9000` | Listen address; host `127.0.0.1`, `[::1]` or `localhost` (normalized to `127.0.0.1`) |
 | `ATLAS_BASE_DOMAIN` | `localhost` | Apps are routed at `<name>.<base>` |
 | `DOCKER_HOST`, `DOCKER_CONTEXT` | the active Docker CLI context | As for `atlas init` |
 
-It exits `1` on an invalid value (`configuration error: …`, before Docker
-is contacted), when it cannot create its Docker client, or when it
+It exits `1` on a missing token or an invalid value
+(`configuration error: …`, before Docker is contacted), when it cannot create its Docker client, or when it
 cannot listen, and `0` after a graceful
 shutdown on `SIGINT` or `SIGTERM`
 ([Stopping the controller](runtime.md#stopping-the-controller)).

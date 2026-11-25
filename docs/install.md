@@ -16,10 +16,14 @@ Atlas has two binaries:
 ## Prerequisites
 
 - Linux or macOS on amd64 or arm64.
-- Docker Engine running on the same host. The user who runs
-  `atlas init` and the Controller needs access to the Docker socket.
-  That access is equivalent to root ([security.md](security.md)).
-- For source builds: Go at the version in `go.mod` (`go 1.27.3`) or
+- Docker Engine **28.0 or newer** running on the same host (CI verifies
+  Docker Engine 28.0.4). The user who runs `atlas init` and the
+  Controller needs access to the Docker socket. That access is
+  equivalent to root ([security.md](security.md)).
+- Network access to Docker Hub for the first `atlas init`, which pulls
+  the pinned proxy image
+  `nginx:1.30-alpine@sha256:8eb2b5540eae779603cc3db84b3986a15ecb5308b54303146eee9837c137b51a`.
+- For source builds: Go at the version in `go.mod` (`go 1.27.4`) or
   newer, and Git. No C toolchain is needed (`CGO_ENABLED=0`).
 
 ## Build from source
@@ -99,12 +103,19 @@ and `atlas-controller -version` do the same.
 
 ## First run
 
-1. Pick a fixed directory for `ATLAS_HOME`. `atlas init` writes the
-   proxy configuration to `$ATLAS_HOME/.atlas-local/nginx/default.conf`,
+1. Create the `atlas` service user (a system account in the `docker`
+   group, which is root-equivalent) as shown in
+   [Running under systemd](runtime.md#running-under-systemd), and pick a
+   fixed directory for `ATLAS_HOME`. `atlas init` writes the
+   proxy configuration to `$ATLAS_HOME/.atlas-local/nginx/default.conf`
+   (mode `0644`: the hardened proxy reads it without `DAC_OVERRIDE`),
    and `atlas-proxy` bind-mounts that file. Running init from another
    directory without `ATLAS_HOME` would use a different file.
 
    ```bash
+   sudo useradd --system --user-group --home-dir /var/lib/atlas --no-create-home \
+     --shell /usr/sbin/nologin atlas
+   sudo usermod -aG docker atlas
    sudo install -d -m 0750 -o atlas -g atlas /var/lib/atlas
    ```
 
@@ -115,10 +126,21 @@ and `atlas-controller -version` do the same.
    [Running under systemd](runtime.md#running-under-systemd)):
 
    ```bash
-   sudo -u atlas env ATLAS_HOME=/var/lib/atlas /usr/local/bin/atlas init
+   sudo -u atlas env ATLAS_HOME=/var/lib/atlas DOCKER_HOST=unix:///var/run/docker.sock \
+     /usr/local/bin/atlas init
    ```
 
-   Use the same user and `ATLAS_HOME` for every later `atlas init`.
+   Use the same user, `ATLAS_HOME` and `DOCKER_HOST` for every later
+   `atlas init`. Set `DOCKER_HOST` to the same socket as in
+   `/etc/atlas/controller.env`. Without `DOCKER_HOST` (and without
+   `DOCKER_CONTEXT`), Atlas runs `docker context show` and
+   `docker context inspect` to find the daemon
+   (`internal/docker/context.go`). That needs the `docker` CLI, and it
+   reads the Docker CLI configuration under `$HOME/.docker`. Depending
+   on the sudo policy, `$HOME` may still be the calling user's home, so
+   init could pick a different context (for example a rootless or
+   Desktop daemon) than the controller. `DOCKER_CONTEXT` takes
+   precedence over `DOCKER_HOST`, so do not set it here.
 
 3. Start the Controller. For a quick test, run `atlas-controller` in a
    terminal. Its first log line is `version: atlas …`, followed by the
@@ -152,10 +174,17 @@ Configuration variables are listed in the README under
    traffic. Only the API is unavailable.
 3. Replace the binaries with `sudo install -m 0755 …` as in
    [Install](#install).
-4. Run `sudo -u atlas env ATLAS_HOME=/var/lib/atlas /usr/local/bin/atlas init`
+4. Run
+   `sudo -u atlas env ATLAS_HOME=/var/lib/atlas DOCKER_HOST=unix:///var/run/docker.sock /usr/local/bin/atlas init`
    again. On an existing
    installation it validates `atlas-proxy` and updates its restart
-   policy in place, without recreating it. See
+   policy in place, without recreating it. A proxy created before M12
+   still validates, and init prints a `Warning:` line that it lacks
+   runtime hardening and uses the legacy `nginx:stable-alpine` image;
+   adopting both means
+   [recreating the proxy](runtime.md#recreating-the-proxy) (owner
+   approval needed). Apps adopt the hardening on their next deploy or
+   redeploy. See
    [Upgrading an existing installation](runtime.md#upgrading-an-existing-installation)
    for what changes and what stays unchanged on older installations.
 5. Start the Controller again and check that the `version:` line in its
@@ -167,8 +196,11 @@ To roll back, repeat the same steps with the previous binaries.
 ## Uninstall
 
 Removing the binaries does not remove anything in Docker. Atlas never
-deletes app containers, `atlas-proxy`, `atlas-network` or volumes on its
-own, and uninstalling does not either.
+removes volumes, `atlas-proxy`, `atlas-network` or containers it did not
+create. It removes its own app containers only as part of an operation:
+`atlas apps delete`, a committed redeploy (the previous version), a
+rollback (the failed candidate), or a failed or canceled deploy (the
+container it just created). Uninstalling removes nothing.
 
 1. Stop and disable the Controller:
 

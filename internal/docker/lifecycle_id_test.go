@@ -25,6 +25,9 @@ type lifecycleOp struct {
 	call func(*Manager, context.Context, string) error
 	// request is the mutation made for containerID, as "METHOD /path".
 	request func(containerID string) string
+	// startsContainer marks start and restart, which first check that
+	// no other version of the app is running (ADR-0009, I1).
+	startsContainer bool
 }
 
 var lifecycleOps = []lifecycleOp{
@@ -34,14 +37,16 @@ var lifecycleOps = []lifecycleOp{
 		request: func(id string) string { return "POST /containers/" + id + "/stop" },
 	},
 	{
-		name:    "start",
-		call:    (*Manager).StartApp,
-		request: func(id string) string { return "POST /containers/" + id + "/start" },
+		name:            "start",
+		call:            (*Manager).StartApp,
+		request:         func(id string) string { return "POST /containers/" + id + "/start" },
+		startsContainer: true,
 	},
 	{
-		name:    "restart",
-		call:    (*Manager).RestartApp,
-		request: func(id string) string { return "POST /containers/" + id + "/restart" },
+		name:            "restart",
+		call:            (*Manager).RestartApp,
+		request:         func(id string) string { return "POST /containers/" + id + "/restart" },
+		startsContainer: true,
 	},
 	{
 		name:    "delete",
@@ -71,18 +76,23 @@ func TestLifecycleMutatesInspectedID(t *testing.T) {
 		wantErr   string // substring; "" with nil wantErrIs means success
 		// wantMutation is true when the mutation request is expected.
 		wantMutation bool
+		// owned is true when the ownership checks pass, so start and
+		// restart look for a running web_previous before mutating.
+		owned bool
 	}{
 		{
 			name:         "name resolves to full ID",
 			ref:          "web",
 			inspect:      func() *container.InspectResponse { return lifecycleInspect(lifecycleAppID) },
 			wantMutation: true,
+			owned:        true,
 		},
 		{
 			name:         "ID prefix resolves to full ID",
 			ref:          lifecycleAppID[:12],
 			inspect:      func() *container.InspectResponse { return lifecycleInspect(lifecycleAppID) },
 			wantMutation: true,
+			owned:        true,
 		},
 		{
 			name: "unmanaged container is not mutated",
@@ -108,7 +118,7 @@ func TestLifecycleMutatesInspectedID(t *testing.T) {
 			name:      "not found is not mutated",
 			ref:       "web",
 			wantErrIs: ErrNotFound,
-			wantErr:   "Application not found: web",
+			wantErr:   `Application not found: "web"`,
 		},
 		{
 			// A daemon that omits the ID must not make the call fall back
@@ -119,6 +129,7 @@ func TestLifecycleMutatesInspectedID(t *testing.T) {
 				return lifecycleInspect("")
 			},
 			wantErr: "container",
+			owned:   true,
 		},
 	}
 
@@ -126,6 +137,7 @@ func TestLifecycleMutatesInspectedID(t *testing.T) {
 		for _, sc := range scenarios {
 			t.Run(op.name+"/"+sc.name, func(t *testing.T) {
 				inspectPath := "/containers/" + sc.ref + "/json"
+				previousPath := "/containers/web_previous/json"
 				mutation := op.request(lifecycleAppID)
 
 				engine := &fakeEngine{
@@ -137,6 +149,8 @@ func TestLifecycleMutatesInspectedID(t *testing.T) {
 								return true
 							}
 							writeEngineJSON(w, http.StatusOK, sc.inspect())
+						case "GET " + previousPath:
+							writeEngineError(w, http.StatusNotFound)
 						case mutation:
 							w.WriteHeader(http.StatusNoContent)
 						default:
@@ -169,6 +183,9 @@ func TestLifecycleMutatesInspectedID(t *testing.T) {
 				}
 
 				want := []string{"GET " + inspectPath}
+				if op.startsContainer && sc.owned {
+					want = append(want, "GET "+previousPath)
+				}
 				if sc.wantMutation {
 					want = append(want, mutation)
 				}
@@ -182,6 +199,63 @@ func TestLifecycleMutatesInspectedID(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestGetAppLogsReadsInspectedID checks that logs are read from the
+// container whose ownership was checked, by its inspected ID, and never
+// from the caller's reference.
+func TestGetAppLogsReadsInspectedID(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		inspected string // ID returned by the inspect
+		wantLogs  bool
+	}{
+		{name: "full ID", inspected: lifecycleAppID, wantLogs: true},
+		{name: "empty inspected ID", inspected: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := &fakeEngine{
+				handle: func(w http.ResponseWriter, r *http.Request, path string, _ []byte) bool {
+					switch r.Method + " " + path {
+					case "GET /containers/web/json":
+						c := lifecycleInspect(tc.inspected)
+						c.Config.Tty = true
+						writeEngineJSON(w, http.StatusOK, c)
+					case "GET /containers/" + lifecycleAppID + "/logs":
+						w.WriteHeader(http.StatusOK)
+						_, _ = w.Write([]byte("hello\n"))
+					default:
+						t.Errorf("fake engine: unexpected request %s %s", r.Method, path)
+						writeEngineError(w, http.StatusNotImplemented)
+					}
+					return true
+				},
+			}
+			m := newFakeEngineManager(t, engine)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			logs, err := m.GetAppLogs(ctx, "web")
+			want := []string{"GET /containers/web/json"}
+			if tc.wantLogs {
+				if err != nil || logs != "hello\n" {
+					t.Fatalf("GetAppLogs = (%q, %v), want hello", logs, err)
+				}
+				want = append(want, "GET /containers/"+lifecycleAppID+"/logs")
+			} else if err == nil {
+				t.Fatalf("GetAppLogs with an empty inspected ID succeeded")
+			}
+
+			var got []string
+			for _, req := range engine.log() {
+				got = append(got, req.String())
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("requests:\n got %q\nwant %q", got, want)
+			}
+		})
 	}
 }
 

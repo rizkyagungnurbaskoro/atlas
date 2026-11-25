@@ -112,6 +112,12 @@ after verification.
 - **Concurrency:**
   - A process-local lock per app covers deploy, redeploy, rollback and
     name-addressed lifecycle calls, and answers 409 when busy.
+  - *Amendment (M12, 2026-11-25):* lifecycle calls by container ID or ID
+    prefix (and hex-only names, which Docker also resolves as an ID
+    prefix) take the same lock: the Controller resolves the reference,
+    locks the app the container's name belongs to (`<name>` or
+    `<name>_previous` lock `<name>`), then acts on the full ID. The
+    name-only rule for `<name>_previous` below still applies.
   - Deploy also refuses with 409 while a managed `<name>_previous` exists.
 
 ### Success conditions (owner decision 2)
@@ -122,7 +128,10 @@ All three must hold:
 - **SC2:** `WaitForReady(candidate)` returns ready. **Any `unknown` counts
   as failure.**
 - **SC3:** the request was not canceled before SC2 was observed. Client
-  disconnect, Ctrl-C and shutdown all lead to rollback.
+  disconnect and Ctrl-C cancel the request and start a rollback (which
+  can fail). A controller shutdown cancels the request only when the
+  60s drain expires; a gate that passes during the drain commits
+  (amended 2026-11-25, release audit; see ADR-0005).
 
 Proxy sync and removing the previous container are not conditions. A
 non-HTTP app therefore needs a Docker HEALTHCHECK to be redeployable.
@@ -178,6 +187,14 @@ Rollback and commit run on a detached context with a 60s bound.
 ### Invariants
 
 - **I1:** at most one container per app is running, outside D7.
+  - *Amendment (M12, 2026-11-25):* manual start and restart now uphold
+    I1 too. `StartApp` and `RestartApp` refuse `<name>_previous` while a
+    container named exactly `<name>` exists, and refuse `<name>` while an
+    Atlas-managed `<name>_previous` is running. Both answer 409 with
+    `ErrTwoVersions` (also `ErrConflict`) and change nothing; the message
+    points at `atlas apps rollback <name> --yes`, the supported way back
+    to the previous version. Names are compared exactly, so an ID-prefix
+    match is never taken for `<name>`.
 - **I2:** no volume is ever removed, and no container DELETE sets `v=1`.
 - **I3:** a container is removed only by its inspected ID, after the nonce
   or handle check.
@@ -191,6 +208,10 @@ Rollback and commit run on a detached context with a 60s bound.
   appears in `atlas apps list`.
 - `atlas apps rollback <name> --yes` restores the previous version.
 - `atlas apps delete <name>_previous --yes` accepts the new version.
+  Only in D5 (new version running): in D2, D3, D4 or D6 it discards the
+  last working version. Since the release audit the startup hint offers
+  it only for D5. The command itself checks only that `<name>_previous`
+  is managed and stopped.
 
 ### Data
 

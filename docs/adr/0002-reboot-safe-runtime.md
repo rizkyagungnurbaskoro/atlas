@@ -209,3 +209,16 @@ on Atlas-labeled containers only. The next proxy sync after the revert
 writes static upstreams again. Make sure every routed app is running
 first, otherwise the reload is rejected and the last known-good config
 stays active. No volumes, routes, or containers are lost.
+
+## Amendments (2026-11-25, release audit)
+
+- **Hostname.** The route hostname is no longer fixed to
+  `name + ".localhost"`. It is `<name>.<base domain>`, with the base
+  domain configurable since M6 ([ADR-0007](0007-app-reachability.md)).
+  The `.localhost` wording above describes the decision as made in M1.
+- **Follow-up debt resolved.** M3 reconciliation runs at controller
+  startup (with capped back-off) and every 30 seconds
+  (`cmd/controller/reconcile.go`, [ADR-0004](0004-proxy-reconciliation.md)).
+  The legacy `DeployApp` path no longer exists. Every Atlas-created app
+  and proxy container uses `runtimeRestartPolicy()`
+  (`internal/docker/runtime_policy.go`).

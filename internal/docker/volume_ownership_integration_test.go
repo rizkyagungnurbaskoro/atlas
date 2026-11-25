@@ -21,7 +21,7 @@ func TestVolumeOwnershipRejectedIntegration(t *testing.T) {
 	// Subtests have their own *testing.T, so resolve the manager here.
 	manager := requireDocker(t)
 
-	const imageName = "nginx:stable-alpine"
+	const imageName = atlasProxyImage
 	requireCachedImage(t, manager, imageName)
 
 	newSpec := func(t *testing.T, app, volumeName string) DeploySpec {

@@ -29,6 +29,15 @@ jobs:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
     steps:
+      # Refuse to run anywhere but an ephemeral GitHub-hosted runner,
+      # before anything else (including checkout) happens.
+      - name: Require a GitHub-hosted runner
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" != github-hosted ]; then
+            echo "::error::RUNNER_ENVIRONMENT='$RUNNER_ENVIRONMENT'; this job reconfigures dockerd and must only run on GitHub-hosted runners"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -107,6 +116,18 @@ jobs:
           done
           echo "::error::daemon did not report the disposable marker within 60s"
           exit 1
+
+      # Record the Nginx version behind the pinned proxy image. The pin
+      # is read from the integration script (kept equal to
+      # atlasProxyImage by TestProxyImagePinMatchesScripts). The
+      # throwaway container has no network and is removed on exit.
+      - name: Pinned proxy image version
+        run: |
+          image="$(sed -n "s/^readonly IMAGE='\([^']*\)'.*/\1/p" scripts/integration-test.sh)"
+          [ -n "$image" ] || { echo "::error::cannot read IMAGE from scripts/integration-test.sh"; exit 1; }
+          timeout 300 docker pull --quiet "$image"
+          docker image inspect --format 'image {{index .RepoDigests 0}} {{.Os}}/{{.Architecture}}' "$image"
+          timeout 60 docker run --rm --pull never --network none "$image" nginx -v
 
       - name: Integration tests (isolated + shared)
         env:

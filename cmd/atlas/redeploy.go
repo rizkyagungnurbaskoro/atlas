@@ -99,7 +99,7 @@ func redeployAppAt(w io.Writer, baseURL, filePath string) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/x-ndjson")
 
-	client := &http.Client{Timeout: redeployTimeout}
+	client := newControllerClient(redeployTimeout)
 
 	fmt.Fprintln(w, "Sending redeploy request to Atlas Controller...")
 	fmt.Fprintln(w, "Waiting for redeploy to complete...")
@@ -119,7 +119,7 @@ func redeployAppAt(w io.Writer, baseURL, filePath string) error {
 
 	case resp.StatusCode != http.StatusOK:
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("redeploy failed (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("redeploy failed (HTTP %d): %s", resp.StatusCode, terminalSafe(strings.TrimSpace(string(body))))
 	}
 
 	return readRedeployStream(w, resp.Body, payload, reach)
@@ -168,12 +168,12 @@ func readRedeployStream(w io.Writer, r io.Reader, payload []byte, reach reachabi
 			if stage == "" {
 				stage = "REDEPLOY"
 			}
-			fmt.Fprintf(w, "[%s] %s\n", stage, event.Message)
+			fmt.Fprintf(w, "[%s] %s\n", terminalSafe(stage), terminalSafe(event.Message))
 
 		case "error":
 			switch event.Rollback {
 			case "":
-				return fmt.Errorf("redeploy failed: %s", event.Message)
+				return fmt.Errorf("redeploy failed: %s", terminalSafe(event.Message))
 			case "restored":
 				fmt.Fprintln(w)
 				fmt.Fprintln(w, "Previous version restored.")
@@ -183,13 +183,13 @@ func readRedeployStream(w io.Writer, r io.Reader, payload []byte, reach reachabi
 				if id := containerIDToken(event.ContainerID); id != "" {
 					fmt.Fprintf(w, "Container ID: %s\n", id)
 				}
-				return fmt.Errorf("redeploy failed: %s", event.Message)
+				return fmt.Errorf("redeploy failed: %s", terminalSafe(event.Message))
 			default:
 				// "failed", or a value this CLI does not know: the
 				// previous version may not be running.
 				return &exitCodeError{
 					code: exitManualAction,
-					err:  fmt.Errorf("redeploy failed and the previous version was not restored: %s", event.Message),
+					err:  fmt.Errorf("redeploy failed and the previous version was not restored: %s", terminalSafe(event.Message)),
 				}
 			}
 
@@ -251,7 +251,7 @@ func rollbackAppTo(w io.Writer, baseURL, name string) error {
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	client := &http.Client{Timeout: lifecycleTimeout}
+	client := newControllerClient(lifecycleTimeout)
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -268,7 +268,7 @@ func rollbackAppTo(w io.Writer, baseURL, name string) error {
 
 	case resp.StatusCode != http.StatusOK:
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("rollback failed (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("rollback failed (HTTP %d): %s", resp.StatusCode, terminalSafe(strings.TrimSpace(string(body))))
 	}
 
 	var result struct {

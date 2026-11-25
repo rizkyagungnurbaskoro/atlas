@@ -57,6 +57,7 @@ main (f7d8945)
                              └─ mvp/m9-redeploy-rollback M9
                                  └─ mvp/m10-packaging       M10
                                      └─ mvp/m11-docs-e2e         M11
+                                         └─ mvp/m12-release-hardening M12
 ```
 
 Use merge commits (not squash), so the stacked branches keep their SHAs.
@@ -74,12 +75,15 @@ Use merge commits (not squash), so the stacked branches keep their SHAs.
 | M8 Readiness | review fixes applied; awaiting owner merge (after #9-#14) | `mvp/m8-readiness` (base: M6 branch) | [#15](https://github.com/rizkyagungnurbaskoro/atlas/pull/15) | `2e7d855` `4565f63` `9045cd2` `13bb7db` `5b80f34` + review fixes | local suite pass; CI standard + integration pass (22/22 shared, incl. 3 readiness tests on a real daemon); reviewer: approve with minor changes (P2-1 streaming-body false negative fixed; P3-1..P3-6 applied) |
 | M9 Redeploy & rollback | review fixes applied; awaiting owner merge (after #9-#15) (owner decisions 1-4 approved 2026-11-21) | `mvp/m9-redeploy-rollback` (base: M8 branch) | [#16](https://github.com/rizkyagungnurbaskoro/atlas/pull/16) | `d06cd7e`..`2712379` + review fixes | local suite pass; CI standard + integration pass (27/27 shared); review: changes requested (P1-1, P2-1, P2-2) → fixed; re-review: approve with minor changes (P3-a, P3-b applied) |
 | M10 Packaging & install | review fixes applied; awaiting owner merge (after #9-#16); publishing blocked pending approval | `mvp/m10-packaging` (base: M9 branch) | [#17](https://github.com/rizkyagungnurbaskoro/atlas/pull/17) | `7ef1afc` `7b175df` `5187465` `ea66981` + review fixes | local suite pass; reproducible build; CI build + ci + integration pass (27/27); reviewer: approve with minor changes (install.md P2s and P3s applied) |
-| M11 Docs & end-to-end validation | in review | `mvp/m11-docs-e2e` (base: M10 branch) | pending | see PR | docs link check clean; e2e guard refuses locally (exit 3); CI and review pending |
-| Final release-readiness audit | pending | — | — | — | — |
+| M11 Docs & end-to-end validation | review fixes applied; awaiting owner merge (after #9-#17) | `mvp/m11-docs-e2e` (base: M10 branch) | [#18](https://github.com/rizkyagungnurbaskoro/atlas/pull/18) | `0d896ac` `eaa8d1c` `2c73e91` `99eae98` `ee40f70` | CI build + ci + integration pass on `ee40f70` (27/27 shared, e2e PASS); reviewer: approve with minor changes (P3s applied in `ee40f70`) |
+| M12 Release hardening (final audit) | done: CI-green on `192ef17`, independently reviewed; awaiting owner merge (after #9-#18) | `mvp/m12-release-hardening` (base: M11 branch) | [#19](https://github.com/rizkyagungnurbaskoro/atlas/pull/19) | `71e79f7` `2b4c9bd` `2a70cde` interrupted-redeploy e2e, recovery tests, `b1881da` `271f03d` `3dc69da` `192ef17` | local suite pass on `192ef17`; CI build + ci + integration pass on `192ef17` (30/30 shared, e2e PASS incl. SIGKILL/SIGTERM-during-redeploy recovery); govulncheck clean on go1.27.4 |
+| Final release-readiness audit | decision drafted; see [release-readiness.md](release-readiness.md) | — | — | — | — |
 
 ## Open blockers
 
-None yet.
+No code blocker is open for the private beta. Public-release blockers
+(R-1 to R-4, R-6) and the full backlog are in
+[release-readiness.md](release-readiness.md#open-findings-release-blocker-backlog).
 
 ## Pending owner approvals
 
@@ -119,13 +123,128 @@ None yet.
   7-day workflow-run artifacts (`contents: read`). Also confirm the
   `atlas-controller` binary name (ADR-0010).
 - ADR status: ADRs 0001-0008 and 0010 are still "Proposed" although
-  implemented; the owner decides whether to mark them Accepted.
-- Optional: making `ATLAS_API_TOKEN` mandatory (follow-up to M5a).
+  implemented; the owner decides whether to mark them Accepted. The
+  release audit's per-ADR recommendation is in
+  [architecture-audit.md](architecture-audit.md#adr-recommendations);
+  the amendments it asked for are done.
+- **M12 compatibility (please confirm in PR #19):** the controller
+  refuses to start without `ATLAS_API_TOKEN` unless
+  `ATLAS_API_AUTH=disabled`; runtime hardening with no per-app opt-out;
+  `host_port` 8080/controller port and the app names
+  `atlas-proxy`/`atlas-network` are rejected; the proxy image is pinned
+  to `nginx:1.30-alpine@sha256:8eb2b554…` (legacy tag still accepted);
+  Go 1.27.4 is required.
+- **Licence and `SECURITY.md` (R-15):** needed before any public release,
+  and usage terms before inviting beta users.
+- Optional: Dependabot or Renovate for actions, modules and the proxy
+  pin (it opens PRs automatically).
 - Optional: migrating or removing the unlabeled development volume
   `atlas-persist-test-data` (see `docs/volumes.md`).
 
+## Integration plan
+
+Verified 2026-11-25. All PRs are drafts, `MERGEABLE`/`CLEAN`
+(#19: green on `271f03d`). All 78+ commits between `main` and the M12
+tip are authored and committed by the owner's identity, and none carries
+AI attribution.
+
+| Order | PR | Head branch | Base now | Checks |
+|---|---|---|---|---|
+| 1 | #9 M1 | `mvp/m1-reboot-safe-runtime` | `main` | ci, integration |
+| 2 | #10 M7 | `mvp/m7-deployment-identity` | M1 branch | ci, integration |
+| 3 | #11 M3 | `mvp/m3-proxy-reconciliation` | M7 branch | ci, integration |
+| 4 | #12 M4 | `mvp/m4-graceful-shutdown` | M3 branch | ci, integration |
+| 5 | #13 M5b | `mvp/m5b-configuration` | M4 branch | ci, integration |
+| 6 | #14 M6 | `mvp/m6-app-reachability` | M5b branch | ci, integration |
+| 7 | #15 M8 | `mvp/m8-readiness` | M6 branch | ci, integration |
+| 8 | #16 M9 | `mvp/m9-redeploy-rollback` | M8 branch | ci, integration |
+| 9 | #17 M10 | `mvp/m10-packaging` | M9 branch | build, ci, integration |
+| 10 | #18 M11 | `mvp/m11-docs-e2e` | M10 branch | build, ci, integration |
+| 11 | #19 M12 | `mvp/m12-release-hardening` | M11 branch | build, ci, integration |
+
+Procedure for each PR in order, done by the owner:
+
+1. Mark it ready for review.
+2. If its base is not `main` yet, retarget it:
+   `gh pr edit <n> --base main`. Its diff then shrinks to that milestone.
+3. Wait for its checks on `main` as the base, and merge with **"Create a
+   merge commit"**. Never squash or rebase: later branches contain these
+   exact commits.
+4. Do not delete the head branch until the next PR has been retargeted.
+
+After the last merge, check that `git rev-parse origin/main^{tree}`
+equals `git rev-parse origin/mvp/m12-release-hardening^{tree}`, and that
+the ci, integration and build workflows are green on the `main` commit
+itself.
+
+The sequence was simulated in a throwaway worktree: eleven `--no-ff`
+merges onto `f7d8945`, with no conflicts. The final tree equals the
+PR #19 head tree, so CI on the PR #19 head covers exactly what `main`
+will contain, provided nothing else is merged into `main` first. Green
+checks on the individual PRs are not, by themselves, proof that the
+combined `main` works. The tree-equality check above is what makes
+that true.
+
+## Agent contributions (final audit and M12)
+
+All work below happened in this session. Each agent's report is
+summarized here, and each claim was checked against code, local runs or
+CI logs before it was used.
+
+| Agent | Assigned scope | Findings | Corrections | Verification evidence |
+|---|---|---|---|---|
+| architect (2 rounds, read-only) | Round 1: architecture, M1–M11 integration, redeploy state machine, ADR consistency, release architecture. Round 2: M12 design review and the interrupted-redeploy recovery matrix | R1: no P0; 4 P1 (fail-open auth, no container hardening, unpinned proxy image, no vulnerability scan); 5 P2; 6 P3; ADR-by-ADR recommendations. R2: no P0/P1; M12-P2-1 (startup hint offered deleting `<app>_previous` in D4/D6); M12-P2-2 (hardening failures after commit cannot be rolled back); 12 doc statements overclaiming recovery | Designs only (it edits nothing). Its findings drove the M12 scope, the D5-only hint fix, the recovery doc corrections and the ADR amendments | Source reading with file:line; did not run tests (no shell). [architecture-audit.md](architecture-audit.md) |
+| go-engineer (3 tasks) | Audit of controller, CLI and Go code paths; then the M12 Go fixes; then recovery-path tests and checking every documented CLI command | Audit: no P0; P1 fail-open auth; P2: ID references bypass the per-app lock, inverted pull filter, shutdown versus rollback budget; 13 P3. Reproduced with overlay tests in the scratchpad | Fail-closed auth, ID-reference locking, ErrTwoVersions guard, pull-filter fix, reserved ports and names, path-traversal check, quoted logs, no CLI redirects, control-character escaping, logs read by inspected ID (`2b4c9bd`). 13 recovery tests, no production bug found; cli.md and api.md corrections | gofmt, vet, build, test, -race, -shuffle all passing in its worktree, re-run by the lead on the merged tree; coverage controller 87.8%, docker 84.0% |
+| platform-engineer (3 tasks) | Audit of Docker and Nginx security, CI and packaging; then M12 hardening, pinning, govulncheck and systemd docs; then real-daemon interrupted-redeploy e2e phases and a fresh-host doc check | Audit: no P0; P1 app and proxy hardening, PID limits, unpinned image; P2 no scan or update automation, no app isolation and open metadata egress, reserved `host_port`, incomplete systemd guidance, no disk quotas, Docker before 28.0 LAN routing | App and proxy hardening, the proxy pin with a legacy list and warnings, govulncheck step, OpenTelemetry v1.47.0, runner guard, `nginx -v` record, 3 integration tests, systemd unit and host docs (`71e79f7`). e2e SIGKILL/SIGTERM-during-redeploy phases; `DOCKER_HOST` and `ProtectHome` doc fixes | Unit tests local; integration and e2e only on CI (never on the owner's daemon): 30/30 shared, e2e PASS on `271f03d` |
+| reviewer (independent) | Independent assessment of the final implementation, evidence and the release decision | See [Independent review](#independent-review) | — | — |
+| lead (this session) | Coordination, consolidation, verification, commits | govulncheck findings GO-2026-6974/6975 (OpenTelemetry) and GO-2026-6859 (Go 1.27.3 `net/http`, caught by the new CI gate); pull-filter inversion confirmed; e2e did not cover `atlas apps logs` | Go 1.27.4 requirement; D5-only startup hint; recovery doc corrections; ADR 0002/0003/0005 amendments; `apps logs` e2e check; audit and readiness documents; merge simulation | Every CI result quoted is from saved run logs. Local runs: [release-readiness.md](release-readiness.md#evidence) |
+
+## Independent review
+
+The `reviewer` agent reviewed `271f03d` (code, tests, workflows, CI logs,
+release documents). It ran nothing itself: it traced the code and read
+the saved CI logs. It then re-reviewed `192ef17` after the fixes below.
+
+| Finding | Sev | Lead response | Re-review at `192ef17` |
+|---|---|---|---|
+| F1: a hex-only app name (`a`, `cafe`) that matches no container fell back to a Docker ID-prefix match, so Atlas acted on another app | P2 | Fixed by go-engineer in `3dc69da`: names under 12 hex characters resolve only to `<name>`/`<name>_previous`, otherwise 404 (security-audit S-20; 19 of 24 new subtests fail on the old code). 12+ characters stay ID prefixes (Docker short-ID length), accepted by the lead | Resolved; the 12-character cutoff is acceptable |
+| F2: no licence and no `SECURITY.md` | P2 | Owner decision, R-15: blocks Public; beta needs usage terms | Reflected |
+| F3: manager errors embedded the raw reference, so log forging was still possible | P3 | Fixed in `3dc69da` (references quoted; test with the real manager) | Resolved |
+| F4: CLI printed list, inspect and logs-header fields raw | P3 | Fixed in `3dc69da`; cli.md now states log content is passed through | Resolved |
+| F5: stale statements in the release documents | P3 | Corrected in `f22d838`, `192ef17` and the final docs commit. Evidence now cites `192ef17`; the local run records commit, tree and Go version | Resolved. Its one leftover, the hand-check output, is recorded below |
+| F6: OpenTelemetry contrib version skew | P3 | R-16 | Reflected |
+
+**Hand check of the controller binary** (commit `192ef17`, go1.27.4
+darwin/arm64, `DOCKER_HOST` set to a nonexistent socket):
+
+| Environment | Result | Exit |
+|---|---|---|
+| No `ATLAS_API_TOKEN`, no `ATLAS_API_AUTH` | `configuration error: ATLAS_API_TOKEN is not set; generate one with openssl rand -hex 32, or set ATLAS_API_AUTH=disabled …` | 1 |
+| `ATLAS_API_AUTH=bogus` | `invalid ATLAS_API_AUTH: the only accepted value is disabled …` | 1 |
+| `ATLAS_API_AUTH=disabled` plus a token | `ATLAS_API_TOKEN is set and ATLAS_API_AUTH=disabled; set only one of them` | 1 |
+| `ATLAS_API_AUTH=disabled` alone | Starts; logs `WARNING: API authentication disabled by ATLAS_API_AUTH=disabled …` | (stopped by hand) |
+| Valid 64-hex token | `auth=enabled`, `API authentication enabled`, listening; `HTTP server stopped` on SIGTERM | 0 |
+
+### Final verdicts (all four agents, at `192ef17`, CI green)
+
+| Agent | Local alpha | Private beta | Public self-hosted | Commercial | Additions accepted by the lead |
+|---|---|---|---|---|---|
+| reviewer | GO after merge | CONDITIONAL GO | **NO-GO** | NO-GO | — |
+| architect | GO after merge | CONDITIONAL GO (VM run required, or invitees told in writing) | **NO-GO** | NO-GO | R-18 (delete guard is advisory only); a stopped proxy blocks every redeploy (operational-readiness item 7); S-20 residual stated |
+| platform-engineer | GO after merge | CONDITIONAL GO, with the R-2 VM run as a **required** condition | **NO-GO** | NO-GO | Beta condition 5 made required; R-17 (environment claims wider than tested); Docker Hub needed for the first `atlas init`; scheduled govulncheck in the checklist; doc corrections (darwin/amd64, `Restart=on-failure` scope, `atlas init` on upgrade) |
+| go-engineer | GO | CONDITIONAL GO | **NO-GO** (Go side: R-1, R-6) | NO-GO | R-19 to R-22; S-8 and S-14 wording tightened |
+
+All four agree, independently of the lead: **no P0 or P1 is open, and
+the first public self-hosted release is NO-GO**, for the reasons in
+[release-readiness.md](release-readiness.md#public-release-blockers).
+
 ## Next implementation task
 
-Finish M11 (first real CI run of the end-to-end test, then review), then
-the final release-readiness audit and the GO / CONDITIONAL GO / NO-GO
-decision with the deliverables listed in the program brief.
+1. Done: the independent review findings were applied and re-reviewed,
+   and CI is green on `192ef17`.
+2. Owner: merge #9–#19 using the integration plan above, and decide the
+   approvals listed above and in [release-readiness.md](release-readiness.md).
+3. After the merge: run the release candidate checklist in
+   release-readiness.md on `main`. Then close R-1 (shutdown versus
+   rollback) and R-2 (VM reboot under systemd) before any public
+   release.

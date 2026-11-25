@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/rizkyagungnurbaskoro/atlas/internal/apiauth"
 	"github.com/rizkyagungnurbaskoro/atlas/internal/appaddr"
 	"github.com/rizkyagungnurbaskoro/atlas/internal/buildinfo"
 	"github.com/rizkyagungnurbaskoro/atlas/internal/controladdr"
@@ -61,9 +60,16 @@ func newRouter(manager AppManager) http.Handler {
 	return newRouterWithSyncer(manager, newProxySyncer(context.Background(), manager))
 }
 
-// newRouterWithSyncer builds the router. Every successful application
-// change triggers syncer, which is the only proxy update path.
+// newRouterWithSyncer builds the router reserving the default listen and
+// proxy ports.
 func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
+	return newRouterReserving(manager, syncer, reservedHostPortsFor(defaultListenAddr()))
+}
+
+// newRouterReserving builds the router. Every successful application
+// change triggers syncer, which is the only proxy update path. Deploy and
+// redeploy specs may not publish the reserved host ports.
+func newRouterReserving(manager AppManager, syncer *proxySyncer, reserved reservedHostPorts) http.Handler {
 	if syncer == nil {
 		panic("controller: newRouterWithSyncer requires a proxy syncer")
 	}
@@ -73,7 +79,7 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 	// One lock per application for deploy, redeploy, rollback and
 	// name-addressed lifecycle calls (ADR-0009, Concurrency).
 	locker := newAppLocker()
-	registerRedeployRoutes(mux, manager, syncer, locker)
+	registerRedeployRoutes(mux, manager, syncer, locker, reserved)
 
 	// Health endpoint
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -148,6 +154,10 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 		if err := spec.Validate(); err != nil {
 			writeJSON(w, http.StatusBadRequest,
 				map[string]string{"error": err.Error()})
+			return
+		}
+
+		if !reserved.allow(w, spec) {
 			return
 		}
 
@@ -226,6 +236,10 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 		if err := spec.Validate(); err != nil {
 			writeJSON(w, http.StatusBadRequest,
 				map[string]string{"error": err.Error()})
+			return
+		}
+
+		if !reserved.allow(w, spec) {
 			return
 		}
 
@@ -374,33 +388,22 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
-		containerID := r.PathValue("id")
-
-		if containerID == "" {
-			writeJSON(w, http.StatusBadRequest,
-				map[string]string{"error": "container ID is required"})
-			return
-		}
-
-		// A valid app name or container ID never contains "/". Rejecting
-		// it stops an escaped %2F reference from bypassing the per-app lock.
-		if strings.Contains(containerID, "/") {
-			writeJSON(w, http.StatusBadRequest,
-				map[string]string{"error": "invalid container reference"})
-			return
-		}
-
-		unlock, ok := locker.lockReference(w, containerID)
+		containerID, ok := pathReference(w, r)
 		if !ok {
 			return
 		}
-		defer unlock()
 
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 
-		if err := manager.StopApp(ctx, containerID); err != nil {
-			log.Printf("failed to stop application %s: %v", containerID, err)
+		locked, ok := locker.lockReference(ctx, w, manager, containerID)
+		if !ok {
+			return
+		}
+		defer locked.unlock()
+
+		if err := manager.StopApp(ctx, locked.target); err != nil {
+			log.Printf("failed to stop application %q: %v", truncateForLog(containerID), err)
 			writeAppError(w, err)
 			return
 		}
@@ -423,41 +426,30 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
-		containerID := r.PathValue("id")
-
-		if containerID == "" {
-			writeJSON(w, http.StatusBadRequest,
-				map[string]string{"error": "container ID is required"})
-			return
-		}
-
-		// A valid app name or container ID never contains "/". Rejecting
-		// it stops an escaped %2F reference from bypassing the per-app lock.
-		if strings.Contains(containerID, "/") {
-			writeJSON(w, http.StatusBadRequest,
-				map[string]string{"error": "invalid container reference"})
-			return
-		}
-
-		unlock, ok := locker.lockReference(w, containerID)
+		containerID, ok := pathReference(w, r)
 		if !ok {
 			return
 		}
-		defer unlock()
 
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 
-		if err := manager.StartApp(ctx, containerID); err != nil {
-			log.Printf("failed to start application %s: %v", containerID, err)
-			writeAppError(w, err)
+		locked, ok := locker.lockReference(ctx, w, manager, containerID)
+		if !ok {
+			return
+		}
+		defer locked.unlock()
+
+		if err := manager.StartApp(ctx, locked.target); err != nil {
+			log.Printf("failed to start application %q: %v", truncateForLog(containerID), err)
+			writeLifecycleError(w, locked.app, err)
 			return
 		}
 
 		// Report readiness (read-only, bounded), then reconcile proxy
 		// routes only after the change succeeded.
 		checker, _ := readinessCheckerFor(manager)
-		readiness := checkReadiness(r.Context(), checker, containerID, lifecycleReadinessOptions())
+		readiness := checkReadiness(r.Context(), checker, locked.target, lifecycleReadinessOptions())
 
 		proxySync := syncer.Trigger(r.Context(), "start")
 
@@ -478,41 +470,30 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
-		containerID := r.PathValue("id")
-
-		if containerID == "" {
-			writeJSON(w, http.StatusBadRequest,
-				map[string]string{"error": "container ID is required"})
-			return
-		}
-
-		// A valid app name or container ID never contains "/". Rejecting
-		// it stops an escaped %2F reference from bypassing the per-app lock.
-		if strings.Contains(containerID, "/") {
-			writeJSON(w, http.StatusBadRequest,
-				map[string]string{"error": "invalid container reference"})
-			return
-		}
-
-		unlock, ok := locker.lockReference(w, containerID)
+		containerID, ok := pathReference(w, r)
 		if !ok {
 			return
 		}
-		defer unlock()
 
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 
-		if err := manager.RestartApp(ctx, containerID); err != nil {
-			log.Printf("failed to restart application %s: %v", containerID, err)
-			writeAppError(w, err)
+		locked, ok := locker.lockReference(ctx, w, manager, containerID)
+		if !ok {
+			return
+		}
+		defer locked.unlock()
+
+		if err := manager.RestartApp(ctx, locked.target); err != nil {
+			log.Printf("failed to restart application %q: %v", truncateForLog(containerID), err)
+			writeLifecycleError(w, locked.app, err)
 			return
 		}
 
 		// Report readiness (read-only, bounded), then reconcile proxy
 		// routes only after the change succeeded.
 		checker, _ := readinessCheckerFor(manager)
-		readiness := checkReadiness(r.Context(), checker, containerID, lifecycleReadinessOptions())
+		readiness := checkReadiness(r.Context(), checker, locked.target, lifecycleReadinessOptions())
 
 		proxySync := syncer.Trigger(r.Context(), "restart")
 
@@ -533,33 +514,22 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
-		containerID := r.PathValue("id")
-
-		if containerID == "" {
-			writeJSON(w, http.StatusBadRequest,
-				map[string]string{"error": "container ID is required"})
-			return
-		}
-
-		// A valid app name or container ID never contains "/". Rejecting
-		// it stops an escaped %2F reference from bypassing the per-app lock.
-		if strings.Contains(containerID, "/") {
-			writeJSON(w, http.StatusBadRequest,
-				map[string]string{"error": "invalid container reference"})
-			return
-		}
-
-		unlock, ok := locker.lockReference(w, containerID)
+		containerID, ok := pathReference(w, r)
 		if !ok {
 			return
 		}
-		defer unlock()
 
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 
-		if err := manager.DeleteApp(ctx, containerID); err != nil {
-			log.Printf("failed to delete application %s: %v", containerID, err)
+		locked, ok := locker.lockReference(ctx, w, manager, containerID)
+		if !ok {
+			return
+		}
+		defer locked.unlock()
+
+		if err := manager.DeleteApp(ctx, locked.target); err != nil {
+			log.Printf("failed to delete application %q: %v", truncateForLog(containerID), err)
 			writeAppError(w, err)
 			return
 		}
@@ -582,28 +552,36 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
-		containerID := r.PathValue("id")
-
-		if containerID == "" {
-			writeJSON(w, http.StatusBadRequest,
-				map[string]string{"error": "container ID is required"})
-			return
-		}
-
-		// A valid app name or container ID never contains "/". Rejecting
-		// it stops an escaped %2F reference from bypassing the per-app lock.
-		if strings.Contains(containerID, "/") {
-			writeJSON(w, http.StatusBadRequest,
-				map[string]string{"error": "invalid container reference"})
+		containerID, ok := pathReference(w, r)
+		if !ok {
 			return
 		}
 
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 
-		logs, err := manager.GetAppLogs(ctx, containerID)
+		// A short hex app name is resolved first, so Docker's ID-prefix
+		// fallback never returns another application's logs.
+		target := containerID
+		if isShortHexAppName(containerID) {
+			detail, err := manager.InspectApp(ctx, containerID)
+			if err == nil && (detail == nil || detail.ID == "") {
+				err = errors.New("inspect returned no container ID")
+			}
+			if err == nil && !resolvedAsNamed(containerID, detail.Name) {
+				err = fmt.Errorf("%w: application %q", atlasdocker.ErrNotFound, containerID)
+			}
+			if err != nil {
+				log.Printf("failed to retrieve logs for %q: %v", truncateForLog(containerID), err)
+				writeAppError(w, err)
+				return
+			}
+			target = detail.ID
+		}
+
+		logs, err := manager.GetAppLogs(ctx, target)
 		if err != nil {
-			log.Printf("failed to retrieve logs for %s: %v", containerID, err)
+			log.Printf("failed to retrieve logs for %q: %v", truncateForLog(containerID), err)
 			writeAppError(w, err)
 			return
 		}
@@ -622,14 +600,20 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
-		containerID := r.PathValue("id")
+		containerID, ok := pathReference(w, r)
+		if !ok {
+			return
+		}
 
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 
 		app, err := manager.InspectApp(ctx, containerID)
+		if err == nil && app != nil && !resolvedAsNamed(containerID, app.Name) {
+			err = fmt.Errorf("%w: application %q", atlasdocker.ErrNotFound, containerID)
+		}
 		if err != nil {
-			log.Printf("failed to inspect application %s: %v", containerID, err)
+			log.Printf("failed to inspect application %q: %v", truncateForLog(containerID), err)
 			writeAppError(w, err)
 			return
 		}
@@ -654,6 +638,28 @@ func proxySyncMessage(outcome proxySyncOutcome) string {
 	default:
 		return "Proxy sync unavailable"
 	}
+}
+
+// pathReference returns the {id} path value of an application route. A
+// valid app name or container ID is never empty and never contains "/",
+// so both are refused with 400: an escaped %2F reference could otherwise
+// bypass the per-app lock or address a path Docker resolves differently.
+func pathReference(w http.ResponseWriter, r *http.Request) (string, bool) {
+	ref := r.PathValue("id")
+
+	if ref == "" {
+		writeJSON(w, http.StatusBadRequest,
+			map[string]string{"error": "container ID is required"})
+		return "", false
+	}
+
+	if strings.Contains(ref, "/") {
+		writeJSON(w, http.StatusBadRequest,
+			map[string]string{"error": "invalid container reference"})
+		return "", false
+	}
+
+	return ref, true
 }
 
 func writeAppError(w http.ResponseWriter, err error) {
@@ -686,6 +692,10 @@ func writeAppError(w http.ResponseWriter, err error) {
 	case errors.Is(err, atlasdocker.ErrAnonymousVolume):
 		status = http.StatusConflict
 		message = msgAnonymousVol
+
+	case errors.Is(err, atlasdocker.ErrTwoVersions):
+		status = http.StatusConflict
+		message = msgTwoVersionsGeneric
 
 	case errors.Is(err, atlasdocker.ErrConflict):
 		status = http.StatusConflict
@@ -752,10 +762,11 @@ type controllerConfig struct {
 	baseFromEnv bool
 }
 
-// loadControllerConfig reads the API token, then the listen address, then
-// the application base domain through lookup (normally os.LookupEnv), so
-// a bad token is reported first. Errors never contain the token, the
-// configured address or the base domain.
+// loadControllerConfig reads the API authentication settings, then the
+// listen address, then the application base domain through lookup
+// (normally os.LookupEnv), so a missing or bad token is reported first.
+// Errors never contain the token, the configured address or the base
+// domain.
 func loadControllerConfig(lookup func(string) (string, bool)) (controllerConfig, error) {
 	auth, err := loadAuthConfig(lookup)
 	if err != nil {
@@ -805,7 +816,7 @@ func logControllerConfig(cfg controllerConfig) {
 	if cfg.auth.enabled {
 		log.Printf("API authentication enabled")
 	} else {
-		log.Printf("WARNING: API authentication disabled: %s is not set; any local process can use the controller", apiauth.EnvToken)
+		log.Printf("WARNING: API authentication disabled by %s=%s; any local process can use the controller", envAuthMode, authModeDisabled)
 	}
 }
 

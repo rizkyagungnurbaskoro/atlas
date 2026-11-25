@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -34,36 +35,58 @@ func TestLoadControllerConfig(t *testing.T) {
 		wantErr     string // substring; "" means success
 	}{
 		{
-			name:     "defaults",
-			env:      map[string]string{},
+			name:     "defaults with explicit auth opt-out",
+			env:      map[string]string{envAuthMode: "disabled"},
 			wantAddr: "127.0.0.1:9000",
 		},
 		{
+			name:    "no token fails closed",
+			env:     map[string]string{},
+			wantErr: "ATLAS_API_TOKEN is not set; generate one with `openssl rand -hex 32`, or set ATLAS_API_AUTH=disabled to run without authentication (not recommended)",
+		},
+		{
+			name:    "missing token reported before bad address",
+			env:     map[string]string{controladdr.EnvAddr: "0.0.0.0:9000"},
+			wantErr: "ATLAS_API_TOKEN is not set",
+		},
+		{
+			name:    "token and opt-out are ambiguous",
+			env:     map[string]string{apiauth.EnvToken: token, envAuthMode: "disabled"},
+			wantErr: "set only one of them",
+		},
+		{
+			name:    "unknown auth mode",
+			env:     map[string]string{envAuthMode: "none"},
+			wantErr: "invalid ATLAS_API_AUTH",
+		},
+		{
 			name:        "custom base domain",
-			env:         map[string]string{appaddr.EnvBaseDomain: "apps.home.arpa"},
+			env:         map[string]string{appaddr.EnvBaseDomain: "apps.home.arpa", apiauth.EnvToken: token},
 			wantAddr:    "127.0.0.1:9000",
+			wantAuth:    true,
 			wantBase:    "apps.home.arpa",
 			wantBaseEnv: true,
 		},
 		{
 			name:    "invalid base domain",
-			env:     map[string]string{appaddr.EnvBaseDomain: "Apps.Example"},
+			env:     map[string]string{appaddr.EnvBaseDomain: "Apps.Example", apiauth.EnvToken: token},
 			wantErr: "invalid ATLAS_BASE_DOMAIN: use lowercase DNS labels",
 		},
 		{
 			name:    "empty base domain",
-			env:     map[string]string{appaddr.EnvBaseDomain: ""},
+			env:     map[string]string{appaddr.EnvBaseDomain: "", apiauth.EnvToken: token},
 			wantErr: "invalid ATLAS_BASE_DOMAIN: must not be empty",
 		},
 		{
 			name:    "bad address reported before bad base domain",
-			env:     map[string]string{controladdr.EnvAddr: "0.0.0.0:9000", appaddr.EnvBaseDomain: "1.2.3.4"},
+			env:     map[string]string{controladdr.EnvAddr: "0.0.0.0:9000", appaddr.EnvBaseDomain: "1.2.3.4", apiauth.EnvToken: token},
 			wantErr: "invalid ATLAS_CONTROLLER_ADDR",
 		},
 		{
 			name:     "proxy address is not read by the controller",
-			env:      map[string]string{appaddr.EnvProxyAddr: "0.0.0.0:8080"},
+			env:      map[string]string{appaddr.EnvProxyAddr: "0.0.0.0:8080", apiauth.EnvToken: token},
 			wantAddr: "127.0.0.1:9000",
+			wantAuth: true,
 		},
 		{
 			name:     "token only",
@@ -73,7 +96,7 @@ func TestLoadControllerConfig(t *testing.T) {
 		},
 		{
 			name:        "custom ipv6 address",
-			env:         map[string]string{controladdr.EnvAddr: "[::1]:19000"},
+			env:         map[string]string{controladdr.EnvAddr: "[::1]:19000", envAuthMode: "disabled"},
 			wantAddr:    "[::1]:19000",
 			wantFromEnv: true,
 		},
@@ -86,12 +109,12 @@ func TestLoadControllerConfig(t *testing.T) {
 		},
 		{
 			name:    "non-loopback address",
-			env:     map[string]string{controladdr.EnvAddr: "0.0.0.0:9000"},
+			env:     map[string]string{controladdr.EnvAddr: "0.0.0.0:9000", apiauth.EnvToken: token},
 			wantErr: "invalid ATLAS_CONTROLLER_ADDR: host must be",
 		},
 		{
 			name:    "empty address",
-			env:     map[string]string{controladdr.EnvAddr: ""},
+			env:     map[string]string{controladdr.EnvAddr: "", apiauth.EnvToken: token},
 			wantErr: "invalid ATLAS_CONTROLLER_ADDR: must be host:port",
 		},
 		{
@@ -112,7 +135,10 @@ func TestLoadControllerConfig(t *testing.T) {
 				if cfg.auth.configured || cfg.addr != (listenAddr{}) || cfg.baseDomain != "" {
 					t.Errorf("configuration returned with an error")
 				}
-				for _, v := range tt.env {
+				for k, v := range tt.env {
+					if k == envAuthMode && v == authModeDisabled {
+						continue // the documented literal, not a secret
+					}
 					if len(v) >= 4 && strings.Contains(err.Error(), v) {
 						t.Errorf("error %q contains a configured value", err)
 					}
@@ -188,6 +214,67 @@ func TestServerCustomAddrKeepsHostAllowlist(t *testing.T) {
 	}
 }
 
+// TestDeployRejectsReservedHostPorts checks that deploy, streaming deploy
+// and redeploy refuse a spec publishing the controller's listen port or
+// the proxy port with a fixed 400 before any manager call, and that the
+// controller port follows a custom listen address.
+func TestDeployRejectsReservedHostPorts(t *testing.T) {
+	custom, _, err := loadListenAddr(envLookup(map[string]string{controladdr.EnvAddr: "127.0.0.1:19000"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name     string
+		addr     listenAddr
+		hostPort string
+		wantCode map[string]int // by path; missing means 400
+	}{
+		{name: "default controller port", addr: defaultListenAddr(), hostPort: "9000"},
+		{name: "proxy port", addr: defaultListenAddr(), hostPort: "8080"},
+		{name: "custom controller port", addr: custom, hostPort: "19000"},
+		{name: "proxy port with custom address", addr: custom, hostPort: "8080"},
+		{
+			name: "default port is free with custom address", addr: custom, hostPort: "9000",
+			wantCode: map[string]int{"/deploy": http.StatusCreated, "/deploy/stream": http.StatusOK, "/redeploy/stream": http.StatusOK},
+		},
+		{
+			name: "other port", addr: defaultListenAddr(), hostPort: "8082",
+			wantCode: map[string]int{"/deploy": http.StatusCreated, "/deploy/stream": http.StatusOK, "/redeploy/stream": http.StatusOK},
+		},
+	}
+
+	for _, tt := range tests {
+		for _, path := range []string{"/deploy", "/deploy/stream", "/redeploy/stream"} {
+			t.Run(tt.name+path, func(t *testing.T) {
+				manager := &recordingManager{}
+				server := newServer(tt.addr, manager, authDisabled(), newProxySyncer(context.Background(), manager))
+				body := strings.Replace(securityValidSpec, `"host_port":8082`, `"host_port":`+tt.hostPort, 1)
+
+				rec := httptest.NewRecorder()
+				server.Handler.ServeHTTP(rec, newLocalRequest(http.MethodPost, path, body))
+
+				want, ok := tt.wantCode[path]
+				if !ok {
+					want = http.StatusBadRequest
+				}
+				if rec.Code != want {
+					t.Fatalf("POST %s host_port %s = %d %q, want %d", path, tt.hostPort, rec.Code, rec.Body.String(), want)
+				}
+				if want != http.StatusBadRequest {
+					return
+				}
+				if want := `{"error":"` + msgReservedHostPort + `"}` + "\n"; rec.Body.String() != want {
+					t.Errorf("body = %q, want %q", rec.Body.String(), want)
+				}
+				if calls := manager.Calls(); len(calls) != 0 {
+					t.Errorf("manager calls = %v, want none", calls)
+				}
+			})
+		}
+	}
+}
+
 func TestNewServerZeroListenAddrPanics(t *testing.T) {
 	defer func() {
 		if recover() == nil {
@@ -228,11 +315,11 @@ func TestLogControllerConfig(t *testing.T) {
 		wantMore string
 	}{
 		{
-			name:     "defaults",
-			env:      map[string]string{},
+			name:     "defaults with explicit auth opt-out",
+			env:      map[string]string{envAuthMode: "disabled"},
 			wantLine: "configuration: listen=127.0.0.1:9000 (source=default) auth=disabled",
 			wantBase: "configuration: base_domain=localhost (source=default)",
-			wantMore: "WARNING: API authentication disabled: ATLAS_API_TOKEN is not set",
+			wantMore: "WARNING: API authentication disabled by ATLAS_API_AUTH=disabled; any local process can use the controller",
 		},
 		{
 			name:     "custom address with token",
@@ -243,7 +330,7 @@ func TestLogControllerConfig(t *testing.T) {
 		},
 		{
 			name:     "custom base domain",
-			env:      map[string]string{appaddr.EnvBaseDomain: "apps.home.arpa"},
+			env:      map[string]string{appaddr.EnvBaseDomain: "apps.home.arpa", envAuthMode: "disabled"},
 			wantLine: "configuration: listen=127.0.0.1:9000 (source=default) auth=disabled",
 			wantBase: "configuration: base_domain=apps.home.arpa (source=ATLAS_BASE_DOMAIN)",
 			wantMore: "WARNING: API authentication disabled",
@@ -280,5 +367,28 @@ func TestLogControllerConfig(t *testing.T) {
 				t.Errorf("log contains the token")
 			}
 		})
+	}
+}
+
+// TestRunRefusesMissingTokenBeforeDocker checks that a controller started
+// without ATLAS_API_TOKEN and without the explicit opt-out exits with an
+// actionable configuration error before it creates a Docker client or
+// listens. An invalid base domain is a backstop: if the token check ever
+// passed, run would still fail instead of serving.
+func TestRunRefusesMissingTokenBeforeDocker(t *testing.T) {
+	for _, key := range []string{apiauth.EnvToken, envAuthMode} {
+		t.Setenv(key, "") // registers the restore of the previous value
+		os.Unsetenv(key)
+	}
+	t.Setenv("DOCKER_HOST", "unix:///nonexistent/atlas-test.sock")
+	t.Setenv(appaddr.EnvBaseDomain, "Invalid.Example")
+
+	logs := captureLog(t)
+	err := run()
+	if err == nil || !strings.Contains(err.Error(), "configuration error: ATLAS_API_TOKEN is not set") {
+		t.Fatalf("run() = %v, want the missing-token configuration error", err)
+	}
+	if strings.Contains(logs.String(), "configuration: listen=") {
+		t.Errorf("log = %q, want no configuration line before the error", logs.String())
 	}
 }

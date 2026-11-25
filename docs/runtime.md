@@ -285,8 +285,13 @@ started by this redeploy; readiness is `ready`; the request was not
 canceled before that. **Any `not_ready` or `unknown` result rolls back**
 (for example `probe_unavailable` or `proxy_unavailable`), so an app
 that does not answer HTTP needs a Docker `HEALTHCHECK` to be
-redeployable. Closing the connection, Ctrl-C in the CLI, a controller
-shutdown or the 5-minute budget all roll back too. Removing the previous
+redeployable. Closing the connection, Ctrl-C in the CLI and the
+5-minute budget cancel the redeploy and start a rollback, which can
+itself fail (`rollback: failed`, exit 2). A controller shutdown does not
+cancel a redeploy during the 60-second drain: a readiness gate that
+passes in that time commits. A gate still running when the drain ends
+is canceled and rolled back, but the rollback can be cut off (see
+[Stopping the controller](#stopping-the-controller)). Removing the previous
 container and the proxy sync are not conditions: if the removal fails
 the redeploy still succeeds, with a warning to run
 `atlas apps delete <name>_previous --yes`. After that warning, use
@@ -378,18 +383,156 @@ and `web_previous` appears in `atlas apps list`. Then either:
   it answers 409 and changes nothing), then starts `web_previous` and
   renames it to `web`. The restored version is left running. It answers
   404 when there is no `web_previous`.
-- `atlas apps delete web_previous --yes` — keeps the new version (only
-  when `web` is running and you have checked it). Use this one after a
-  successful redeploy that warned the previous version was kept.
+- `atlas apps delete web_previous --yes` — keeps the new version. Use
+  it **only in state D5** (`web` running) after you have checked `web`,
+  or after a successful redeploy that warned the previous version was
+  kept. The command checks only that `web_previous` is Atlas-managed and
+  stopped (a running one is refused with 409); it does not check `web`.
+  In D2, D3, D4 or D6 it would discard the last working version, so the
+  startup hint offers only the rollback there. It never removes volumes.
 
 `web_previous` can only be stopped, started, restarted or deleted by
-that exact name, never by its container ID or an ID prefix (409): the
-name is covered by the app's operation lock, an ID is not.
+that exact name, never by its container ID or an ID prefix (409). Any
+lifecycle call by container ID or ID prefix is first resolved to its
+app and takes that app's operation lock, so it gets `409` (busy) while
+a deploy or redeploy of the app is running. Starting or restarting
+`web_previous` while a container named `web` exists, or `web` while an
+Atlas-managed `web_previous` is running, is refused with `409`: use
+`atlas apps rollback web --yes` instead.
 
 States (`N` = `web`, `P` = `web_previous`): D2 P running, no N; D3 P
 stopped, no N; D4 N created but not started; D5 N running, not
 committed; D6 N exited or restarting; D7 changed outside Atlas (for
 example both running) — inspect with `docker ps -a` and fix manually.
+
+## Container runtime hardening
+
+Since M12 every container Atlas creates runs with a fixed, restricted
+runtime policy. There is no per-app opt-out in the MVP.
+
+| Setting | Apps (deploy and redeploy) | `atlas-proxy` (when created) |
+|---|---|---|
+| Capabilities | drop `ALL`, add `CHOWN DAC_OVERRIDE FOWNER FSETID KILL NET_BIND_SERVICE SETGID SETUID` | drop `ALL`, add `CHOWN SETGID SETUID NET_BIND_SERVICE KILL` |
+| `--security-opt` | `no-new-privileges:true` | `no-new-privileges:true` |
+| `--pids-limit` | 1024 | 512 |
+| Memory | `memory_mb` from the spec, `--memory-swap` equal (no swap) | 256 MiB, no swap |
+| Privileged | explicitly `false` | explicitly `false` |
+| Image | from the spec | pinned `nginx:1.30-alpine@sha256:8eb2b554…` ([ADR-0010 amendment](adr/0010-packaging.md#amendment-m12-2026-11-pinned-proxy-image)) |
+
+What this removes compared with Docker's defaults: `NET_RAW`, `MKNOD`,
+`SYS_CHROOT`, `SETFCAP`, `SETPCAP` and `AUDIT_WRITE` (the proxy also
+loses `DAC_OVERRIDE`, `FOWNER` and `FSETID`), and the ability of
+setuid/setgid binaries and file capabilities to raise privileges.
+
+Images that may break, and what you see:
+
+- **Raw sockets / ICMP:** `ping`, `traceroute`, `arping`, DHCP clients,
+  packet capture (`tcpdump`). They fail with "Operation not permitted";
+  an app whose entrypoint depends on them exits.
+- **`chroot`**, creating device nodes (`mknod`), or setting file
+  capabilities (`setcap`) at runtime.
+- **`sudo`, `su` and other setuid binaries.** Under `no-new-privileges`
+  they cannot gain privileges. Images that start as root and drop
+  privileges with `su-exec`, `gosu` or `setpriv` (for example the
+  official `redis`, `postgres` and `nginx` images) keep working; CI
+  verifies `redis:7.4-alpine` with a named volume.
+- **More than 1024 tasks** (processes plus threads) in one app, for
+  example a large thread pool or a pre-fork server with many workers:
+  `fork`/`clone` fails with "Resource temporarily unavailable".
+- **Swap:** an app that relied on swapping beyond `memory_mb` is now
+  OOM-killed at its limit (it restarts per the restart policy). Raise
+  `memory_mb` instead.
+- **Proxy configuration permissions:** without `DAC_OVERRIDE`, Nginx
+  can only read a world-readable `default.conf`. `atlas init` creates it
+  with mode `0644` regardless of the umask, and refuses to create a
+  proxy when the existing file is not world-readable:
+  `proxy configuration file must be world-readable …; run: chmod 0644 <path>`.
+  The file holds no secrets.
+
+How existing installations adopt it:
+
+- **Apps:** nothing changes for running apps. The policy is applied the
+  next time an app is deployed or redeployed (`atlas apps redeploy`). A
+  redeploy that fails its readiness gate rolls back to the previous
+  container, which keeps its old, unhardened settings. **A problem that
+  appears only after the redeploy committed** (more than 1024 tasks under
+  load, an OOM kill now that swap is off, a setuid binary used later)
+  **cannot be rolled back by Atlas**: the previous container is removed
+  at commit, and deploying the old image again applies the same policy.
+  Before upgrading, try the image under the same policy on a test host:
+  `docker run --rm --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE
+  --cap-add FOWNER --cap-add FSETID --cap-add KILL --cap-add
+  NET_BIND_SERVICE --cap-add SETGID --cap-add SETUID --security-opt
+  no-new-privileges --pids-limit 1024 --memory <memory_mb>m
+  --memory-swap <memory_mb>m <image>`. Apps named `atlas-proxy` or `atlas-network`, or with a
+  `host_port` of 8080 or the controller's port, can no longer be
+  redeployed (400); deploy them again under another name or port. Check an app (read-only):
+
+  ```bash
+  docker inspect <app> --format '{{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}} pids={{.HostConfig.PidsLimit}}'
+  docker exec <app> grep -E '^(NoNewPrivs|CapEff)' /proc/1/status
+  ```
+
+- **Proxy:** an existing `atlas-proxy` is never updated or recreated
+  automatically. It still validates, and `atlas init` prints, for
+  example:
+
+  ```
+  Warning: atlas-proxy was created without runtime hardening (missing: …); recreate it to adopt (see docs/runtime.md, "Recreating the proxy")
+  Warning: atlas-proxy uses the legacy image "nginx:stable-alpine", not the pinned "nginx:1.30-alpine@sha256:…"; recreate it to adopt the pin …
+  ```
+
+  To adopt the hardening and the pin, recreate it as below.
+
+### Recreating the proxy
+
+This removes the `atlas-proxy` container (only that container), so it
+needs the owner's approval. Apps, volumes, `atlas-network` and
+`ATLAS_HOME` are not affected. Routing is down from step 3 until step 4
+completes (typically seconds); the routes file is rebuilt by the
+controller's reconcile.
+
+1. Verify that the container is the Atlas proxy. The output must be the
+   container ID followed by `true`; if it is not, stop and do not remove
+   it:
+
+   ```bash
+   docker inspect atlas-proxy --format '{{.Id}} {{index .Config.Labels "atlas.proxy"}}'
+   ```
+
+2. Make sure the configuration is world-readable:
+   `chmod 0644 "$ATLAS_HOME/.atlas-local/nginx/default.conf"`.
+3. Remove only that proxy, by the ID from step 1: `docker rm -f <id>`.
+4. Run `atlas init` as the same user, with the same `ATLAS_HOME` and
+   `ATLAS_PROXY_ADDR` as before. It creates a hardened proxy from the
+   pinned image and checks readiness. It must print no `Warning:` line.
+5. With the controller running, routes return within about 30 seconds
+   (the next reconcile rewrites the routes file); or run any lifecycle
+   command, for example `atlas apps restart <app>`.
+
+If step 4 fails, read its error (for example an image pull failure)
+and run `atlas init` again; there is nothing to restore, because the old
+proxy held no state besides the generated routes.
+
+### Residual risks
+
+- **No isolation between apps.** All apps share the `atlas-network`
+  bridge and can reach each other on any port. Do not co-host mutually
+  untrusted apps.
+- **Cloud metadata egress.** Containers can reach anything the host can,
+  including a cloud provider's instance metadata service. Block it with
+  a `DOCKER-USER` rule (iptables; persist it with your distribution's
+  firewall tooling):
+
+  ```bash
+  sudo iptables -I DOCKER-USER -d 169.254.169.254/32 -j DROP
+  ```
+
+- **No disk quotas.** Container writable layers and named volumes share
+  the host's disk; only logs are bounded (see
+  [Log rotation](#log-rotation)).
+- **Root inside containers.** Images that run as root still do, without
+  the dropped capabilities; user namespaces are not enabled.
 
 ## Upgrading an existing installation
 
@@ -422,6 +565,11 @@ example both running) — inspect with `docker ps -a` and fix manually.
    for an app. Recreating `atlas-proxy` means removing it,
    which needs explicit owner approval. Named volumes survive an app
    redeploy (see [volumes.md](volumes.md)).
+5. Since M12, new and redeployed apps and a newly created proxy run with
+   [Container runtime hardening](#container-runtime-hardening), and new
+   proxies use the pinned image. An existing proxy keeps working with
+   `nginx:stable-alpine` and its old settings; `atlas init` prints a
+   `Warning:` line until you [recreate it](#recreating-the-proxy).
 
 ## Stopping the controller
 
@@ -441,6 +589,15 @@ Ctrl-C (`SIGINT`). It then shuts down gracefully
 4. The background proxy sync stops, the Docker client closes, and the
    controller logs `HTTP server stopped` and exits with status 0.
 
+Do not stop the controller while a redeploy is running. A redeploy
+whose readiness gate passes during the drain commits normally. One
+still in its gate when the drain ends is canceled and rolled back, but
+the controller then waits only about 25 more seconds for handlers (15s,
+then up to 10s while the proxy syncer stops) before it closes its
+Docker client, so it can exit before the rollback finishes. The app is then left in one of the states above;
+the next start of the controller reports it, and
+`atlas apps rollback <name> --yes` completes it.
+
 A full stop takes at most about 85 seconds. Under systemd, keep
 `TimeoutStopSec` at 90 seconds or more (90s is the default), or the
 service is killed before cleanup finishes. If you ever run the controller
@@ -457,36 +614,98 @@ in `systemctl show`). Never commit this file. See
 [security.md](security.md) for the variables and
 [ADR-0006](adr/0006-configuration.md) for the rules.
 
+Requirements: Docker Engine **28.0 or newer** on the same host (CI
+verifies Docker Engine 28.0.4).
+
+Create a dedicated system user and give it Docker access:
+
 ```bash
-# Assumes a dedicated "atlas" service user.
+sudo useradd --system --user-group --home-dir /var/lib/atlas --no-create-home \
+  --shell /usr/sbin/nologin atlas
+sudo usermod -aG docker atlas
+sudo install -d -m 0750 -o atlas -g atlas /var/lib/atlas   # ATLAS_HOME
 sudo install -d -m 0750 /etc/atlas
 sudo install -m 0600 -o atlas -g atlas /dev/null /etc/atlas/controller.env
 ```
 
+> **Membership of the `docker` group is equivalent to root on the
+> host:** anyone who can act as `atlas` can start a privileged container
+> and take over the machine. Use the account only for Atlas, never log
+> in as it, and keep `/etc/atlas` and `ATLAS_HOME` restricted. See
+> [security.md](security.md).
+
 `/etc/atlas/controller.env` (mode `0600`):
 
 ```ini
+# The local Docker Engine socket. Never a tcp:// endpoint. Required
+# under this unit: without it the controller runs `docker context show`
+# (needs the docker CLI and $HOME/.docker). Do not set DOCKER_CONTEXT;
+# it takes precedence over DOCKER_HOST (internal/docker/context.go).
+DOCKER_HOST=unix:///var/run/docker.sock
 # Loopback only; 127.0.0.1, [::1] or localhost. Omit for 127.0.0.1:9000.
 ATLAS_CONTROLLER_ADDR=127.0.0.1:9000
 # Generate with: openssl rand -hex 32
 ATLAS_API_TOKEN=<64 hex characters>
 ```
 
-Unit excerpt:
+`/etc/systemd/system/atlas-controller.service`:
 
 ```ini
+[Unit]
+Description=Atlas controller
+After=docker.service
+Wants=docker.service
+
 [Service]
+Type=simple
 User=atlas
+Group=atlas
 EnvironmentFile=/etc/atlas/controller.env
 # The binary built from ./cmd/controller (go build -o atlas-controller ./cmd/controller).
 ExecStart=/usr/local/bin/atlas-controller
+Restart=on-failure
+RestartSec=5
+# Graceful shutdown takes at most about 85s (see Stopping the controller).
 TimeoutStopSec=90
+
+# Sandboxing. The controller writes no files and never reads
+# ATLAS_HOME: it talks to Docker over the socket (proxy routes are
+# copied into atlas-proxy through the Docker API) and listens on
+# loopback TCP. atlas init (run separately, see install.md) is what
+# writes ATLAS_HOME, and dockerd, not the controller, resolves the
+# proxy's bind mount, so no ReadWritePaths= is needed and ProtectHome=
+# does not matter even for an ATLAS_HOME under /home. HOME (the service
+# user's /var/lib/atlas) is not used while DOCKER_HOST is set.
+# Connecting to the Docker socket works on a read-only /run.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
 ```
 
-`User=atlas` needs access to the Docker socket (for example membership of
-the `docker` group), or the service fails when it connects to Docker.
-That access is equivalent to root on the host; see
-[security.md](security.md).
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now atlas-controller
+journalctl -u atlas-controller -n 20
+```
+
+`User=atlas` needs access to the Docker socket (the `docker` group
+above), or the service fails when it connects to Docker.
+
+The sandbox applies only to the controller. The CLI (`atlas init`,
+`atlas apps …`) runs outside it, so `ProtectHome=yes` never affects the
+CLI or an `ATLAS_HOME` under `/home`. If you later run `atlas init` from
+the unit's environment (for example as `ExecStartPre=`) instead of
+`sudo -u atlas`, init must write `ATLAS_HOME`: add
+`ReadWritePaths=/var/lib/atlas` (your `ATLAS_HOME`). That works only
+outside `/home`, `/root` and `/run/user`: `ProtectHome=yes` makes those
+inaccessible, and `ReadWritePaths=` does not reopen them. For an
+`ATLAS_HOME` under `/home`, use `ProtectHome=tmpfs` with
+`BindPaths=<ATLAS_HOME>` instead.
 
 An invalid value stops the service at startup with
 `configuration error: invalid ATLAS_CONTROLLER_ADDR: …` (or
@@ -509,6 +728,9 @@ for example `ATLAS_CONTROLLER_URL=http://127.0.0.1:19000`.
 | `atlas init`: `proxy port binding mismatch: expected …, got …` | `ATLAS_PROXY_ADDR` differs from the existing proxy's binding | Unset it or set it to the "got" address, or follow [Changing the proxy address](#changing-the-proxy-address) |
 | `atlas init`: `not labeled atlas.proxy=true` | A container named `atlas-proxy` that Atlas did not create | Rename or remove that container yourself after checking what it is; Atlas never touches it |
 | `404` for every app after changing `ATLAS_BASE_DOMAIN` | Apps carry the old hostname label | Redeploy them, or restore the old value (see [Changing the base domain](#changing-the-base-domain)) |
+| `atlas init`: `Warning: atlas-proxy was created without runtime hardening` or `… uses the legacy image …` | Proxy created by an Atlas version before M12 | Nothing is broken; to adopt, [recreate the proxy](#recreating-the-proxy) |
+| `atlas init`: `proxy configuration file must be world-readable` | `default.conf` was created under a restrictive umask | `chmod 0644 <path>`, then run `atlas init` again |
+| A deploy is `not_ready`, or a redeploy rolls back, and `atlas apps logs` shows "Operation not permitted" or "Resource temporarily unavailable" | The image needs a dropped capability, a setuid binary, or more than 1024 tasks | See [Container runtime hardening](#container-runtime-hardening). A rolled-back redeploy leaves the previous (unhardened) version running; deploy an image that works without those privileges |
 
 After a daemon restart, the controller reconciles proxy routes on its
 own: at startup and then every 30 seconds (see

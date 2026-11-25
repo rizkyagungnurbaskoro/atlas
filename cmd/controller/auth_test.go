@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/rizkyagungnurbaskoro/atlas/internal/apiauth"
 )
 
 const unauthorizedBody = `{"error":"unauthorized"}` + "\n"
@@ -311,18 +313,8 @@ func TestAuthZeroConfigPanics(t *testing.T) {
 func TestLoadAuthConfig(t *testing.T) {
 	token := randomTestToken(t)
 
-	t.Run("unset disables", func(t *testing.T) {
-		auth, err := loadAuthConfig(func(string) (string, bool) { return "", false })
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !auth.configured || auth.enabled {
-			t.Fatalf("auth = %+v, want configured and disabled", auth)
-		}
-	})
-
-	t.Run("valid enables", func(t *testing.T) {
-		auth, err := loadAuthConfig(func(string) (string, bool) { return token, true })
+	t.Run("valid token enables", func(t *testing.T) {
+		auth, err := loadAuthConfig(envLookup(map[string]string{apiauth.EnvToken: token}))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -331,17 +323,68 @@ func TestLoadAuthConfig(t *testing.T) {
 		}
 	})
 
-	for _, bad := range []string{"", strings.Repeat(" ", 40), token[:31], token + "\n", token + " "} {
-		auth, err := loadAuthConfig(func(string) (string, bool) { return bad, true })
-		if err == nil {
-			t.Fatalf("invalid token accepted")
-		}
-		if auth.configured {
-			t.Errorf("invalid token produced a usable configuration")
-		}
-		if trimmed := strings.TrimSpace(bad); trimmed != "" && strings.Contains(err.Error(), trimmed) {
-			t.Errorf("error %q contains the token value", err)
-		}
+	disabled := []struct {
+		name string
+		env  map[string]string
+	}{
+		{"explicit opt-out", map[string]string{envAuthMode: "disabled"}},
+		{"explicit opt-out with empty token", map[string]string{envAuthMode: "disabled", apiauth.EnvToken: ""}},
+	}
+	for _, tt := range disabled {
+		t.Run(tt.name, func(t *testing.T) {
+			auth, err := loadAuthConfig(envLookup(tt.env))
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !auth.configured || auth.enabled {
+				t.Fatalf("auth configured=%v enabled=%v, want configured and disabled", auth.configured, auth.enabled)
+			}
+		})
+	}
+
+	refused := []struct {
+		name    string
+		env     map[string]string
+		wantErr error  // nil: only a substring is checked
+		wantSub string // substring of the error
+	}{
+		{"unset token fails closed", map[string]string{}, errTokenMissing, "openssl rand -hex 32"},
+		{"empty token fails closed", map[string]string{apiauth.EnvToken: ""}, errTokenMissing, "ATLAS_API_AUTH=disabled"},
+		{"empty mode is unset", map[string]string{envAuthMode: ""}, errTokenMissing, "ATLAS_API_TOKEN is not set"},
+		{"token and opt-out are ambiguous", map[string]string{apiauth.EnvToken: token, envAuthMode: "disabled"}, errAuthAmbiguous, "set only one"},
+		{"invalid token and opt-out are ambiguous", map[string]string{apiauth.EnvToken: "short", envAuthMode: "disabled"}, errAuthAmbiguous, "set only one"},
+		{"unknown mode", map[string]string{envAuthMode: "off"}, errAuthModeInvalid, "invalid ATLAS_API_AUTH"},
+		{"mode is case-sensitive", map[string]string{envAuthMode: "Disabled"}, errAuthModeInvalid, "invalid ATLAS_API_AUTH"},
+		{"unknown mode with token", map[string]string{envAuthMode: "enabled", apiauth.EnvToken: token}, errAuthModeInvalid, "invalid ATLAS_API_AUTH"},
+		{"whitespace token", map[string]string{apiauth.EnvToken: strings.Repeat(" ", 40)}, nil, "invalid ATLAS_API_TOKEN"},
+		{"short token", map[string]string{apiauth.EnvToken: token[:31]}, nil, "invalid ATLAS_API_TOKEN"},
+		{"token with newline", map[string]string{apiauth.EnvToken: token + "\n"}, nil, "invalid ATLAS_API_TOKEN"},
+		{"token with space", map[string]string{apiauth.EnvToken: token + " "}, nil, "invalid ATLAS_API_TOKEN"},
+	}
+	for _, tt := range refused {
+		t.Run(tt.name, func(t *testing.T) {
+			auth, err := loadAuthConfig(envLookup(tt.env))
+			if err == nil {
+				t.Fatalf("configuration accepted, want an error")
+			}
+			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Errorf("error = %v, want %v", err, tt.wantErr)
+			}
+			if !strings.Contains(err.Error(), tt.wantSub) {
+				t.Errorf("error = %q, want substring %q", err, tt.wantSub)
+			}
+			if auth.configured {
+				t.Errorf("refused configuration is usable")
+			}
+			for k, v := range tt.env {
+				if k == envAuthMode && v == authModeDisabled {
+					continue // the documented literal, not a secret
+				}
+				if trimmed := strings.TrimSpace(v); len(trimmed) >= 4 && strings.Contains(err.Error(), trimmed) {
+					t.Errorf("error %q contains a configured value", err)
+				}
+			}
+		})
 	}
 }
 

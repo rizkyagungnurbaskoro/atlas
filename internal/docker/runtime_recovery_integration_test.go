@@ -19,7 +19,7 @@ import (
 
 const runtimeProxyURL = "http://127.0.0.1:8080/"
 
-// deployRuntimeApp deploys a cached nginx:stable-alpine app under a
+// deployRuntimeApp deploys a cached pinned nginx alpine (atlasProxyImage) app under a
 // unique generated name and registers its forced removal.
 func deployRuntimeApp(ctx context.Context, t *testing.T, manager *Manager, base string) string {
 	t.Helper()

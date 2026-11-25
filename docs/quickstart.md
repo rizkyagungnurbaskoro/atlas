@@ -14,7 +14,7 @@ For a long-running install (service user, systemd), follow
 - Docker Engine and the `docker` CLI, running as your user (Docker
   Desktop or Colima on macOS). Access to the Docker socket is equivalent
   to root on the host ([security.md](security.md)).
-- Go `1.27.3` or newer (the version in `go.mod`), Git, `openssl`, `curl`.
+- Go `1.27.4` or newer (the version in `go.mod`), Git, `openssl`, `curl`.
 - Free host ports `8080`, `9000` and `8081`.
 
 ## 1. Build

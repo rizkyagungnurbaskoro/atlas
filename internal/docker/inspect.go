@@ -41,7 +41,7 @@ func (m *Manager) InspectApp(
 	)
 	if err != nil {
 		if errdefs.IsNotFound(err) {
-			return nil, fmt.Errorf("%w: %s", ErrNotFound, containerID)
+			return nil, fmt.Errorf("%w: %q", ErrNotFound, containerID)
 		}
 		return nil, fmt.Errorf("inspect container: %w", err)
 	}

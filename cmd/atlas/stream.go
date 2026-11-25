@@ -48,12 +48,12 @@ func readDeploymentStream(w io.Writer, r io.Reader, payload []byte, reach reacha
 				stage = "DEPLOYMENT"
 			}
 
-			fmt.Fprintf(w, "[%s] %s\n", stage, event.Message)
+			fmt.Fprintf(w, "[%s] %s\n", terminalSafe(stage), terminalSafe(event.Message))
 
 		case "error":
 			return fmt.Errorf(
 				"deployment failed: %s",
-				event.Message,
+				terminalSafe(event.Message),
 			)
 
 		case "success":
@@ -82,7 +82,7 @@ func readDeploymentStream(w io.Writer, r io.Reader, payload []byte, reach reacha
 			if readiness != "" {
 				fmt.Fprintf(w, "Readiness:    %s\n", readiness)
 			}
-			fmt.Fprintf(w, "Container ID: %s\n", event.ContainerID)
+			fmt.Fprintf(w, "Container ID: %s\n", terminalSafe(event.ContainerID))
 			fmt.Fprintf(w, "URL:          %s\n", appaddr.AppURL(submitted.Name, reach.baseDomain, reach.proxyPort))
 			printReadinessWarning(w, submitted.Name, readiness, readinessToken(event.ReadinessReason))
 

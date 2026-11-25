@@ -40,14 +40,18 @@ browser    ->  atlas-proxy (Nginx, 127.0.0.1:8080)  ->  app containers
   and Nginx upstreams resolved at request time.
 - **Readiness:** after deploy, start and restart, a bounded, read-only
   check reports whether the app actually serves HTTP.
-- **Redeploy with automatic rollback:** the running version is kept until
-  the new one is ready, and is restored otherwise. A manual rollback
-  recovers an interrupted redeploy.
+- **Redeploy with automatic rollback:** the previous container is kept
+  (stopped) until the new one passes its readiness check, and is
+  restored if it does not. Expect a short downtime while the old version
+  is stopped and the new one starts. If a redeploy is interrupted (for
+  example the controller is killed), `atlas apps rollback <name> --yes`
+  restores the previous container by hand. Rollback restores containers,
+  not volume data.
 - **Safety:** per-app operation lock, deploy identity so cleanup only
   touches what Atlas created, volume ownership by app, graceful
   Controller shutdown.
 - **Security:** loopback-only Controller and proxy, protection against
-  browser CSRF and DNS rebinding, optional API token.
+  browser CSRF and DNS rebinding, required API token.
 - **Packaging:** reproducible cross-build script with checksums, and
   `atlas version`.
 
@@ -119,7 +123,8 @@ Both the Controller and the CLI read their configuration from environment variab
 
 | Variable | Used by | Default | Notes |
 |---|---|---|---|
-| `ATLAS_API_TOKEN` | Controller, CLI | unset (authentication disabled, warning logged) | 32-512 characters; same value on both sides. Load it from a `0600` file, never commit it |
+| `ATLAS_API_TOKEN` | Controller, CLI | required by the Controller (the CLI sends no header when unset) | 32-512 characters; same value on both sides. Load it from a `0600` file, never commit it |
+| `ATLAS_API_AUTH` | Controller | unset | Only `disabled`: run the Controller without authentication (not recommended); refused together with a token |
 | `ATLAS_CONTROLLER_ADDR` | Controller | `127.0.0.1:9000` | Listen address; host must be `127.0.0.1`, `[::1]` or `localhost` |
 | `ATLAS_CONTROLLER_URL` | CLI | `http://127.0.0.1:9000` | `http://host:port` on `127.0.0.1`, `[::1]` or `localhost`; no path, query or credentials |
 | `ATLAS_BASE_DOMAIN` | Controller, CLI (deploy and redeploy URL) | `localhost` | Apps are routed at `<name>.<base>`; lowercase DNS name, not an IP, not `.invalid`. Same value on both sides; changing it needs a redeploy ([runtime.md](docs/runtime.md#application-reachability)) |
@@ -134,7 +139,7 @@ Remote management is not supported over the network; use an SSH tunnel to the lo
 The Controller listens on loopback only (`127.0.0.1:9000` by default), and `atlas-proxy` publishes apps on loopback only (`127.0.0.1:8080` by default). Neither can be bound to a LAN or public address. The Controller rejects requests with non-local `Host` headers, browser `Origin`/`Sec-Fetch-Site` headers, or non-JSON request bodies to block CSRF and DNS rebinding.
 These checks are not authentication.
 
-To require authentication, set the same `ATLAS_API_TOKEN` (32-512 characters, for example `openssl rand -hex 32`) for the Controller and the `atlas` CLI. Every request must then send `Authorization: Bearer <token>`, otherwise the Controller answers `401`. If `ATLAS_API_TOKEN` is unset, authentication is disabled and the Controller logs a warning at startup. Set it on any machine with other users or untrusted containers. Access to the Docker socket is equivalent to root; never expose it. See [docs/security.md](docs/security.md) for the threat model and residual risks.
+API authentication is required: set the same `ATLAS_API_TOKEN` (32-512 characters, for example `openssl rand -hex 32`) for the Controller and the `atlas` CLI. Every request must send `Authorization: Bearer <token>`, otherwise the Controller answers `401`. Without a token the Controller refuses to start, unless `ATLAS_API_AUTH=disabled` is set explicitly; it then runs without authentication and logs a warning at startup. Never use that opt-out on a machine with other users or untrusted containers. Access to the Docker socket is equivalent to root; never expose it. See [docs/security.md](docs/security.md) for the threat model and residual risks.
 
 Apps can only mount named volumes they own (labels `atlas.managed=true` and `atlas.app=<app>`). Volumes from other apps, or created before M2 without these labels, are rejected with `409`. See [docs/volumes.md](docs/volumes.md) for the ownership model and the manual migration steps.
 

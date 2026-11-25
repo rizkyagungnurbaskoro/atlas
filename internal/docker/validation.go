@@ -69,6 +69,12 @@ func (s DeploySpec) Validate() error {
 		)
 	}
 
+	// The names of Atlas's own proxy container and network are reserved.
+	// Only these two exact names: other atlas- names stay valid.
+	if s.Name == atlasProxyContainer || s.Name == atlasNetworkName {
+		return fmt.Errorf("invalid application name: %s is reserved by Atlas", s.Name)
+	}
+
 	// Validate Docker image.
 	if strings.TrimSpace(s.Image) == "" {
 		return fmt.Errorf("Docker image cannot be empty")

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/rizkyagungnurbaskoro/atlas/internal/apiauth"
 	"github.com/rizkyagungnurbaskoro/atlas/internal/controladdr"
@@ -63,6 +64,41 @@ func newControllerRequest(ctx context.Context, method, rawURL string, body io.Re
 	}
 
 	return req, nil
+}
+
+// newControllerClient returns the HTTP client for Controller requests.
+// It never follows a redirect: the Controller never sends one, and
+// following it could resend the Authorization header. The 3xx response
+// is returned as is, so callers report it as a failed request.
+func newControllerClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// terminalSafe escapes every control character in s (C0 including CR, LF
+// and ESC, DEL, and C1) as \xNN or \uNNNN, so text from the Controller
+// cannot move the cursor, change the terminal or forge output lines.
+func terminalSafe(s string) string {
+	if !strings.ContainsFunc(s, unicode.IsControl) {
+		return s
+	}
+
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case !unicode.IsControl(r):
+			b.WriteRune(r)
+		case r < 0x80:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		}
+	}
+	return b.String()
 }
 
 // App represents a container returned by the Controller.
@@ -201,9 +237,7 @@ func getJSONAt(baseURL, path string, destination any) error {
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	client := &http.Client{
-		Timeout: 15 * time.Second,
-	}
+	client := newControllerClient(15 * time.Second)
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -218,7 +252,7 @@ func getJSONAt(baseURL, path string, destination any) error {
 		return fmt.Errorf(
 			"Atlas Controller returned HTTP %d (%s): %s",
 			resp.StatusCode,
-			resp.Status,
+			terminalSafe(resp.Status),
 			unauthorizedHint,
 		)
 	}
@@ -227,7 +261,7 @@ func getJSONAt(baseURL, path string, destination any) error {
 		return fmt.Errorf(
 			"Atlas Controller returned HTTP %d (%s)",
 			resp.StatusCode,
-			resp.Status,
+			terminalSafe(resp.Status),
 		)
 	}
 
@@ -246,13 +280,20 @@ func listApps() error {
 		return err
 	}
 
+	return printAppList(os.Stdout, apps)
+}
+
+// printAppList writes the list output. Every field comes from the
+// Controller, so control characters are escaped (terminalSafe); a tab
+// would also break the columns.
+func printAppList(w io.Writer, apps []App) error {
 	if len(apps) == 0 {
-		fmt.Println("No Atlas-managed applications found.")
+		fmt.Fprintln(w, "No Atlas-managed applications found.")
 		return nil
 	}
 
 	writer := tabwriter.NewWriter(
-		os.Stdout,
+		w,
 		0, 0, 3, ' ', 0,
 	)
 
@@ -262,10 +303,10 @@ func listApps() error {
 		fmt.Fprintf(
 			writer,
 			"%s\t%s\t%s\t%s\n",
-			strings.TrimPrefix(app.Name, "/"),
-			app.Image,
-			app.State,
-			app.Status,
+			terminalSafe(strings.TrimPrefix(app.Name, "/")),
+			terminalSafe(app.Image),
+			terminalSafe(app.State),
+			terminalSafe(app.Status),
 		)
 	}
 
@@ -292,14 +333,15 @@ func inspectApp(name string) error {
 }
 
 // printAppDetail writes the inspect output. Restarts and Health are
-// printed only when the controller reports them.
+// printed only when the controller reports them. Text fields from the
+// Controller are escaped (terminalSafe).
 func printAppDetail(w io.Writer, app AppDetail) {
 	fmt.Fprintln(w, "Application Details")
 	fmt.Fprintln(w, "-------------------")
-	fmt.Fprintf(w, "ID:      %s\n", app.ID)
-	fmt.Fprintf(w, "Name:    %s\n", strings.TrimPrefix(app.Name, "/"))
-	fmt.Fprintf(w, "Image:   %s\n", app.Image)
-	fmt.Fprintf(w, "State:   %s\n", app.State)
+	fmt.Fprintf(w, "ID:      %s\n", terminalSafe(app.ID))
+	fmt.Fprintf(w, "Name:    %s\n", terminalSafe(strings.TrimPrefix(app.Name, "/")))
+	fmt.Fprintf(w, "Image:   %s\n", terminalSafe(app.Image))
+	fmt.Fprintf(w, "State:   %s\n", terminalSafe(app.State))
 	fmt.Fprintf(w, "Running: %t\n", app.Running)
 	if app.RestartCount != nil {
 		fmt.Fprintf(w, "Restarts: %d\n", *app.RestartCount)
@@ -323,21 +365,28 @@ func getAppLogs(name string) error {
 		return err
 	}
 
-	fmt.Printf("Logs for %s\n", result.App)
-	fmt.Println("-------------------")
-
-	if result.Logs == "" {
-		fmt.Println("No logs available.")
-		return nil
-	}
-
-	fmt.Print(result.Logs)
-
-	if !strings.HasSuffix(result.Logs, "\n") {
-		fmt.Println()
-	}
+	printAppLogs(os.Stdout, result)
 
 	return nil
+}
+
+// printAppLogs writes the logs output. The header's app reference is
+// escaped (terminalSafe); the log content is the application's own
+// output and is written unchanged.
+func printAppLogs(w io.Writer, result AppLogs) {
+	fmt.Fprintf(w, "Logs for %s\n", terminalSafe(result.App))
+	fmt.Fprintln(w, "-------------------")
+
+	if result.Logs == "" {
+		fmt.Fprintln(w, "No logs available.")
+		return
+	}
+
+	fmt.Fprint(w, result.Logs)
+
+	if !strings.HasSuffix(result.Logs, "\n") {
+		fmt.Fprintln(w)
+	}
 }
 
 // printUsage displays available Atlas CLI commands.

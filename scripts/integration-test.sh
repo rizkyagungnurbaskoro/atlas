@@ -28,7 +28,8 @@ export LC_ALL=C # stable sort/comm collation
 exec 8>&1 9>&2
 
 readonly MARKER='atlas.test.disposable=true'
-readonly IMAGE='nginx:stable-alpine'
+readonly IMAGE='nginx:1.30-alpine@sha256:8eb2b5540eae779603cc3db84b3986a15ecb5308b54303146eee9837c137b51a' # internal/docker atlasProxyImage
+readonly COMPAT_IMAGE='redis:7.4-alpine' # internal/docker hardeningCompatImage
 readonly PROXY_NAME='atlas-proxy'
 readonly NETWORK_NAME='atlas-network'
 readonly PROXY_HOST='127.0.0.1'
@@ -316,14 +317,16 @@ export TMPDIR=$RUN_DIR/tmp ATLAS_HOME=$RUN_DIR/home
 log "RUN_DIR=$RUN_DIR tier=$TIER"
 
 # ---- 7. Image prerequisite --------------------------------------------------
-attempt=1
-until with_timeout 300 docker --host "$host" pull --quiet "$IMAGE"; do
-	[ "$attempt" -ge 3 ] && die 2 "docker pull $IMAGE failed 3 times (Docker Hub rate limit? see docs)"
-	log "pull failed, retrying in $((attempt * 10))s"
-	sleep $((attempt * 10))
-	attempt=$((attempt + 1))
+for img in "$IMAGE" "$COMPAT_IMAGE"; do
+	attempt=1
+	until with_timeout 300 docker --host "$host" pull --quiet "$img"; do
+		[ "$attempt" -ge 3 ] && die 2 "docker pull $img failed 3 times (Docker Hub rate limit? see docs)"
+		log "pull failed, retrying in $((attempt * 10))s"
+		sleep $((attempt * 10))
+		attempt=$((attempt + 1))
+	done
+	log "image: $(dk image inspect --format '{{index .RepoDigests 0}}' "$img" || echo unknown)"
 done
-log "image: $(dk image inspect --format '{{index .RepoDigests 0}}' "$IMAGE" || echo unknown)"
 
 # ---- 8. Bind-mount probe: the daemon must see host paths under RUN_DIR ----
 token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')

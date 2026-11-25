@@ -214,3 +214,17 @@ Revert the M7 change. Containers that already carry the extra labels
 keep working with older code, because unknown labels are ignored and
 `atlas.managed` plus the route labels are unchanged. No routes, volumes,
 or containers are lost.
+
+## Amendments (2026-11-25, release audit)
+
+- **Hostname label.** `atlas.route.hostname` is `<name>.<base domain>`
+  since M6 ([ADR-0007](0007-app-reachability.md)), not always
+  `<name>.localhost`.
+- **Keys used by M9.** Redeploy and rollback key on the container names
+  `<name>` and `<name>_previous`, and check ownership with `atlas.app`
+  and `atlas.deploy.id`. This was a deliberate M9 decision
+  ([ADR-0009](0009-redeploy-rollback.md)), not the label-only keying
+  suggested above.
+- **Still open.** No sweep exists for `created`-state orphans that carry
+  a nonce after a late daemon create. They block the next deploy of that
+  name with 409 until `atlas apps delete <name> --yes`.

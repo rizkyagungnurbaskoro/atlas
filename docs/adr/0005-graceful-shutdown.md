@@ -150,3 +150,20 @@ no half-created container remains.
 
 Revert the M4 change. The controller again exits immediately on a signal.
 No API, CLI, or on-disk format changes.
+
+## Amendments (2026-11-25, release audit)
+
+- **Listen address.** Since M5b the address is configurable with
+  `ATLAS_CONTROLLER_ADDR`, loopback only
+  ([ADR-0006](0006-configuration.md)). It is no longer pinned to
+  `127.0.0.1:9000`.
+- **Redeploy rollback window (accepted risk).** A redeploy that is still
+  in its readiness gate when the 60s drain expires is canceled and rolls
+  back under its own 60s detached budget
+  (`internal/docker/redeploy.go`), but the controller waits only 15s for
+  handlers to exit (`handlerExitTimeout`). The process can then exit
+  mid-rollback, leaving the app in a recoverable ADR-0009 state. The
+  next startup reports it, and `atlas apps rollback <name> --yes`
+  completes it. Operators should not stop the controller during a
+  redeploy ([runtime.md](../runtime.md#stopping-the-controller)). Tracked
+  as backlog item A-P2-3 in [architecture-audit.md](../architecture-audit.md).

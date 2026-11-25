@@ -11,6 +11,12 @@ type DeployEvent struct {
 	// a successful deployment.
 	Readiness       string `json:"readiness,omitempty"`
 	ReadinessReason string `json:"readiness_reason,omitempty"`
+	// PreviousContainerID is set on the redeploy success event: the
+	// replaced container (docs/adr/0009-redeploy-rollback.md).
+	PreviousContainerID string `json:"previous_container_id,omitempty"`
+	// Rollback is set on a redeploy error event after a rollback ran:
+	// RollbackRestored or RollbackFailed.
+	Rollback string `json:"rollback,omitempty"`
 }
 
 // ProgressReporter receives deployment progress events.

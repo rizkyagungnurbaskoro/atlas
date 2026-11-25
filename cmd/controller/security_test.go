@@ -28,6 +28,7 @@ var (
 	_ AppManager         = (*recordingManager)(nil)
 	_ ProgressAppManager = (*recordingManager)(nil)
 	_ ProxyReconciler    = (*recordingManager)(nil)
+	_ RedeployAppManager = (*recordingManager)(nil)
 )
 
 func (m *recordingManager) record(op string) {
@@ -92,6 +93,40 @@ func (m *recordingManager) DeleteApp(ctx context.Context, id string) error {
 	return nil
 }
 
+func (m *recordingManager) BeginRedeploy(
+	ctx context.Context,
+	spec atlasdocker.DeploySpec,
+	reporter atlasdocker.ProgressReporter,
+) (atlasdocker.RedeployHandle, error) {
+	m.record("redeploy " + spec.Name)
+	reporter(atlasdocker.DeployEvent{Type: "progress", Stage: "redeploy", Message: "Redeploying application: " + spec.Name})
+	return atlasdocker.RedeployHandle{App: spec.Name, CandidateID: "cid-new", PreviousID: "cid-old"}, nil
+}
+
+func (m *recordingManager) CommitRedeploy(ctx context.Context, h atlasdocker.RedeployHandle) error {
+	m.record("commit " + h.App)
+	return nil
+}
+
+func (m *recordingManager) RollbackRedeploy(
+	ctx context.Context,
+	h atlasdocker.RedeployHandle,
+	reporter atlasdocker.ProgressReporter,
+) error {
+	m.record("rollback " + h.App)
+	return nil
+}
+
+func (m *recordingManager) RollbackApp(ctx context.Context, app string) (atlasdocker.RollbackResult, error) {
+	m.record("rollback-app " + app)
+	return atlasdocker.RollbackResult{App: app, ContainerID: "cid-old"}, nil
+}
+
+func (m *recordingManager) IncompleteRedeploys(ctx context.Context) ([]atlasdocker.IncompleteRedeploy, error) {
+	m.record("incomplete")
+	return nil, nil
+}
+
 func (m *recordingManager) ReconcileProxyConfig(ctx context.Context) (atlasdocker.ProxyReconcileResult, error) {
 	m.record("sync")
 	return atlasdocker.ProxyReconcileResult{Changed: true}, nil
@@ -116,6 +151,8 @@ var securityRoutes = []struct {
 	{http.MethodGet, "/apps", "", http.StatusOK},
 	{http.MethodPost, "/deploy", securityValidSpec, http.StatusCreated},
 	{http.MethodPost, "/deploy/stream", securityValidSpec, http.StatusOK},
+	{http.MethodPost, "/redeploy/stream", securityValidSpec, http.StatusOK},
+	{http.MethodPost, "/apps/demo/rollback", "", http.StatusOK},
 	{http.MethodPost, "/apps/demo/stop", "", http.StatusOK},
 	{http.MethodPost, "/apps/demo/start", "", http.StatusOK},
 	{http.MethodPost, "/apps/demo/restart", "", http.StatusOK},
@@ -379,6 +416,9 @@ func TestSecurityContentType(t *testing.T) {
 		{name: "deploy json suffix type", method: "POST", path: "/deploy", contentType: "application/merge-patch+json", body: securityValidSpec, wantStatus: 415},
 		{name: "deploy mixed case json with charset", method: "POST", path: "/deploy", contentType: "Application/JSON; charset=utf-8", body: securityValidSpec, wantStatus: 201, wantCall: "deploy demo"},
 		{name: "stream json", method: "POST", path: "/deploy/stream", contentType: "application/json", body: securityValidSpec, wantStatus: 200, wantCall: "deploy-stream demo"},
+		{name: "redeploy text/plain", method: "POST", path: "/redeploy/stream", contentType: "text/plain", body: securityValidSpec, wantStatus: 415},
+		{name: "redeploy missing content type empty body", method: "POST", path: "/redeploy/stream", contentType: noCT, wantStatus: 415},
+		{name: "redeploy json", method: "POST", path: "/redeploy/stream", contentType: "application/json", body: securityValidSpec, wantStatus: 200, wantCall: "redeploy demo"},
 		{name: "stop text/plain body", method: "POST", path: "/apps/demo/stop", contentType: "text/plain", body: "x", wantStatus: 415},
 		{name: "stop text/plain no body", method: "POST", path: "/apps/demo/stop", contentType: "text/plain", wantStatus: 415},
 		{name: "restart form body", method: "POST", path: "/apps/demo/restart", contentType: "application/x-www-form-urlencoded", body: "a=b", wantStatus: 415},

@@ -129,6 +129,26 @@ Remote management is not supported over the network; use an SSH tunnel to the lo
 
 Apps can only mount named volumes they own (labels `atlas.managed=true` and `atlas.app=<app>`). Volumes from other apps, or created before M2 without these labels, are rejected with `409`. See [docs/volumes.md](docs/volumes.md) for the ownership model and the manual migration steps.
 
+## CLI commands
+
+```text
+atlas init                          Initialize Atlas infrastructure
+atlas apps list                     List applications
+atlas apps inspect <name>           Inspect an application
+atlas apps logs <name>              View application logs
+atlas apps deploy --file <path>     Deploy an application
+atlas apps redeploy --file <path>   Replace an application, rolling back unless it becomes ready
+atlas apps rollback <name> --yes    Restore the previous version after an incomplete redeploy
+atlas apps stop <name>              Stop an application
+atlas apps start <name>             Start an application
+atlas apps restart <name>           Restart an application
+atlas apps delete <name> --yes      Delete a stopped application
+```
+
+`atlas apps redeploy` exits 0 on success, 1 when it failed and nothing
+changed or the previous version was restored, and 2 when the previous
+version was not restored. Every other command exits 0 or 1.
+
 ## Documentation
 
 Detailed planning and engineering notes are available in the `docs/` directory.
@@ -142,6 +162,7 @@ Detailed planning and engineering notes are available in the `docs/` directory.
 - [Runtime behavior after restarts](docs/runtime.md) (restart policy, log rotation, upgrade steps; [ADR-0002](docs/adr/0002-reboot-safe-runtime.md))
 - [Proxy reconciliation](docs/reconciliation.md) (desired vs observed routes, `GET /proxy/status`, skipped containers; [ADR-0004](docs/adr/0004-proxy-reconciliation.md))
 - [Application readiness](docs/runtime.md#application-readiness) (`readiness` spec field, statuses and reasons; [ADR-0008](docs/adr/0008-readiness.md))
+- [Redeploying and rolling back](docs/runtime.md#redeploying-and-rolling-back) (`atlas apps redeploy`, `atlas apps rollback`, success conditions, data rules, recovery; [ADR-0009](docs/adr/0009-redeploy-rollback.md))
 
 *Documentation links will become active as the corresponding files are created.*
 

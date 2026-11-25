@@ -125,6 +125,18 @@ func main() {
 		os.Args[3] == "--file":
 		err = deployApp(os.Args[4])
 
+	case len(os.Args) == 5 &&
+		os.Args[1] == "apps" &&
+		os.Args[2] == "redeploy" &&
+		os.Args[3] == "--file":
+		err = redeployApp(os.Args[4])
+
+	case len(os.Args) == 5 &&
+		os.Args[1] == "apps" &&
+		os.Args[2] == "rollback" &&
+		os.Args[4] == "--yes":
+		err = rollbackApp(os.Args[3])
+
 	case len(os.Args) == 4 &&
 		os.Args[1] == "apps" &&
 		os.Args[2] == "stop":
@@ -153,7 +165,9 @@ func main() {
 
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
-		os.Exit(1)
+		// 1 for every failure, except 2 when a redeploy failed and the
+		// previous version was not restored.
+		os.Exit(exitCode(err))
 	}
 }
 
@@ -338,4 +352,6 @@ func printUsage() {
 	fmt.Println("  atlas apps start <name>      Start an application")
 	fmt.Println("  atlas apps restart <name>    Restart an application")
 	fmt.Println("  atlas apps delete <name> --yes   Delete a stopped application")
+	fmt.Println("  atlas apps redeploy --file <path>  Replace an application, rolling back unless it becomes ready")
+	fmt.Println("  atlas apps rollback <name> --yes   Restore the previous version after an incomplete redeploy")
 }

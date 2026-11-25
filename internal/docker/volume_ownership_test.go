@@ -229,7 +229,7 @@ func TestDeployVolumeOwnershipFakeEngine(t *testing.T) {
 	nfs := ownedVolume("data", "cleanup-demo")
 	nfs.Driver = "nfs"
 
-	preCreate := []string{reqContainerInspect, reqImageInspect, reqNetworkInspect}
+	preCreate := []string{reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect}
 	order := func(steps ...string) []string {
 		return append(append([]string(nil), preCreate...), steps...)
 	}
@@ -585,7 +585,7 @@ func TestDeployWithoutVolumesMakesNoVolumeRequests(t *testing.T) {
 		}
 	}
 	wantOrder := []string{
-		reqContainerInspect, reqImageInspect, reqNetworkInspect,
+		reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect,
 		reqContainerCreate, reqContainerStart,
 	}
 	if !reflect.DeepEqual(gotOrder, wantOrder) {

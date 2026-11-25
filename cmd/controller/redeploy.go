@@ -1,0 +1,510 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"sync"
+	"time"
+
+	atlasdocker "github.com/rizkyagungnurbaskoro/atlas/internal/docker"
+)
+
+// Redeploy and rollback (docs/adr/0009-redeploy-rollback.md).
+
+// RedeployAppManager replaces an application with recreate-with-rollback
+// and recovers incomplete redeploys.
+type RedeployAppManager interface {
+	BeginRedeploy(ctx context.Context, spec atlasdocker.DeploySpec, reporter atlasdocker.ProgressReporter) (atlasdocker.RedeployHandle, error)
+	CommitRedeploy(ctx context.Context, h atlasdocker.RedeployHandle) error
+	RollbackRedeploy(ctx context.Context, h atlasdocker.RedeployHandle, reporter atlasdocker.ProgressReporter) error
+	RollbackApp(ctx context.Context, app string) (atlasdocker.RollbackResult, error)
+	IncompleteRedeploys(ctx context.Context) ([]atlasdocker.IncompleteRedeploy, error)
+}
+
+var _ RedeployAppManager = (*atlasdocker.Manager)(nil)
+
+const (
+	// redeployTimeout bounds the forward path and the readiness gate,
+	// like a deploy. Commit and rollback run on their own detached,
+	// bounded contexts in the manager.
+	redeployTimeout = 5 * time.Minute
+
+	// rollbackRequestTimeout bounds a manual rollback.
+	rollbackRequestTimeout = 90 * time.Second
+
+	// incompleteRedeployScanTimeout bounds the startup scan.
+	incompleteRedeployScanTimeout = 30 * time.Second
+
+	// Fixed client-facing messages.
+	msgAppBusy        = "Application operation in progress"
+	msgPreviousExists = "Application has a previous version from an incomplete redeploy; roll it back or delete it first"
+	msgAnonymousVol   = "Previous version stores data in an anonymous volume; add a named volume for that path before redeploying"
+	msgNoPrevious     = "No previous version to roll back to"
+	msgPreviousByName = "A previous version can only be managed by its <name>_previous name"
+	// msgPreviousUnmanagedGeneric is used where the app name is unknown.
+	msgPreviousUnmanagedGeneric = "A container named <name>_previous exists that Atlas does not manage; resolve it manually"
+)
+
+// Fixed messages that name the application. app must be a validated
+// application name.
+func msgPreviousUnmanaged(app string) string {
+	return "A container named " + app + "_previous exists that Atlas does not manage; resolve it manually"
+}
+
+// rollbackRefusedMessage maps a RollbackRefusedError reason to a fixed
+// message.
+func rollbackRefusedMessage(app, reason string) string {
+	switch reason {
+	case atlasdocker.RollbackRefusedCurrentUnmanaged:
+		return "The container named " + app + " is not an Atlas-managed version of this application; nothing changed; resolve it manually"
+	case atlasdocker.RollbackRefusedNoDistinctDeployID:
+		return "The container named " + app + " has no deploy ID distinct from the previous version; nothing changed; resolve it manually"
+	case atlasdocker.RollbackRefusedBothRunning:
+		return "Both versions exist and the previous one is running; nothing changed; resolve it manually"
+	default:
+		return "Application state conflict"
+	}
+}
+
+// writeRedeployAppError is writeAppError with messages that name the
+// validated application where the rule needs it.
+func writeRedeployAppError(w http.ResponseWriter, app string, err error) {
+	var refused *atlasdocker.RollbackRefusedError
+	switch {
+	case errors.Is(err, atlasdocker.ErrPreviousUnmanaged):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": msgPreviousUnmanaged(app)})
+	case errors.As(err, &refused):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": rollbackRefusedMessage(app, refused.Reason)})
+	default:
+		writeAppError(w, err)
+	}
+}
+
+// appLocker serializes operations on one application within this
+// process. It never blocks: a busy application is refused.
+type appLocker struct {
+	mu   sync.Mutex
+	held map[string]struct{}
+}
+
+func newAppLocker() *appLocker {
+	return &appLocker{held: make(map[string]struct{})}
+}
+
+// TryLock takes the lock for app and reports whether it was free.
+func (l *appLocker) TryLock(app string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, busy := l.held[app]; busy {
+		return false
+	}
+	l.held[app] = struct{}{}
+	return true
+}
+
+// Unlock releases the lock for app.
+func (l *appLocker) Unlock(app string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.held, app)
+}
+
+// lockReference locks the application a lifecycle reference addresses
+// (<app> or <app>_previous). References that are not app names (such as
+// full container IDs) are not locked. It returns the unlock function,
+// or false after answering 409 when the application is busy.
+func (l *appLocker) lockReference(w http.ResponseWriter, ref string) (func(), bool) {
+	app, ok := atlasdocker.AppNameForReference(ref)
+	if !ok {
+		return func() {}, true
+	}
+	if !l.TryLock(app) {
+		writeAppBusy(w)
+		return nil, false
+	}
+	return func() { l.Unlock(app) }, true
+}
+
+func writeAppBusy(w http.ResponseWriter) {
+	writeJSON(w, http.StatusConflict, map[string]string{"error": msgAppBusy})
+}
+
+// decodeDeploySpec applies the deploy endpoints' input rules: at most
+// 1 MiB, one JSON object, no unknown fields, a valid spec. It answers
+// 400 and returns false otherwise.
+func decodeDeploySpec(w http.ResponseWriter, r *http.Request) (atlasdocker.DeploySpec, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	var spec atlasdocker.DeploySpec
+	if err := decoder.Decode(&spec); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON request"})
+		return spec, false
+	}
+
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "request must contain one JSON object"})
+		return spec, false
+	}
+
+	if err := spec.Validate(); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return spec, false
+	}
+
+	return spec, true
+}
+
+// ndjsonStream writes deploy events. The 200 header is sent with the
+// first event, so a failure before any event can still be answered with
+// a JSON error status. After a write error it stops and cancels the
+// operation. It must only be used from the handler goroutine.
+type ndjsonStream struct {
+	w       http.ResponseWriter
+	flusher http.Flusher
+	encoder *json.Encoder
+	cancel  context.CancelFunc
+	started bool
+	failed  bool
+}
+
+func newNDJSONStream(w http.ResponseWriter, flusher http.Flusher, cancel context.CancelFunc) *ndjsonStream {
+	return &ndjsonStream{w: w, flusher: flusher, encoder: json.NewEncoder(w), cancel: cancel}
+}
+
+func (s *ndjsonStream) emit(event atlasdocker.DeployEvent) {
+	if s.failed {
+		return
+	}
+	if !s.started {
+		s.w.Header().Set("Content-Type", "application/x-ndjson")
+		s.w.Header().Set("Cache-Control", "no-cache")
+		s.w.WriteHeader(http.StatusOK)
+		s.started = true
+	}
+	if err := s.encoder.Encode(event); err != nil {
+		log.Printf("failed to stream redeploy event: %v", err)
+		s.failed = true
+		s.cancel()
+		return
+	}
+	s.flusher.Flush()
+}
+
+func (s *ndjsonStream) progress(stage, message string) {
+	s.emit(atlasdocker.DeployEvent{Type: "progress", Stage: stage, Message: message})
+}
+
+// redeployErrorMessage maps a failure that changed nothing to a fixed
+// client message.
+func redeployErrorMessage(app string, err error) string {
+	switch {
+	case errors.Is(err, atlasdocker.ErrPreviousUnmanaged):
+		return msgPreviousUnmanaged(app)
+	case errors.Is(err, atlasdocker.ErrImageNotFound):
+		return "Docker image not found in registry"
+	case errors.Is(err, atlasdocker.ErrImagePullFailed):
+		return "Failed to pull Docker image"
+	case errors.Is(err, atlasdocker.ErrPreviousExists):
+		return msgPreviousExists
+	case errors.Is(err, atlasdocker.ErrAnonymousVolume):
+		return msgAnonymousVol
+	case errors.Is(err, atlasdocker.ErrVolumeNotOwned):
+		return "Volume is not owned by this application"
+	case errors.Is(err, atlasdocker.ErrConflict):
+		return "Application state conflict"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "Redeploy timed out"
+	case errors.Is(err, context.Canceled):
+		return "Redeploy canceled"
+	default:
+		return "Redeploy failed"
+	}
+}
+
+// registerRedeployRoutes adds POST /redeploy/stream and
+// POST /apps/{id}/rollback.
+func registerRedeployRoutes(mux *http.ServeMux, manager AppManager, syncer *proxySyncer, locker *appLocker) {
+	mux.HandleFunc("POST /redeploy/stream", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Docker manager unavailable"})
+			return
+		}
+		redeployer, ok := manager.(RedeployAppManager)
+		if !ok {
+			writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "redeploy unavailable"})
+			return
+		}
+
+		spec, ok := decodeDeploySpec(w, r)
+		if !ok {
+			return
+		}
+
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "HTTP streaming unsupported"})
+			return
+		}
+
+		if !locker.TryLock(spec.Name) {
+			writeAppBusy(w)
+			return
+		}
+		defer locker.Unlock(spec.Name)
+
+		ctx, cancel := context.WithTimeout(r.Context(), redeployTimeout)
+		defer cancel()
+
+		run := &redeployRun{
+			redeployer: redeployer,
+			manager:    manager,
+			syncer:     syncer,
+			spec:       spec,
+			reqCtx:     r.Context(),
+			stream:     newNDJSONStream(w, flusher, cancel),
+		}
+		run.serve(ctx, w)
+	})
+
+	mux.HandleFunc("POST /apps/{id}/rollback", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Docker manager unavailable"})
+			return
+		}
+		redeployer, ok := manager.(RedeployAppManager)
+		if !ok {
+			writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "rollback unavailable"})
+			return
+		}
+
+		app := r.PathValue("id")
+		if name, ok := atlasdocker.AppNameForReference(app); !ok || name != app {
+			writeAppError(w, atlasdocker.ErrNoPreviousVersion)
+			return
+		}
+
+		if !locker.TryLock(app) {
+			writeAppBusy(w)
+			return
+		}
+		defer locker.Unlock(app)
+
+		ctx, cancel := context.WithTimeout(r.Context(), rollbackRequestTimeout)
+		defer cancel()
+
+		result, err := redeployer.RollbackApp(ctx, app)
+		if err != nil {
+			log.Printf("failed to roll back application %s: %v", app, err)
+			if result.Changed {
+				// Containers changed before the failure: bring the routes
+				// in line with what is running now.
+				syncer.Trigger(r.Context(), "rollback")
+			}
+			writeRedeployAppError(w, app, err)
+			return
+		}
+
+		// Report readiness (read-only, bounded), then reconcile proxy
+		// routes after the change.
+		checker, _ := readinessCheckerFor(manager)
+		readiness := checkReadiness(r.Context(), checker, result.ContainerID, lifecycleReadinessOptions())
+
+		proxySync := syncer.Trigger(r.Context(), "rollback")
+
+		writeJSON(w, http.StatusOK, map[string]string{
+			"status":               "rolled_back",
+			"container_id":         result.ContainerID,
+			"removed_container_id": result.RemovedContainerID,
+			"proxy_sync":           string(proxySync),
+			"readiness":            string(readiness.Status),
+			"readiness_reason":     readiness.Reason,
+		})
+	})
+}
+
+// redeployRun is one POST /redeploy/stream request.
+type redeployRun struct {
+	redeployer RedeployAppManager
+	manager    AppManager
+	syncer     *proxySyncer
+	spec       atlasdocker.DeploySpec
+	reqCtx     context.Context
+	stream     *ndjsonStream
+}
+
+func (run *redeployRun) serve(ctx context.Context, w http.ResponseWriter) {
+	stream := run.stream
+
+	h, err := run.redeployer.BeginRedeploy(ctx, run.spec, stream.emit)
+	if err != nil {
+		log.Printf("redeploy of %s failed: %v", run.spec.Name, err)
+
+		if !stream.started {
+			// Nothing was streamed yet (preconditions): answer with the
+			// mapped status.
+			writeRedeployAppError(w, run.spec.Name, err)
+			return
+		}
+
+		var rdErr *atlasdocker.RedeployError
+		outcome := atlasdocker.RollbackNotNeeded
+		if errors.As(err, &rdErr) {
+			outcome = rdErr.Rollback
+		}
+
+		switch outcome {
+		case atlasdocker.RollbackRestored:
+			run.finishRollback(h, true)
+		case atlasdocker.RollbackFailed:
+			run.finishRollback(h, false)
+		default:
+			stream.emit(atlasdocker.DeployEvent{
+				Type:    "error",
+				Stage:   "redeploy",
+				Message: redeployErrorMessage(run.spec.Name, err),
+			})
+		}
+		return
+	}
+
+	// From here the handle must end in exactly one commit or rollback.
+	// The guard covers any path (including a panic) that skips both.
+	settled := false
+	defer func() {
+		if !settled {
+			log.Printf("redeploy of %s ended without a decision; rolling back", run.spec.Name)
+			if err := run.redeployer.RollbackRedeploy(context.WithoutCancel(run.reqCtx), h, nil); err != nil {
+				log.Printf("rollback of %s failed: %v", run.spec.Name, err)
+			}
+		}
+	}()
+
+	// F7: the readiness gate (SC2 and SC3).
+	checker, hasChecker := readinessCheckerFor(run.manager)
+	opts := deployReadinessOptions(run.spec)
+	if hasChecker {
+		stream.progress("readiness", readinessStartMessage(opts.Timeout))
+		opts.Report = func(message string) { stream.progress("readiness", message) }
+	}
+	readiness := checkReadiness(ctx, checker, h.CandidateID, opts)
+	stream.progress("readiness", readinessMessage(readiness))
+
+	if readiness.Ready() && ctx.Err() == nil {
+		settled = true
+		run.commit(h, readiness)
+		return
+	}
+
+	settled = true
+	if ctx.Err() != nil {
+		log.Printf("redeploy of %s canceled during the readiness gate; rolling back", run.spec.Name)
+	}
+	stream.progress("rollback", "New version did not pass the readiness check; rolling back")
+	// Roll back even when the client is gone (SC3): the request
+	// context may be canceled here.
+	if err := run.redeployer.RollbackRedeploy(context.WithoutCancel(ctx), h, stream.emit); err != nil {
+		log.Printf("rollback of %s failed: %v", run.spec.Name, err)
+		run.finishRollback(h, false)
+		return
+	}
+	run.finishRollback(h, true)
+}
+
+// commit runs F8 and F9. A failed removal of the previous version is a
+// warning: the new version already met the success conditions.
+func (run *redeployRun) commit(h atlasdocker.RedeployHandle, readiness atlasdocker.ReadinessResult) {
+	stream := run.stream
+
+	if err := run.redeployer.CommitRedeploy(run.reqCtx, h); err != nil {
+		log.Printf("redeploy of %s: previous container not removed: %v", run.spec.Name, err)
+		stream.progress("redeploy", "Warning: previous version kept; remove it with: atlas apps delete "+
+			run.spec.Name+"_previous --yes")
+	} else {
+		stream.progress("redeploy", "Previous version removed")
+	}
+
+	stream.progress("proxy", proxySyncMessage(run.syncer.Trigger(run.reqCtx, "redeploy")))
+
+	stream.emit(atlasdocker.DeployEvent{
+		Type:                "success",
+		Stage:               "redeploy",
+		Message:             "Application redeployed successfully",
+		ContainerID:         h.CandidateID,
+		PreviousContainerID: h.PreviousID,
+		Readiness:           string(readiness.Status),
+		ReadinessReason:     readiness.Reason,
+	})
+}
+
+// finishRollback reports the end of a rollback (R4). When the previous
+// version was restored its readiness is checked (informational, on a
+// context detached from the request) and reported on the error event.
+func (run *redeployRun) finishRollback(h atlasdocker.RedeployHandle, restored bool) {
+	stream := run.stream
+	detached := context.WithoutCancel(run.reqCtx)
+
+	event := atlasdocker.DeployEvent{Type: "error", Stage: "rollback"}
+
+	if restored {
+		checker, _ := readinessCheckerFor(run.manager)
+		readiness := checkReadiness(detached, checker, h.PreviousID, lifecycleReadinessOptions())
+		stream.progress("readiness", "Previous version: "+readinessMessage(readiness))
+
+		event.Rollback = atlasdocker.RollbackRestored
+		event.Message = "Redeploy failed; the previous version was restored"
+		event.ContainerID = h.PreviousID
+		event.Readiness = string(readiness.Status)
+		event.ReadinessReason = readiness.Reason
+	} else {
+		event.Rollback = atlasdocker.RollbackFailed
+		event.Message = "Redeploy failed and the previous version was not restored; run: atlas apps rollback " +
+			run.spec.Name + " --yes"
+	}
+
+	// The containers changed either way.
+	stream.progress("proxy", proxySyncMessage(run.syncer.Trigger(detached, "rollback")))
+	stream.emit(event)
+}
+
+// IncompleteRedeployFinder lists incomplete redeploys without changing
+// anything.
+type IncompleteRedeployFinder interface {
+	IncompleteRedeploys(ctx context.Context) ([]atlasdocker.IncompleteRedeploy, error)
+}
+
+// logIncompleteRedeploys logs one hint per incomplete redeploy found at
+// startup. It never changes anything (ADR-0009, Recovery).
+func logIncompleteRedeploys(ctx context.Context, finder IncompleteRedeployFinder) {
+	ctx, cancel := context.WithTimeout(ctx, incompleteRedeployScanTimeout)
+	defer cancel()
+
+	found, err := finder.IncompleteRedeploys(ctx)
+	if err != nil {
+		log.Printf("check for incomplete redeploys: %v", err)
+		return
+	}
+
+	for _, r := range found {
+		switch r.State {
+		case atlasdocker.RedeployStateAnomaly:
+			log.Printf("incomplete redeploy of %s (state %s): changed outside Atlas; inspect %s and %s_previous manually",
+				r.App, r.State, r.App, r.App)
+			continue
+		case atlasdocker.RedeployStateRenamed, atlasdocker.RedeployStateStopped:
+			log.Printf("incomplete redeploy of %s (state %s): restore the previous version with `atlas apps rollback %s --yes`",
+				r.App, r.State, r.App)
+			continue
+		}
+		log.Printf("incomplete redeploy of %s (state %s): restore the previous version with "+
+			"`atlas apps rollback %s --yes`, or keep the new one with `atlas apps delete %s_previous --yes`",
+			r.App, r.State, r.App, r.App)
+	}
+}

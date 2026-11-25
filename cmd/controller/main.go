@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -67,6 +68,11 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 	}
 
 	mux := http.NewServeMux()
+
+	// One lock per application for deploy, redeploy, rollback and
+	// name-addressed lifecycle calls (ADR-0009, Concurrency).
+	locker := newAppLocker()
+	registerRedeployRoutes(mux, manager, syncer, locker)
 
 	// Health endpoint
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -143,6 +149,12 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 				map[string]string{"error": err.Error()})
 			return
 		}
+
+		if !locker.TryLock(spec.Name) {
+			writeAppBusy(w)
+			return
+		}
+		defer locker.Unlock(spec.Name)
 
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
@@ -224,6 +236,12 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
+		if !locker.TryLock(spec.Name) {
+			writeAppBusy(w)
+			return
+		}
+		defer locker.Unlock(spec.Name)
+
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
 
@@ -278,6 +296,8 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 				message = "Docker image not found in registry"
 			case errors.Is(err, atlasdocker.ErrImagePullFailed):
 				message = "Failed to pull Docker image"
+			case errors.Is(err, atlasdocker.ErrPreviousExists):
+				message = msgPreviousExists
 			case errors.Is(err, atlasdocker.ErrConflict):
 				message = "Application state conflict"
 			case errors.Is(err, atlasdocker.ErrVolumeNotOwned):
@@ -361,6 +381,20 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
+		// A valid app name or container ID never contains "/". Rejecting
+		// it stops an escaped %2F reference from bypassing the per-app lock.
+		if strings.Contains(containerID, "/") {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "invalid container reference"})
+			return
+		}
+
+		unlock, ok := locker.lockReference(w, containerID)
+		if !ok {
+			return
+		}
+		defer unlock()
+
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 
@@ -395,6 +429,20 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 				map[string]string{"error": "container ID is required"})
 			return
 		}
+
+		// A valid app name or container ID never contains "/". Rejecting
+		// it stops an escaped %2F reference from bypassing the per-app lock.
+		if strings.Contains(containerID, "/") {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "invalid container reference"})
+			return
+		}
+
+		unlock, ok := locker.lockReference(w, containerID)
+		if !ok {
+			return
+		}
+		defer unlock()
 
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
@@ -437,6 +485,20 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
+		// A valid app name or container ID never contains "/". Rejecting
+		// it stops an escaped %2F reference from bypassing the per-app lock.
+		if strings.Contains(containerID, "/") {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "invalid container reference"})
+			return
+		}
+
+		unlock, ok := locker.lockReference(w, containerID)
+		if !ok {
+			return
+		}
+		defer unlock()
+
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 
@@ -478,6 +540,20 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
+		// A valid app name or container ID never contains "/". Rejecting
+		// it stops an escaped %2F reference from bypassing the per-app lock.
+		if strings.Contains(containerID, "/") {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "invalid container reference"})
+			return
+		}
+
+		unlock, ok := locker.lockReference(w, containerID)
+		if !ok {
+			return
+		}
+		defer unlock()
+
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 
@@ -510,6 +586,14 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 		if containerID == "" {
 			writeJSON(w, http.StatusBadRequest,
 				map[string]string{"error": "container ID is required"})
+			return
+		}
+
+		// A valid app name or container ID never contains "/". Rejecting
+		// it stops an escaped %2F reference from bypassing the per-app lock.
+		if strings.Contains(containerID, "/") {
+			writeJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "invalid container reference"})
 			return
 		}
 
@@ -581,6 +665,26 @@ func writeAppError(w http.ResponseWriter, err error) {
 
 	case errors.Is(err, atlasdocker.ErrUnmanaged):
 		status = http.StatusForbidden
+
+	case errors.Is(err, atlasdocker.ErrNoPreviousVersion):
+		status = http.StatusNotFound
+		message = msgNoPrevious
+
+	case errors.Is(err, atlasdocker.ErrPreviousExists):
+		status = http.StatusConflict
+		message = msgPreviousExists
+
+	case errors.Is(err, atlasdocker.ErrPreviousUnmanaged):
+		status = http.StatusConflict
+		message = msgPreviousUnmanagedGeneric
+
+	case errors.Is(err, atlasdocker.ErrPreviousByNameOnly):
+		status = http.StatusConflict
+		message = msgPreviousByName
+
+	case errors.Is(err, atlasdocker.ErrAnonymousVolume):
+		status = http.StatusConflict
+		message = msgAnonymousVol
 
 	case errors.Is(err, atlasdocker.ErrConflict):
 		status = http.StatusConflict
@@ -731,6 +835,15 @@ func run() error {
 
 	syncer := newProxySyncer(syncCtx, manager)
 	server := newServer(cfg.addr, manager, cfg.auth, syncer)
+
+	// Report incomplete redeploys once, without changing anything. The
+	// scan is bounded and is waited for before the manager is closed.
+	scanDone := make(chan struct{})
+	go func() {
+		defer close(scanDone)
+		logIncompleteRedeploys(ctx, manager)
+	}()
+	defer func() { <-scanDone }()
 
 	ln, err := net.Listen("tcp", server.Addr)
 	if err != nil {

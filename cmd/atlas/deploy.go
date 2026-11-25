@@ -39,28 +39,9 @@ func deployAppAt(baseURL, filePath string) error {
 		return err
 	}
 
-	file, err := os.Open(filePath)
+	payload, err := readDeploymentFile(filePath)
 	if err != nil {
-		return fmt.Errorf("open deployment file: %w", err)
-	}
-	defer file.Close()
-
-	// Limit deployment files to 1 MiB.
-	const maxSize = 1 << 20
-
-	payload, err := io.ReadAll(
-		io.LimitReader(file, maxSize+1),
-	)
-	if err != nil {
-		return fmt.Errorf("read deployment file: %w", err)
-	}
-
-	if len(payload) > maxSize {
-		return fmt.Errorf("deployment file exceeds 1 MiB")
-	}
-
-	if !json.Valid(payload) {
-		return fmt.Errorf("deployment file contains invalid JSON")
+		return err
 	}
 
 	// Send the deployment request to Atlas Controller.
@@ -119,6 +100,36 @@ func deployAppAt(baseURL, filePath string) error {
 	// Decode NDJSON events as they arrive.
 	// Process streaming deployment events.
 	return readDeploymentStream(os.Stdout, resp.Body, payload, reach)
+}
+
+// readDeploymentFile reads a deployment file of at most 1 MiB that
+// contains valid JSON.
+func readDeploymentFile(filePath string) ([]byte, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return nil, fmt.Errorf("open deployment file: %w", err)
+	}
+	defer file.Close()
+
+	// Limit deployment files to 1 MiB.
+	const maxSize = 1 << 20
+
+	payload, err := io.ReadAll(
+		io.LimitReader(file, maxSize+1),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("read deployment file: %w", err)
+	}
+
+	if len(payload) > maxSize {
+		return nil, fmt.Errorf("deployment file exceeds 1 MiB")
+	}
+
+	if !json.Valid(payload) {
+		return nil, fmt.Errorf("deployment file contains invalid JSON")
+	}
+
+	return payload, nil
 }
 
 // reachability is where deployed applications are reached through the

@@ -220,6 +220,9 @@ const (
 	reqContainerCreate  = "POST /containers/create"
 	reqContainerStart   = "POST /containers/" + fakeContainerID + "/start"
 	reqContainerRemove  = "DELETE /containers/" + fakeContainerID
+
+	// M9: deploy refuses while a managed <name>_previous exists.
+	reqPreviousInspect = "GET /containers/cleanup-demo_previous/json"
 )
 
 var (
@@ -260,7 +263,7 @@ func TestDeployFromSpecFakeEngine(t *testing.T) {
 			name:       "network inspect fails before container create",
 			engine:     engineScript{networkStatus: http.StatusInternalServerError},
 			wantErr:    "prepare Atlas network: inspect Atlas network",
-			wantOrder:  []string{reqContainerInspect, reqImageInspect, reqNetworkInspect},
+			wantOrder:  []string{reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect},
 			wantEvents: eventsBeforeCreate,
 		},
 		{
@@ -270,7 +273,7 @@ func TestDeployFromSpecFakeEngine(t *testing.T) {
 				networkCreateStatus: http.StatusInternalServerError,
 			},
 			wantErr:    "prepare Atlas network: create Atlas network",
-			wantOrder:  []string{reqContainerInspect, reqImageInspect, reqNetworkInspect, reqNetworkCreate},
+			wantOrder:  []string{reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect, reqNetworkCreate},
 			wantEvents: eventsBeforeCreate,
 		},
 		{
@@ -278,7 +281,7 @@ func TestDeployFromSpecFakeEngine(t *testing.T) {
 			engine: engineScript{networkStatus: http.StatusNotFound},
 			wantID: fakeContainerID,
 			wantOrder: []string{
-				reqContainerInspect, reqImageInspect, reqNetworkInspect,
+				reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect,
 				reqNetworkCreate, reqContainerCreate, reqContainerStart,
 			},
 			wantEvents: eventsSuccess,
@@ -287,7 +290,7 @@ func TestDeployFromSpecFakeEngine(t *testing.T) {
 			name:       "non-bridge network rejected before container create",
 			engine:     engineScript{networkDriver: "overlay"},
 			wantErr:    "prepare Atlas network: network atlas-network must use the bridge driver",
-			wantOrder:  []string{reqContainerInspect, reqImageInspect, reqNetworkInspect},
+			wantOrder:  []string{reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect},
 			wantEvents: eventsBeforeCreate,
 		},
 		{
@@ -296,7 +299,7 @@ func TestDeployFromSpecFakeEngine(t *testing.T) {
 			wantErr:   "(created container removed)",
 			wantErrIs: context.Canceled,
 			wantOrder: []string{
-				reqContainerInspect, reqImageInspect, reqNetworkInspect,
+				reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect,
 				reqContainerCreate, reqContainerRemove,
 			},
 			wantEvents:  eventsThroughStarting,
@@ -307,7 +310,7 @@ func TestDeployFromSpecFakeEngine(t *testing.T) {
 			engine:  engineScript{startStatus: http.StatusInternalServerError},
 			wantErr: "(created container removed)",
 			wantOrder: []string{
-				reqContainerInspect, reqImageInspect, reqNetworkInspect,
+				reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect,
 				reqContainerCreate, reqContainerStart, reqContainerRemove,
 			},
 			wantEvents:  eventsThroughStarting,
@@ -321,7 +324,7 @@ func TestDeployFromSpecFakeEngine(t *testing.T) {
 			},
 			wantErr: "cleanup failed",
 			wantOrder: []string{
-				reqContainerInspect, reqImageInspect, reqNetworkInspect,
+				reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect,
 				reqContainerCreate, reqContainerStart, reqContainerRemove,
 			},
 			wantEvents:  eventsThroughStarting,
@@ -333,7 +336,7 @@ func TestDeployFromSpecFakeEngine(t *testing.T) {
 			wantErr:   "application cleanup-demo already exists",
 			wantErrIs: ErrConflict,
 			wantOrder: []string{
-				reqContainerInspect, reqImageInspect, reqNetworkInspect, reqContainerCreate,
+				reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect, reqContainerCreate,
 			},
 			wantEvents: append(append([]string(nil), eventsBeforeCreate...),
 				"Creating container: cleanup-demo",
@@ -346,7 +349,7 @@ func TestDeployFromSpecFakeEngine(t *testing.T) {
 			engine:  engineScript{createStatus: http.StatusInternalServerError},
 			wantErr: "create container:",
 			wantOrder: []string{
-				reqContainerInspect, reqImageInspect, reqNetworkInspect, reqContainerCreate,
+				reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect, reqContainerCreate,
 				reqContainerInspect,
 			},
 			// Existing behavior: a "Starting container" event is emitted
@@ -360,7 +363,7 @@ func TestDeployFromSpecFakeEngine(t *testing.T) {
 			name:   "success creates and starts after network check",
 			wantID: fakeContainerID,
 			wantOrder: []string{
-				reqContainerInspect, reqImageInspect, reqNetworkInspect,
+				reqContainerInspect, reqPreviousInspect, reqImageInspect, reqNetworkInspect,
 				reqContainerCreate, reqContainerStart,
 			},
 			wantEvents: eventsSuccess,

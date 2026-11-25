@@ -244,6 +244,149 @@ Debugging a not-ready app:
 5. `unknown`: check `atlas-proxy` (`docker ps`, `atlas init`) and the
    controller log, which records the detailed cause.
 
+## Redeploying and rolling back
+
+Since M9 ([ADR-0009](adr/0009-redeploy-rollback.md)) an existing app can
+be replaced without deleting it first:
+
+```bash
+atlas apps redeploy --file web.json   # same JSON as deploy; the name must exist
+atlas apps rollback web --yes         # only after an incomplete redeploy
+```
+
+The REST equivalents are `POST /redeploy/stream` (NDJSON, the body is an
+unchanged deploy spec) and `POST /apps/{name}/rollback`. `POST /deploy`
+still answers 409 for an existing name.
+
+**What happens.** Atlas keeps the running version until the new one is
+proven:
+
+1. Checks: `<name>` must exist, be Atlas-managed and belong to the app
+   (404/403 otherwise); `<name>_previous` must not exist (409); the
+   current container must not keep data in anonymous volumes (409, see
+   below). Nothing has changed yet, so these are plain HTTP errors.
+2. The image, network and named volumes are prepared, as for a deploy.
+3. The current container is renamed to `<name>_previous` and stopped.
+4. The new version is created as `<name>` with a new deploy ID and the
+   same host port, and started.
+5. Readiness gate (see [Application readiness](#application-readiness)).
+6. **Success:** the previous container is removed (never its volumes),
+   the proxy is synchronized, and the CLI prints `Previous:` with the
+   replaced container ID.
+7. **Failure:** the new container is removed, the previous one is
+   started again (if it was running) and renamed back to `<name>`, and
+   the proxy is synchronized. The CLI prints `Previous version
+   restored.`
+
+**Success conditions.** All of: the new container was created and
+started by this redeploy; readiness is `ready`; the request was not
+canceled before that. **Any `not_ready` or `unknown` result rolls back**
+(for example `probe_unavailable` or `proxy_unavailable`), so an app
+that does not answer HTTP needs a Docker `HEALTHCHECK` to be
+redeployable. Closing the connection, Ctrl-C in the CLI, a controller
+shutdown or the 5-minute budget all roll back too. Removing the previous
+container and the proxy sync are not conditions: if the removal fails
+the redeploy still succeeds, with a warning to run
+`atlas apps delete <name>_previous --yes`. After that warning, use
+`delete`, **not** `atlas apps rollback`: the new version passed the
+gate, and a rollback would remove it and bring back the old one. (The
+startup hint cannot tell this case from a crash before the gate, so it
+lists both commands.)
+
+**Downtime.** There is a short outage: the old version's stop grace
+period, the new version's boot, and up to 10 seconds of proxy DNS cache.
+A failed redeploy adds the readiness timeout and the rollback. Only one
+version runs at a time, because both bind the same host port and
+volumes are mounted read-write.
+
+**Exit codes** (`atlas apps redeploy`): `0` success; `1` failed with
+nothing changed, or failed and the previous version was restored; `2`
+failed and the previous version was **not** restored, or the stream
+ended without a result — check `atlas apps list` and run the recovery
+below.
+
+**Concurrency.** One operation per app at a time in a controller:
+deploy, redeploy, rollback, and stop/start/restart/delete by name (or by
+`<name>_previous`) answer 409 `Application operation in progress` while
+another one runs. A deploy is also refused with 409 while a managed
+`<name>_previous` exists.
+
+**Data rules.**
+
+- Named volumes are kept and mounted by the new version; Atlas never
+  removes a volume during redeploy or rollback.
+- Redeploy is refused (409, `Previous version stores data in an
+  anonymous volume; add a named volume for that path before
+  redeploying`) when the current container has volumes declared by its
+  image (`VOLUME`) that are not Atlas named volumes: a new container
+  would get a new, empty anonymous volume there. See
+  [Moving data out of an anonymous volume](#moving-data-out-of-an-anonymous-volume).
+- Data in a container's writable layer is not carried over.
+- A rollback does not undo schema or data migrations the new version ran.
+- The failed version's logs are removed with its container.
+
+**Moving data out of an anonymous volume.** The data lives in the
+anonymous volume, not in the container. Deleting the app and deploying
+it again with a named volume for that path does **not** move it: the new
+container starts with an empty named volume, and the old data stays in
+the anonymous volume, which Atlas never deletes (it is left orphaned
+until you remove it). To keep the data, copy it first. Run these
+yourself; Atlas never does:
+
+1. Find the anonymous volume:
+   `docker inspect web --format '{{json .Mounts}}'` and note the `Name`
+   of the entry whose `Destination` is the path (for example `/data`).
+2. Stop the app so nothing writes during the copy:
+   `atlas apps stop web`.
+3. Create the named volume with Atlas's owner labels:
+   `docker volume create --label atlas.managed=true --label atlas.app=web web-data`.
+4. Copy with a temporary helper container that mounts both, then verify:
+
+   ```bash
+   docker run --rm -v <anonymous-volume-name>:/from:ro -v web-data:/to \
+     nginx:stable-alpine sh -c 'cp -a /from/. /to/ && ls -la /to'
+   docker run --rm -v <anonymous-volume-name>:/from:ro -v web-data:/to:ro \
+     nginx:stable-alpine sh -c 'diff -r /from /to && echo identical'
+   ```
+5. Only after the copy is verified: `atlas apps delete web --yes`, add
+   `{"name": "web-data", "container_path": "/data"}` to the spec's
+   `volumes`, and `atlas apps deploy --file web.json`. Check the app
+   and its data.
+6. Later, once you no longer need it, remove the old anonymous volume
+   manually (`docker volume rm <anonymous-volume-name>`). Keep it until
+   you are sure.
+
+Future redeploys of that app are then accepted.
+
+**Incomplete redeploys.** A controller crash or a failed rollback can
+leave the app in an intermediate state. Nothing is repaired
+automatically. The controller logs a hint at startup, for example:
+
+```
+incomplete redeploy of web (state D5): restore the previous version with `atlas apps rollback web --yes`, or keep the new one with `atlas apps delete web_previous --yes`
+```
+
+and `web_previous` appears in `atlas apps list`. Then either:
+
+- `atlas apps rollback web --yes` — restores the previous version: it
+  removes the container named `web` only if it is Atlas-managed, belongs
+  to the app and has a different deploy ID than `web_previous` (otherwise
+  it answers 409 and changes nothing), then starts `web_previous` and
+  renames it to `web`. The restored version is left running. It answers
+  404 when there is no `web_previous`.
+- `atlas apps delete web_previous --yes` — keeps the new version (only
+  when `web` is running and you have checked it). Use this one after a
+  successful redeploy that warned the previous version was kept.
+
+`web_previous` can only be stopped, started, restarted or deleted by
+that exact name, never by its container ID or an ID prefix (409): the
+name is covered by the app's operation lock, an ID is not.
+
+States (`N` = `web`, `P` = `web_previous`): D2 P running, no N; D3 P
+stopped, no N; D4 N created but not started; D5 N running, not
+committed; D6 N exited or restarting; D7 changed outside Atlas (for
+example both running) — inspect with `docker ps -a` and fix manually.
+
 ## Upgrading an existing installation
 
 1. Update Atlas and run `atlas init` again. If `atlas-proxy` already

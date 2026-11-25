@@ -41,158 +41,6 @@ func (m *Manager) Close() error {
 	return m.client.Close()
 }
 
-// DeployApp creates and starts an Nginx container.
-
-func (m *Manager) DeployApp(ctx context.Context) (string, error) {
-	const (
-		appName = "atlas-web"
-		image   = "nginx:alpine"
-	)
-
-	// Step 1: Check whether the application already exists.
-	_, err := m.client.ContainerInspect(
-		ctx,
-		appName,
-		client.ContainerInspectOptions{},
-	)
-
-	if err == nil {
-		return "", fmt.Errorf(
-			"%w: application %s already exists",
-			ErrConflict,
-			appName,
-		)
-	}
-
-	// Only continue when Docker confirms the container
-	// does not exist. Other errors must not be ignored.
-	if !errdefs.IsNotFound(err) {
-		return "", fmt.Errorf("check existing application: %w", err)
-	}
-
-	// Step 2: Define the container configuration.
-	port := network.MustParsePort("80/tcp")
-
-	config := &container.Config{
-		Image: image,
-		Labels: map[string]string{
-			"atlas.managed": "true",
-			"atlas.app":     appName,
-		},
-		ExposedPorts: network.PortSet{
-			port: struct{}{},
-		},
-	}
-
-	hostConfig := &container.HostConfig{
-		PortBindings: network.PortMap{
-			port: []network.PortBinding{
-				{
-					HostIP:   netip.MustParseAddr("127.0.0.1"),
-					HostPort: "8081",
-				},
-			},
-		},
-		Resources: container.Resources{
-			Memory:   256 * 1024 * 1024,
-			NanoCPUs: 500_000_000,
-		},
-	}
-
-	// Step 3: Create the container.
-	result, err := m.client.ContainerCreate(
-		ctx,
-		client.ContainerCreateOptions{
-			Name:       appName,
-			Config:     config,
-			HostConfig: hostConfig,
-		},
-	)
-	if err != nil {
-
-		// Check whether the deployment was canceled after
-		// the container was successfully created.
-		if ctxErr := ctx.Err(); ctxErr != nil {
-
-			// Use an independent context because the original
-			// deployment context is already canceled.
-			cleanupCtx, cleanupCancel := context.WithTimeout(
-				context.Background(),
-				10*time.Second,
-			)
-			defer cleanupCancel()
-
-			// Remove only the container created by this deployment.
-			_, cleanupErr := m.client.ContainerRemove(
-				cleanupCtx,
-				result.ID,
-				client.ContainerRemoveOptions{
-					Force: true,
-				},
-			)
-
-			if cleanupErr != nil {
-				return "", fmt.Errorf(
-					"deployment interrupted after container creation: %w; cleanup of %s failed: %v",
-					ctxErr,
-					result.ID,
-					cleanupErr,
-				)
-			}
-
-			return "", fmt.Errorf(
-				"deployment interrupted after container creation: %w (container %s removed)",
-				ctxErr,
-				result.ID,
-			)
-		}
-
-	}
-
-	// Step 4: Start the container.
-
-	_, err = m.client.ContainerStart(
-		ctx,
-		result.ID,
-		client.ContainerStartOptions{},
-	)
-	if err != nil {
-		// Use a separate context so cleanup can still run
-		// if the deployment request was canceled.
-		cleanupCtx, cancel := context.WithTimeout(
-			context.Background(),
-			10*time.Second,
-		)
-		defer cancel()
-
-		// Remove only the container created by this deployment.
-		_, cleanupErr := m.client.ContainerRemove(
-			cleanupCtx,
-			result.ID,
-			client.ContainerRemoveOptions{
-				Force: true,
-			},
-		)
-
-		if cleanupErr != nil {
-			return "", fmt.Errorf(
-				"start container %s: %w; cleanup failed: %v",
-				result.ID,
-				err,
-				cleanupErr,
-			)
-		}
-
-		return "", fmt.Errorf(
-			"start container %s: %w (created container removed)",
-			result.ID,
-			err,
-		)
-	}
-
-	return result.ID, nil
-}
-
 // StopApp stops an Atlas-managed container.
 func (m *Manager) StopApp(ctx context.Context, containerID string) error {
 	if containerID == "" {
@@ -213,7 +61,7 @@ func (m *Manager) StopApp(ctx context.Context, containerID string) error {
 	}
 
 	if result.Container.Config == nil ||
-		result.Container.Config.Labels["atlas.managed"] != "true" {
+		result.Container.Config.Labels[labelManaged] != "true" {
 		return ErrUnmanaged
 	}
 
@@ -249,7 +97,7 @@ func (m *Manager) StartApp(ctx context.Context, containerID string) error {
 	}
 
 	if result.Container.Config == nil ||
-		result.Container.Config.Labels["atlas.managed"] != "true" {
+		result.Container.Config.Labels[labelManaged] != "true" {
 		return ErrUnmanaged
 	}
 
@@ -286,7 +134,7 @@ func (m *Manager) RestartApp(ctx context.Context, containerID string) error {
 
 	// Only allow Atlas-managed containers.
 	if result.Container.Config == nil ||
-		result.Container.Config.Labels["atlas.managed"] != "true" {
+		result.Container.Config.Labels[labelManaged] != "true" {
 		return ErrUnmanaged
 	}
 
@@ -324,7 +172,7 @@ func (m *Manager) DeleteApp(ctx context.Context, containerID string) error {
 
 	// Only delete Atlas-managed containers.
 	if result.Container.Config == nil ||
-		result.Container.Config.Labels["atlas.managed"] != "true" {
+		result.Container.Config.Labels[labelManaged] != "true" {
 		return ErrUnmanaged
 	}
 
@@ -374,8 +222,15 @@ func (m *Manager) DeployFromSpecWithProgress(
 		return "", fmt.Errorf("invalid deployment: %w", err)
 	}
 
+	// Every deploy call gets its own identity, recorded on the container,
+	// so cleanup can tell this deploy's container from anyone else's.
+	deployID, err := newDeployID()
+	if err != nil {
+		return "", err
+	}
+
 	// Step 2: Check whether the application already exists.
-	_, err := m.client.ContainerInspect(
+	_, err = m.client.ContainerInspect(
 		ctx,
 		spec.Name,
 		client.ContainerInspectOptions{},
@@ -449,13 +304,9 @@ func (m *Manager) DeployFromSpecWithProgress(
 	sort.Strings(envVars)
 
 	config := &container.Config{
-		Image: spec.Image,
-		Env:   envVars,
-		Labels: map[string]string{
-			"atlas.managed":        "true",
-			"atlas.route.hostname": spec.Name + ".localhost",
-			"atlas.route.port":     fmt.Sprintf("%d", spec.ContainerPort),
-		},
+		Image:  spec.Image,
+		Env:    envVars,
+		Labels: appContainerLabels(spec, deployID),
 		ExposedPorts: network.PortSet{
 			port: struct{}{},
 		},
@@ -542,6 +393,26 @@ func (m *Manager) DeployFromSpecWithProgress(
 			"container",
 			"Starting container: "+spec.Name,
 		)
+
+		// The daemon may have created the container even though the
+		// request failed (typically a canceled deploy context). Remove it
+		// only if it carries this deploy's identity.
+		removedID, cleanupErr := m.removeInFlightContainer(ctx, spec.Name, deployID)
+		switch {
+		case cleanupErr != nil:
+			return "", fmt.Errorf(
+				"create container: %w; cleanup check failed: %v",
+				err,
+				cleanupErr,
+			)
+		case removedID != "":
+			return "", fmt.Errorf(
+				"create container: %w (orphaned container %s removed)",
+				err,
+				removedID,
+			)
+		}
+
 		return "", fmt.Errorf("create container: %w", err)
 	}
 
@@ -620,7 +491,7 @@ func (m *Manager) ListApps(ctx context.Context) ([]App, error) {
 	apps := make([]App, 0)
 
 	for _, c := range result.Items {
-		if c.Labels["atlas.managed"] != "true" {
+		if c.Labels[labelManaged] != "true" {
 			continue
 		}
 

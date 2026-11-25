@@ -47,11 +47,6 @@ func (m *recordingManager) ListApps(ctx context.Context) ([]atlasdocker.App, err
 	return []atlasdocker.App{}, nil
 }
 
-func (m *recordingManager) DeployApp(ctx context.Context) (string, error) {
-	m.record("deploy-default")
-	return "cid-default", nil
-}
-
 func (m *recordingManager) GetAppLogs(ctx context.Context, id string) (string, error) {
 	m.record("logs " + id)
 	return "log line", nil

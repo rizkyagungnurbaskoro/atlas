@@ -63,11 +63,6 @@ func (m *mockAppManager) ListApps(ctx context.Context) ([]atlasdocker.App, error
 	return m.apps, m.err
 }
 
-func (m *mockAppManager) DeployApp(ctx context.Context) (string, error) {
-	m.lastOperation = "deploy"
-	return m.deployedID, m.err
-}
-
 func (m *mockAppManager) StopApp(ctx context.Context, id string) error {
 	m.lastOperation = "stop"
 	m.lastID = id

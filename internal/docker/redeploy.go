@@ -201,7 +201,7 @@ func (m *Manager) inspectContainer(ctx context.Context, ref string) (container.I
 		if errdefs.IsNotFound(err) {
 			return container.InspectResponse{}, false, nil
 		}
-		return container.InspectResponse{}, false, fmt.Errorf("inspect container %s: %w", ref, err)
+		return container.InspectResponse{}, false, fmt.Errorf("inspect container %q: %w", ref, err)
 	}
 	return result.Container, true, nil
 }
@@ -366,7 +366,7 @@ func (m *Manager) redeployPreconditions(ctx context.Context, app string) (Redepl
 	// Docker also resolves a reference by ID prefix; only the exact
 	// name is the application.
 	if !found || current.Name != "/"+app {
-		return RedeployHandle{}, fmt.Errorf("%w: %s", ErrNotFound, app)
+		return RedeployHandle{}, fmt.Errorf("%w: %q", ErrNotFound, app)
 	}
 	if !ownsApp(current, app) {
 		return RedeployHandle{}, ErrUnmanaged
@@ -643,7 +643,7 @@ func (m *Manager) waitStopSettled(ctx context.Context, c container.InspectRespon
 // renamed back. It runs on a detached, bounded context.
 func (m *Manager) RollbackApp(ctx context.Context, app string) (RollbackResult, error) {
 	if !appNamePattern.MatchString(app) {
-		return RollbackResult{}, fmt.Errorf("%w: %s", ErrNoPreviousVersion, app)
+		return RollbackResult{}, fmt.Errorf("%w: %q", ErrNoPreviousVersion, app)
 	}
 
 	ctx, cancel := detachedCleanupContext(ctx)
@@ -654,7 +654,7 @@ func (m *Manager) RollbackApp(ctx context.Context, app string) (RollbackResult, 
 		return RollbackResult{}, fmt.Errorf("check previous version: %w", err)
 	}
 	if !found || prev.Name != "/"+previousName(app) {
-		return RollbackResult{}, fmt.Errorf("%w: %s", ErrNoPreviousVersion, app)
+		return RollbackResult{}, fmt.Errorf("%w: %q", ErrNoPreviousVersion, app)
 	}
 	if !ownsApp(prev, app) || prev.State == nil {
 		return RollbackResult{}, fmt.Errorf("%w: %w: %s", ErrConflict, ErrPreviousUnmanaged, app)

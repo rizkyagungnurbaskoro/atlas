@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -155,7 +156,9 @@ type lockedReference struct {
 // selects the application to lock, and the operation then addresses the
 // full ID, so an ID can never bypass the lock that name-addressed calls
 // and redeploys take (ADR-0009, Concurrency). A name made only of hex
-// digits is resolved too, because Docker also accepts it as an ID prefix.
+// digits is resolved too, because Docker also accepts it as an ID prefix;
+// one shorter than a short ID must then resolve to the container of that
+// name, otherwise it answers 404 (see resolvedAsNamed).
 //
 // It answers the request (409 busy, or the mapped resolution error) and
 // returns false when the operation must not run.
@@ -167,6 +170,9 @@ func (l *appLocker) lockReference(ctx context.Context, w http.ResponseWriter, ma
 	detail, err := manager.InspectApp(ctx, ref)
 	if err == nil && (detail == nil || detail.ID == "") {
 		err = errors.New("inspect returned no container ID")
+	}
+	if err == nil && !resolvedAsNamed(ref, detail.Name) {
+		err = fmt.Errorf("%w: application %q", atlasdocker.ErrNotFound, ref)
 	}
 	if err != nil {
 		log.Printf("failed to resolve container reference %q: %v", truncateForLog(ref), err)
@@ -188,6 +194,32 @@ func (l *appLocker) lockApp(w http.ResponseWriter, app, target string) (lockedRe
 		return lockedReference{}, false
 	}
 	return lockedReference{target: target, app: app, unlock: func() { l.Unlock(app) }}, true
+}
+
+// minIDPrefixLength is the length of Docker's short container ID. A
+// shorter hex reference that is also a valid app name is only ever taken
+// as that app's name.
+const minIDPrefixLength = 12
+
+// isShortHexAppName reports whether ref is a valid app name made only of
+// hex digits and shorter than a Docker short ID ("a", "be", "cafe").
+// Docker resolves such a reference by ID prefix when no container has
+// that name, which would reach another application.
+func isShortHexAppName(ref string) bool {
+	app, ok := atlasdocker.AppNameForReference(ref)
+	return ok && app == ref && isHexReference(ref) && len(ref) < minIDPrefixLength
+}
+
+// resolvedAsNamed reports whether a reference resolved to the container
+// name Docker returned (with its leading "/") as the caller meant it. A
+// short hex app name must resolve to the container named <ref> or
+// <ref>_previous; anything else is an ID-prefix match on another
+// container. Every other reference is accepted as Docker resolved it.
+func resolvedAsNamed(ref, name string) bool {
+	if !isShortHexAppName(ref) {
+		return true
+	}
+	return name == "/"+ref || name == "/"+ref+"_previous"
 }
 
 // isHexReference reports whether ref could be a container ID prefix.

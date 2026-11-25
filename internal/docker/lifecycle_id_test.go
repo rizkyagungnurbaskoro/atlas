@@ -118,7 +118,7 @@ func TestLifecycleMutatesInspectedID(t *testing.T) {
 			name:      "not found is not mutated",
 			ref:       "web",
 			wantErrIs: ErrNotFound,
-			wantErr:   "Application not found: web",
+			wantErr:   `Application not found: "web"`,
 		},
 		{
 			// A daemon that omits the ID must not make the call fall back

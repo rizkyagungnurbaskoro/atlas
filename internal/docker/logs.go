@@ -28,7 +28,7 @@ func (m *Manager) GetAppLogs(
 	)
 	if err != nil {
 		if errdefs.IsNotFound(err) {
-			return "", fmt.Errorf("%w: %s", ErrNotFound, containerID)
+			return "", fmt.Errorf("%w: %q", ErrNotFound, containerID)
 		}
 		return "", fmt.Errorf("inspect container: %w", err)
 	}

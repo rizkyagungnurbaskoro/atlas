@@ -31,7 +31,11 @@ to stdout and exits with `1`.
 
 `<name>` is normally the app name. The `apps` commands also accept
 `<name>_previous` (during an incomplete redeploy) and a container ID or
-ID prefix. `rollback` accepts only the app name.
+ID prefix. `rollback` accepts only the app name. An app name made only
+of the hex digits `0-9a-f` and shorter than 12 characters (for example
+`cafe`) is only ever that app: if no container has that name, the
+command fails with `404` (`Not Found`) instead of matching another
+container's ID prefix. Use at least 12 characters for an ID prefix.
 
 ## Environment
 
@@ -64,7 +68,10 @@ prints the status and, for commands that change something, the
 Controller's JSON body, for example
 `Error: operation failed (HTTP 409): {"error":"Conflict"}`. Control
 characters in text from the Controller (messages, errors, container
-IDs) are printed escaped (`\x1b`, `\x0a`), never raw. The CLI never
+IDs, and the fields of `apps list`, `apps inspect` and the `Logs for`
+header of `apps logs`) are printed escaped (`\x1b`, `\x0a`), never raw.
+The log content of `apps logs` is the application's own output and is
+printed unchanged, including any control characters it contains. The CLI never
 follows an HTTP redirect; a `3xx` answer is reported as an error. On `401` it
 prints `controller requires a valid API token; set ATLAS_API_TOKEN to
 the controller's token`. The token is never printed.

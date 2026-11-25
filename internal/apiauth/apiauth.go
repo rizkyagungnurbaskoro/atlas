@@ -49,7 +49,10 @@ func ValidateToken(s string) error {
 
 // LoadToken reads EnvToken through lookup (normally os.LookupEnv).
 //
-// An unset variable disables authentication: ("", false, nil). A set
+// An unset variable reports no token: ("", false, nil). The CLI then
+// sends no Authorization header; the Controller never gets here without
+// a token, because loadAuthConfig in cmd/controller fails closed on an
+// unset or empty ATLAS_API_TOKEN unless ATLAS_API_AUTH=disabled. A set
 // variable, even an empty or whitespace-only one, must be a valid token;
 // otherwise an error is returned so a typo cannot silently disable
 // authentication.

@@ -15,8 +15,11 @@
 # Flow: build with scripts/build.sh (recreates dist/), atlas init with a
 # private ATLAS_HOME, start atlas-controller with a random API token,
 # then deploy, route, stop/start/restart, redeploy (success and
-# rollback), delete, /proxy/status, auth/Host negatives and a graceful
-# SIGTERM shutdown.
+# rollback), an interrupted redeploy (controller SIGKILLed in the
+# readiness gate, restarted, incomplete-redeploy hint, atlas apps
+# rollback), a SIGTERM during a redeploy (the drain lets it roll back),
+# delete, /proxy/status, auth/Host negatives and a graceful SIGTERM
+# shutdown.
 #
 # The daemon must start without atlas-proxy, atlas-network or any
 # atlas.managed/atlas.proxy resource (scripts/integration-test.sh
@@ -71,7 +74,9 @@ DAEMON_ID=''     # set once the identity guard passed
 SNAPSHOT=0       # 1 once the pre-run snapshot exists
 APP=''           # application name (random)
 VOLUME=''        # named volume (random)
-CTRL_LOG=''
+CTRL_LOG=''      # one file for every controller instance (appended)
+CTRL_LOG_OFFSET=0 # lines of CTRL_LOG written before the current instance
+BG_PID=''        # background (bounded) CLI started by start_bg_cli
 PROXY_ID=''      # atlas-proxy container ID created by this run's atlas init
 CURRENT_STEP='startup'
 
@@ -162,6 +167,20 @@ stop_child() {
 	kill_tree "$CHILD_PID" KILL
 	wait "$CHILD_PID" 2>/dev/null
 	CHILD_PID=''
+}
+
+# stop_bg: stop the background CLI (and its with_timeout watcher).
+stop_bg() {
+	local i=0
+	[ -n "$BG_PID" ] || return 0
+	kill_tree "$BG_PID"
+	while kill -0 "$BG_PID" 2>/dev/null && [ "$i" -lt 10 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	kill_tree "$BG_PID" KILL
+	wait "$BG_PID" 2>/dev/null
+	BG_PID=''
 }
 
 # stop_controller: SIGTERM, wait up to SHUTDOWN_WAIT, then SIGKILL.
@@ -283,6 +302,7 @@ cleanup() {
 	trap - EXIT INT TERM
 	exec 1>&8 2>&9
 	stop_child
+	stop_bg
 	if [ -n "$DAEMON_ID" ] && [ "$rc" -ne 0 ]; then
 		dump_diagnostics
 	fi
@@ -504,6 +524,96 @@ same_id() {
 	return 1
 }
 
+# start_controller: start atlas-controller in the background (same
+# environment and token every time), appending to CTRL_LOG, and poll
+# with `atlas apps list` until it answers (60 tries).
+start_controller() {
+	local ready=0
+	[ -z "$CTRL_PID" ] || fail "start_controller: atlas-controller (pid $CTRL_PID) is still running"
+	CTRL_LOG_OFFSET=0
+	if [ -f "$CTRL_LOG" ]; then
+		CTRL_LOG_OFFSET=$(($(wc -l <"$CTRL_LOG")))
+	fi
+	"$BIN/atlas-controller" >>"$CTRL_LOG" 2>&1 &
+	CTRL_PID=$!
+	log "atlas-controller pid $CTRL_PID, log $CTRL_LOG (from line $((CTRL_LOG_OFFSET + 1)))"
+	for _ in $(seq 1 60); do
+		kill -0 "$CTRL_PID" 2>/dev/null || fail "atlas-controller exited during startup"
+		if with_timeout 20 "$BIN/atlas" apps list >"$STATE/list0.out" 2>&1; then
+			ready=1
+			break
+		fi
+		sleep 1
+	done
+	[ "$ready" -eq 1 ] || fail "controller not ready within 60s"
+	log "controller ready"
+}
+
+# ctrl_log_has STRING: the current controller instance logged STRING
+# (fixed string). Reads a copy, so grep -q cannot SIGPIPE a pipeline.
+ctrl_log_has() {
+	tail -n "+$((CTRL_LOG_OFFSET + 1))" "$CTRL_LOG" >"$STATE/ctrl-current.log" 2>/dev/null || return 1
+	grep -Fq -- "$1" "$STATE/ctrl-current.log"
+}
+
+# start_bg_cli LABEL SECS ARGS...: run the atlas CLI in the background,
+# bounded by with_timeout, output to $STATE/LABEL.out. Sets BG_PID.
+start_bg_cli() {
+	local label=$1 secs=$2
+	shift 2
+	[ -z "$BG_PID" ] || fail "start_bg_cli: a background CLI (pid $BG_PID) is still running"
+	(with_timeout "$secs" "$BIN/atlas" "$@") >"$STATE/$label.out" 2>&1 </dev/null &
+	BG_PID=$!
+	log "background atlas $* (pid $BG_PID, output $STATE/$label.out)"
+}
+
+# wait_bg LABEL SECS: wait up to SECS for the background CLI to exit,
+# echo its output and set BG_RC to its exit code.
+wait_bg() {
+	local label=$1 secs=$2 i=0
+	BG_RC=0
+	while kill -0 "$BG_PID" 2>/dev/null && [ "$i" -lt "$secs" ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	if kill -0 "$BG_PID" 2>/dev/null; then
+		fail "background CLI ($label) still running after ${secs}s"
+	fi
+	wait "$BG_PID" || BG_RC=$?
+	BG_PID=''
+	sed 's/^/    | /' "$STATE/$label.out"
+}
+
+# wait_candidate SECS: poll until the redeploy is past F3/F4 and F5/F6:
+# APP_previous is ID2 and a different container named APP is running.
+# Fails if the background CLI exits first. Sets CAND_ID.
+wait_candidate() {
+	local secs=$1 i=0 prev='' cand=''
+	CAND_ID=''
+	while [ "$i" -lt "$secs" ]; do
+		kill -0 "$BG_PID" 2>/dev/null || fail "redeploy CLI exited before the candidate was running"
+		prev=$(dk container inspect --format '{{.Id}}' "${APP}_previous" 2>/dev/null) || prev=''
+		cand=$(dk container inspect --format '{{.Id}} {{.State.Status}}' "$APP" 2>/dev/null) || cand=''
+		if [ "$prev" = "$ID2" ] && [ -n "$cand" ] && [ "${cand%% *}" != "$ID2" ] && [ "${cand#* }" = running ]; then
+			CAND_ID=${cand%% *}
+			log "redeploy in the readiness gate: ${APP}_previous=$prev, candidate $APP=$CAND_ID (${i}s)"
+			return 0
+		fi
+		sleep 1
+		i=$((i + 1))
+	done
+	fail "no ${APP}_previous=$ID2 plus a running candidate $APP within ${secs}s (last: previous='$prev', $APP='$cand')"
+}
+
+# assert_gone ID: no container with this full ID exists.
+assert_gone() {
+	dk ps -aq --no-trunc >"$STATE/ids.out" || fail "docker ps failed"
+	if grep -Fxq "$1" "$STATE/ids.out"; then
+		fail "container $1 still exists"
+	fi
+	log "container $1 is gone"
+}
+
 # ---- 1. Build ---------------------------------------------------------------
 CURRENT_STEP='build'
 step "build (scripts/build.sh)"
@@ -540,21 +650,8 @@ wait_http 404 "unknown-host.localhost" 30
 
 CURRENT_STEP='controller start'
 step "start atlas-controller"
-"$BIN/atlas-controller" >"$CTRL_LOG" 2>&1 &
-CTRL_PID=$!
-log "atlas-controller pid $CTRL_PID, log $CTRL_LOG"
-ready=0
-for _ in $(seq 1 60); do
-	kill -0 "$CTRL_PID" 2>/dev/null || fail "atlas-controller exited during startup"
-	if with_timeout 20 "$BIN/atlas" apps list >"$STATE/list0.out" 2>&1; then
-		ready=1
-		break
-	fi
-	sleep 1
-done
-[ "$ready" -eq 1 ] || fail "controller not ready within 60s"
-grep -Fq 'API authentication enabled' "$CTRL_LOG" || fail "controller did not report API authentication enabled"
-log "controller ready"
+start_controller
+ctrl_log_has 'API authentication enabled' || fail "controller did not report API authentication enabled"
 
 # ---- 4. Deploy ----------------------------------------------------------------
 CURRENT_STEP='deploy'
@@ -646,6 +743,133 @@ wait_http 200 "$HOSTNAME_APP" 30
 assert_marker "$ID2"
 assert_no_previous
 
+# ---- 7b. Interrupted redeploy: controller SIGKILLed in the readiness gate --
+# ADR-0009 Recovery. BeginRedeploy (internal/docker/redeploy.go) renames
+# the running ID2 to APP_previous (F3), stops it (F4), creates and starts
+# the candidate as APP (F5/F6); the controller then waits in the
+# readiness gate (F7, 60s: port 81 has no listener). A SIGKILL there
+# leaves state D5 (previous stopped, candidate running with a distinct
+# atlas.deploy.id). Nothing in the controller changes it on restart; it
+# only logs a hint (cmd/controller/redeploy.go logIncompleteRedeploys).
+CURRENT_STEP='interrupted redeploy'
+step "SIGKILL atlas-controller during a redeploy, restart, atlas apps rollback"
+cur=$(app_id)
+same_id "$cur" "$ID2" || fail "$APP is not $ID2 before the interrupted redeploy (found $cur)"
+MARKER_VALUE="atlas-e2e-$suffix-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+app_exec "$ID2" sh -c 'printf %s "$1" >"$2"' sh "$MARKER_VALUE" "$MARKER_FILE" || fail "cannot write marker file"
+assert_marker "$ID2"
+prev_nonce=$(dk container inspect --format '{{index .Config.Labels "atlas.deploy.id"}}' "$ID2") || fail "inspect $ID2 failed"
+[ -n "$prev_nonce" ] || fail "$ID2 has no atlas.deploy.id label"
+write_spec "$STATE/spec4.json" 81 4 60
+start_bg_cli redeploy4 660 apps redeploy --file "$STATE/spec4.json"
+wait_candidate 120
+KILLED_CAND=$CAND_ID
+kill -0 "$CTRL_PID" 2>/dev/null || fail "atlas-controller exited during the redeploy"
+log "sending SIGKILL to atlas-controller (pid $CTRL_PID)"
+kill -KILL "$CTRL_PID"
+rc=0
+wait "$CTRL_PID" || rc=$?
+CTRL_PID=''
+[ "$rc" -eq 137 ] || fail "atlas-controller exited $rc, want 137 (SIGKILL)"
+# The stream ends without a final event: exit 2 (exitManualAction) and
+# the manual hint (cmd/atlas/redeploy.go readRedeployStream).
+wait_bg redeploy4 60
+[ "$BG_RC" -eq 2 ] || fail "interrupted redeploy CLI exited $BG_RC, want 2 (outcome unknown)"
+expect_line redeploy4 "if ${APP}_previous exists, run: atlas apps rollback $APP --yes\$"
+
+# D5 on the daemon (redeployState): previous = ID2, stopped, same nonce;
+# candidate = a different, running, Atlas-managed container of APP.
+got=$(dk container inspect --format '{{.Id}} {{.State.Running}} {{index .Config.Labels "atlas.managed"}} {{index .Config.Labels "atlas.app"}} {{index .Config.Labels "atlas.deploy.id"}}' "${APP}_previous") ||
+	fail "${APP}_previous missing after the SIGKILL"
+[ "$got" = "$ID2 false true $APP $prev_nonce" ] ||
+	fail "${APP}_previous is '$got', want '$ID2 false true $APP $prev_nonce'"
+got=$(dk container inspect --format '{{.Id}} {{.State.Running}} {{index .Config.Labels "atlas.managed"}} {{index .Config.Labels "atlas.app"}}' "$APP") ||
+	fail "candidate $APP missing after the SIGKILL"
+[ "$got" = "$KILLED_CAND true true $APP" ] ||
+	fail "candidate $APP is '$got', want '$KILLED_CAND true true $APP'"
+cand_nonce=$(dk container inspect --format '{{index .Config.Labels "atlas.deploy.id"}}' "$KILLED_CAND") || fail "inspect $KILLED_CAND failed"
+[ -n "$cand_nonce" ] && [ "$cand_nonce" != "$prev_nonce" ] ||
+	fail "candidate atlas.deploy.id '$cand_nonce' is empty or equals the previous one"
+assert_env_version "$KILLED_CAND" 4
+log "daemon is in state D5: ${APP}_previous=$ID2 (stopped), candidate $KILLED_CAND (running)"
+
+start_controller
+hint="incomplete redeploy of $APP (state D5): restore the previous version with \`atlas apps rollback $APP --yes\`, or keep the new one with \`atlas apps delete ${APP}_previous --yes\`"
+ok=0
+for _ in $(seq 1 40); do # incompleteRedeployScanTimeout is 30s
+	if ctrl_log_has "$hint"; then
+		ok=1
+		break
+	fi
+	sleep 1
+done
+[ "$ok" -eq 1 ] || fail "restarted controller did not log: $hint"
+log "restarted controller logged the incomplete-redeploy hint"
+
+run_cli rollback4 270 apps rollback "$APP" --yes || fail "atlas apps rollback exited non-zero"
+expect_line rollback4 "^Application: +$APP\$"
+expect_line rollback4 '^Status: +rolled_back$'
+expect_line rollback4 '^Readiness: +ready$'
+got=$(container_id_from rollback4)
+same_id "$got" "$ID2" || fail "rollback 'Container ID:' is '$got', want $ID2"
+got=$(container_id_from rollback4 Removed)
+same_id "$got" "$KILLED_CAND" || fail "rollback 'Removed:' is '$got', want $KILLED_CAND"
+cur=$(app_id)
+same_id "$cur" "$ID2" || fail "rollback did not restore container $ID2 as $APP (found $cur)"
+assert_env_version "$ID2" 2
+assert_marker "$ID2"
+assert_no_previous
+assert_gone "$KILLED_CAND"
+wait_http 200 "$HOSTNAME_APP" 30
+
+# ---- 7c. SIGTERM during a redeploy: the drain lets it finish -----------------
+# cmd/controller/shutdown.go: SIGTERM closes the listener and drains
+# in-flight requests for up to 60s without canceling them. The candidate
+# fails its 20s readiness gate inside that window, so the in-flight
+# redeploy rolls back and streams its final event (CLI exit 1, "Previous
+# version restored."), and the controller exits 0. (The drain-expiry
+# path, a gate longer than 60s, is covered by unit tests:
+# TestRunServerForcedCloseCancelsStreamingDeploy and
+# TestRedeployStreamClientDisconnectRollsBack; it would add over 75s.)
+CURRENT_STEP='SIGTERM during redeploy'
+step "SIGTERM atlas-controller during a redeploy"
+write_spec "$STATE/spec5.json" 81 5 20
+start_bg_cli redeploy5 660 apps redeploy --file "$STATE/spec5.json"
+wait_candidate 120
+TERM_CAND=$CAND_ID
+kill -0 "$BG_PID" 2>/dev/null || fail "redeploy CLI exited before the SIGTERM"
+pid=$CTRL_PID
+log "sending SIGTERM to atlas-controller (pid $pid) while the redeploy is in flight"
+kill -TERM "$pid"
+i=0
+while kill -0 "$pid" 2>/dev/null && [ "$i" -lt "$SHUTDOWN_WAIT" ]; do
+	sleep 1
+	i=$((i + 1))
+done
+if kill -0 "$pid" 2>/dev/null; then
+	fail "atlas-controller still running ${SHUTDOWN_WAIT}s after SIGTERM"
+fi
+rc=0
+wait "$pid" || rc=$?
+CTRL_PID=''
+[ "$rc" -eq 0 ] || fail "atlas-controller exited $rc after SIGTERM during a redeploy, want 0"
+ctrl_log_has 'shutting down: draining in-flight requests' || fail "controller log lacks the drain message"
+ctrl_log_has 'HTTP server stopped' || fail "controller log lacks 'HTTP server stopped'"
+log "controller exited 0 after ${i}s"
+wait_bg redeploy5 30
+[ "$BG_RC" -eq 1 ] || fail "redeploy during SIGTERM exited $BG_RC, want 1 (2 means no final result or not restored)"
+expect_line redeploy5 '^Previous version restored\.$'
+cur=$(app_id)
+same_id "$cur" "$ID2" || fail "rollback during the drain did not restore $ID2 (found $cur)"
+assert_env_version "$ID2" 2
+assert_marker "$ID2"
+assert_no_previous
+assert_gone "$TERM_CAND"
+# The proxy keeps serving the app while no controller runs.
+wait_http 200 "$HOSTNAME_APP" 30
+start_controller
+wait_http 200 "$HOSTNAME_APP" 30
+
 # ---- 8. Delete keeps the named volume ----------------------------------------
 CURRENT_STEP='delete'
 step "stop and delete"
@@ -715,7 +939,7 @@ rc=0
 wait "$pid" || rc=$?
 CTRL_PID=''
 [ "$rc" -eq 0 ] || fail "atlas-controller exited $rc after SIGTERM, want 0"
-grep -Fq 'HTTP server stopped' "$CTRL_LOG" || fail "controller log lacks 'HTTP server stopped'"
+ctrl_log_has 'HTTP server stopped' || fail "controller log lacks 'HTTP server stopped'"
 log "controller exited 0 after ${i}s and logged 'HTTP server stopped'"
 
 CURRENT_STEP='cleanup'

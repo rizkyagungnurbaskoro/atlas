@@ -614,7 +614,10 @@ sudo install -m 0600 -o atlas -g atlas /dev/null /etc/atlas/controller.env
 `/etc/atlas/controller.env` (mode `0600`):
 
 ```ini
-# The local Docker Engine socket. Never a tcp:// endpoint.
+# The local Docker Engine socket. Never a tcp:// endpoint. Required
+# under this unit: without it the controller runs `docker context show`
+# (needs the docker CLI and $HOME/.docker). Do not set DOCKER_CONTEXT;
+# it takes precedence over DOCKER_HOST (internal/docker/context.go).
 DOCKER_HOST=unix:///var/run/docker.sock
 # Loopback only; 127.0.0.1, [::1] or localhost. Omit for 127.0.0.1:9000.
 ATLAS_CONTROLLER_ADDR=127.0.0.1:9000
@@ -642,10 +645,15 @@ RestartSec=5
 # Graceful shutdown takes at most about 85s (see Stopping the controller).
 TimeoutStopSec=90
 
-# Sandboxing. The controller writes no files: it talks to Docker over
-# the socket and listens on loopback TCP. atlas init (run separately,
-# see install.md) is what writes ATLAS_HOME, so no ReadWritePaths= is
-# needed. Connecting to the Docker socket works on a read-only /run.
+# Sandboxing. The controller writes no files and never reads
+# ATLAS_HOME: it talks to Docker over the socket (proxy routes are
+# copied into atlas-proxy through the Docker API) and listens on
+# loopback TCP. atlas init (run separately, see install.md) is what
+# writes ATLAS_HOME, and dockerd, not the controller, resolves the
+# proxy's bind mount, so no ReadWritePaths= is needed and ProtectHome=
+# does not matter even for an ATLAS_HOME under /home. HOME (the service
+# user's /var/lib/atlas) is not used while DOCKER_HOST is set.
+# Connecting to the Docker socket works on a read-only /run.
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -663,9 +671,18 @@ journalctl -u atlas-controller -n 20
 ```
 
 `User=atlas` needs access to the Docker socket (the `docker` group
-above), or the service fails when it connects to Docker. If you later
-run `atlas init` from the unit's environment instead of `sudo -u atlas`,
-add `ReadWritePaths=/var/lib/atlas` (your `ATLAS_HOME`) to the unit.
+above), or the service fails when it connects to Docker.
+
+The sandbox applies only to the controller. The CLI (`atlas init`,
+`atlas apps …`) runs outside it, so `ProtectHome=yes` never affects the
+CLI or an `ATLAS_HOME` under `/home`. If you later run `atlas init` from
+the unit's environment (for example as `ExecStartPre=`) instead of
+`sudo -u atlas`, init must write `ATLAS_HOME`: add
+`ReadWritePaths=/var/lib/atlas` (your `ATLAS_HOME`). That works only
+outside `/home`, `/root` and `/run/user`: `ProtectHome=yes` makes those
+inaccessible, and `ReadWritePaths=` does not reopen them. For an
+`ATLAS_HOME` under `/home`, use `ProtectHome=tmpfs` with
+`BindPaths=<ATLAS_HOME>` instead.
 
 An invalid value stops the service at startup with
 `configuration error: invalid ATLAS_CONTROLLER_ADDR: …` (or

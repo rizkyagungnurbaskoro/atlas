@@ -23,6 +23,43 @@ var volumeNamePattern = regexp.MustCompile(
 	`^[a-z0-9][a-z0-9_.-]{0,63}$`,
 )
 
+// readinessPathPattern allows an origin-form request target made of
+// RFC 3986 path and query characters. It excludes spaces, CR, LF, '#'
+// and every other byte that could alter the probe request line.
+var readinessPathPattern = regexp.MustCompile(
+	`^/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*$`,
+)
+
+const (
+	maxReadinessPathLength     = 256
+	maxReadinessTimeoutSeconds = 120
+)
+
+// validReadinessPath reports whether p may be sent as the readiness
+// probe request target.
+func validReadinessPath(p string) bool {
+	return len(p) <= maxReadinessPathLength && readinessPathPattern.MatchString(p)
+}
+
+// Validate checks the readiness settings. Errors never echo the values.
+func (r ReadinessSpec) Validate() error {
+	if r.Path != "" && !validReadinessPath(r.Path) {
+		return fmt.Errorf(
+			"invalid readiness path: must start with / and use at most %d URL path or query characters (no spaces, control characters, or #)",
+			maxReadinessPathLength,
+		)
+	}
+
+	if r.TimeoutSeconds < 0 || r.TimeoutSeconds > maxReadinessTimeoutSeconds {
+		return fmt.Errorf(
+			"readiness timeout must be between 1 and %d seconds (0 selects the default)",
+			maxReadinessTimeoutSeconds,
+		)
+	}
+
+	return nil
+}
+
 // Validate checks whether the deployment specification is safe.
 func (s DeploySpec) Validate() error {
 	// Validate application name.
@@ -142,6 +179,13 @@ func (s DeploySpec) Validate() error {
 		}
 
 		seenPaths[volume.ContainerPath] = true
+	}
+
+	// Validate the optional readiness check.
+	if s.Readiness != nil {
+		if err := s.Readiness.Validate(); err != nil {
+			return err
+		}
 	}
 
 	return nil

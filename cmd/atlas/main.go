@@ -81,6 +81,9 @@ type AppDetail struct {
 	Image   string `json:"image"`
 	State   string `json:"state"`
 	Running bool   `json:"running"`
+	// RestartCount and Health are reported by controllers since M8.
+	RestartCount *int   `json:"restart_count"`
+	Health       string `json:"health"`
 }
 
 // AppLogs represents application log output.
@@ -266,15 +269,27 @@ func inspectApp(name string) error {
 		return err
 	}
 
-	fmt.Println("Application Details")
-	fmt.Println("-------------------")
-	fmt.Printf("ID:      %s\n", app.ID)
-	fmt.Printf("Name:    %s\n", strings.TrimPrefix(app.Name, "/"))
-	fmt.Printf("Image:   %s\n", app.Image)
-	fmt.Printf("State:   %s\n", app.State)
-	fmt.Printf("Running: %t\n", app.Running)
+	printAppDetail(os.Stdout, app)
 
 	return nil
+}
+
+// printAppDetail writes the inspect output. Restarts and Health are
+// printed only when the controller reports them.
+func printAppDetail(w io.Writer, app AppDetail) {
+	fmt.Fprintln(w, "Application Details")
+	fmt.Fprintln(w, "-------------------")
+	fmt.Fprintf(w, "ID:      %s\n", app.ID)
+	fmt.Fprintf(w, "Name:    %s\n", strings.TrimPrefix(app.Name, "/"))
+	fmt.Fprintf(w, "Image:   %s\n", app.Image)
+	fmt.Fprintf(w, "State:   %s\n", app.State)
+	fmt.Fprintf(w, "Running: %t\n", app.Running)
+	if app.RestartCount != nil {
+		fmt.Fprintf(w, "Restarts: %d\n", *app.RestartCount)
+	}
+	if health := readinessToken(app.Health); health != "" {
+		fmt.Fprintf(w, "Health:  %s\n", health)
+	}
 }
 
 // getAppLogs retrieves recent application logs.

@@ -1,4 +1,4 @@
-# Atlas test inventory (verified 2026-11-19 — refresh with the commands below)
+# Atlas test inventory (verified 2026-11-20 — refresh with the commands below)
 
 ```bash
 grep -rn "^func Test\|^func Benchmark" cmd internal
@@ -18,9 +18,11 @@ find cmd internal -name '*_test.go' ! -name '*_integration_test.go' ! -name 'int
 | `httptest.NewServer` controllers | `cmd/atlas/lifecycle_test.go`, `readiness_unit_test.go` | HTTP | handler func per test |
 | `fakeEngine` (fake Docker Engine API) | `internal/docker/deploy_cleanup_test.go` | Engine HTTP API for a real `client.Client` (`WithHost` tcp + `WithAPIVersion(client.MaxAPIVersion)`, no `FromEnv`) → `&Manager{client: cli}` | `engineScript` statuses per endpoint; records ordered requests; unknown routes fail the test. Use it for unit-tier Docker call ordering and cleanup assertions without a daemon |
 | `newProxyStateManager` | `internal/docker/app_reachability_test.go` | `fakeEngine` answering `atlas-proxy` inspect with a full body (`proxyInspectBody`: labels, 80/tcp bindings, mount, network, state) | assert with `assertOnlyInspects` that validation never mutates |
+| `readinessEngine` + `fakeReadinessClock` | `internal/docker/readiness_test.go` | `fakeEngine` handler for app/`atlas-proxy` inspect and the probe exec (create, hijacked start that reads stdin, inspect) → `newReadinessManager` sets `Manager.readinessTiming` | `app(n)` inspect script (nil = 404), `appStatus`, `proxyLabels`/`proxyStopped`/`proxyStatus`/`proxyNetworks`, `probe(n)` reply (`stdout`, `exitCode`, `hang` = keep the stream open after stdout), `onAppInspect`; records execs (argv, attach flags, stdin bytes); fake clock advances only on sleep; `assertReadOnly` checks the request log |
+| `readinessFake` | `cmd/controller/readiness_test.go` | `AppManager` + `ProgressAppManager` + `ReadinessChecker` + `ProxyReconciler` | scripted `ReadinessResult`, heartbeat `reports`, `block` (waits on ctx, closes `started`/`canceled`); records call order, last ID/options and ctx deadline; mutex-protected |
 | `proxyPolicyEngine` | `internal/docker/runtime_policy_test.go` | Engine API for `atlas-proxy` inspect/update | scripted inspect body and update status; records requests and bodies |
 
-None of these mocks is goroutine-safe, except `fakeEngine`, whose request log is mutex-protected.
+None of these mocks is goroutine-safe, except `fakeEngine` (mutex-protected request log), `readinessEngine` and `readinessFake`.
 
 ## Docker-touching tests
 
@@ -38,6 +40,7 @@ disposable daemon). Unreachable Docker or missing prerequisites fail.
 | `TestRuntimeRestartPolicyIntegration`, `TestRuntimeAppCrashRecoveryIntegration`, `TestRuntimeProxyRestartWithStoppedUpstreamIntegration` | `internal/docker/runtime_recovery_integration_test.go` | shared (deploys onto `atlas-network`; the proxy test restarts the shared `atlas-proxy` and resyncs it) | cached `nginx:stable-alpine`; `freeHostPort(t)`; crash test shells out to `docker exec` via `DockerCmd`; bounded 30s polling |
 | `TestProxyReconcileRepairsDriftIntegration`, `TestProxyReconcileSkipsInvalidRouteIntegration` | `internal/docker/proxy_reconcile_integration_test.go` | shared (rewrites routes in the shared `atlas-proxy`; final reconcile leaves it clean) | cached `nginx:stable-alpine`; `freeHostPort(t)`; drift test deletes the routes file via `DockerCmd` |
 | `TestProxyBaseDomainRoutingIntegration` | `internal/docker/proxy_base_domain_integration_test.go` | shared (deploys a default-base and a custom-base app, reconciles with both managers; final default reconcile leaves it clean) | cached `nginx:stable-alpine`; `freeHostPort(t)`; removes only the created container IDs |
+| `TestReadinessReadyIntegration`, `TestReadinessCrashingAppIntegration`, `TestReadinessNoListenerIntegration` | `internal/docker/readiness_integration_test.go` | shared (deploys onto `atlas-network`; execs busybox `nc` in the shared `atlas-proxy`, read-only; never stops or reconfigures it) | cached `nginx:stable-alpine`; running `atlas-proxy`; `freeHostPort(t)`; crash test creates a managed container with `sh -c "exit 1"` directly; removes only created container IDs |
 | `TestDeployIdentityLabelsIntegration` | `internal/docker/deploy_identity_integration_test.go` | shared | cached `nginx:stable-alpine`; `freeHostPort(t)` |
 | `TestCreateProxyWithOptionsIntegration` | `proxy_create_integration_test.go` | isolated | cached `nginx:stable-alpine`; unique names |
 | `TestStartProxyWithOptionsIntegration` | `proxy_start_integration_test.go` | isolated | same |

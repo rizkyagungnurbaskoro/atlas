@@ -155,15 +155,21 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
-		// The application was deployed successfully.
-		// Reconcile reverse proxy routes.
+		// The application was deployed successfully. Report readiness
+		// (read-only; a not-ready app is still deployed), then
+		// reconcile reverse proxy routes.
+		checker, _ := readinessCheckerFor(manager)
+		readiness := checkReadiness(ctx, checker, containerID, deployReadinessOptions(spec))
+
 		proxySync := syncer.Trigger(r.Context(), "deploy")
 
 		writeJSON(w, http.StatusCreated, map[string]string{
-			"status":       "deployed",
-			"app":          spec.Name,
-			"container_id": containerID,
-			"proxy_sync":   string(proxySync),
+			"status":           "deployed",
+			"app":              spec.Name,
+			"container_id":     containerID,
+			"proxy_sync":       string(proxySync),
+			"readiness":        string(readiness.Status),
+			"readiness_reason": readiness.Reason,
 		})
 	})
 
@@ -291,6 +297,34 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
+		// Check readiness before the proxy sync. It is read-only and
+		// bounded; a not-ready application is still a successful
+		// deployment, so the outcome is progress, never an error.
+		checker, hasChecker := readinessCheckerFor(manager)
+		readinessOpts := deployReadinessOptions(spec)
+		if hasChecker {
+			emit(atlasdocker.DeployEvent{
+				Type:    "progress",
+				Stage:   "readiness",
+				Message: readinessStartMessage(readinessOpts.Timeout),
+			})
+			readinessOpts.Report = func(message string) {
+				emit(atlasdocker.DeployEvent{
+					Type:    "progress",
+					Stage:   "readiness",
+					Message: message,
+				})
+			}
+		}
+
+		readiness := checkReadiness(ctx, checker, containerID, readinessOpts)
+
+		emit(atlasdocker.DeployEvent{
+			Type:    "progress",
+			Stage:   "readiness",
+			Message: readinessMessage(readiness),
+		})
+
 		// Reconcile routes only after the Docker deployment succeeds.
 		// A proxy failure must not change the completed deployment
 		// result, so it is reported as progress, never as an error.
@@ -302,10 +336,12 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 
 		// Report successful deployment.
 		emit(atlasdocker.DeployEvent{
-			Type:        "success",
-			Stage:       "deployment",
-			Message:     "Application deployed successfully",
-			ContainerID: containerID,
+			Type:            "success",
+			Stage:           "deployment",
+			Message:         "Application deployed successfully",
+			ContainerID:     containerID,
+			Readiness:       string(readiness.Status),
+			ReadinessReason: readiness.Reason,
 		})
 	})
 
@@ -369,13 +405,19 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
-		// Reconcile proxy routes only after the change succeeded.
+		// Report readiness (read-only, bounded), then reconcile proxy
+		// routes only after the change succeeded.
+		checker, _ := readinessCheckerFor(manager)
+		readiness := checkReadiness(r.Context(), checker, containerID, lifecycleReadinessOptions())
+
 		proxySync := syncer.Trigger(r.Context(), "start")
 
 		writeJSON(w, http.StatusOK, map[string]string{
-			"status":       "running",
-			"container_id": containerID,
-			"proxy_sync":   string(proxySync),
+			"status":           "running",
+			"container_id":     containerID,
+			"proxy_sync":       string(proxySync),
+			"readiness":        string(readiness.Status),
+			"readiness_reason": readiness.Reason,
 		})
 	})
 
@@ -404,13 +446,19 @@ func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
 			return
 		}
 
-		// Reconcile proxy routes only after the change succeeded.
+		// Report readiness (read-only, bounded), then reconcile proxy
+		// routes only after the change succeeded.
+		checker, _ := readinessCheckerFor(manager)
+		readiness := checkReadiness(r.Context(), checker, containerID, lifecycleReadinessOptions())
+
 		proxySync := syncer.Trigger(r.Context(), "restart")
 
 		writeJSON(w, http.StatusOK, map[string]string{
-			"status":       "restarted",
-			"container_id": containerID,
-			"proxy_sync":   string(proxySync),
+			"status":           "restarted",
+			"container_id":     containerID,
+			"proxy_sync":       string(proxySync),
+			"readiness":        string(readiness.Status),
+			"readiness_reason": readiness.Reason,
 		})
 	})
 

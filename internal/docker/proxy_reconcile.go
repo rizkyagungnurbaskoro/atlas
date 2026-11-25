@@ -8,6 +8,7 @@ import (
 
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
 
@@ -74,7 +75,7 @@ func proxyRoutesConverged(observed observedRoutes, desired []byte) bool {
 // proxy updates (see proxySyncer in cmd/controller/reconcile.go).
 func (m *Manager) ReconcileProxyConfig(ctx context.Context) (ProxyReconcileResult, error) {
 	// Never exec into or copy to a container Atlas does not own.
-	if err := m.requireAtlasProxy(ctx); err != nil {
+	if _, err := m.requireAtlasProxy(ctx); err != nil {
 		return ProxyReconcileResult{}, err
 	}
 
@@ -118,8 +119,20 @@ func (m *Manager) ReconcileProxyConfig(ctx context.Context) (ProxyReconcileResul
 }
 
 // requireAtlasProxy verifies that atlas-proxy exists, carries the
-// atlas.proxy=true label, and is running. It only inspects.
-func (m *Manager) requireAtlasProxy(ctx context.Context) error {
+// atlas.proxy=true label, and is running, and returns the inspected
+// container ID so callers can address exactly the container that was
+// checked. It only inspects.
+func (m *Manager) requireAtlasProxy(ctx context.Context) (string, error) {
+	proxy, err := m.inspectOwnedAtlasProxy(ctx)
+	if err != nil {
+		return "", err
+	}
+	return proxy.ID, nil
+}
+
+// inspectOwnedAtlasProxy is requireAtlasProxy returning the whole
+// inspection. It only inspects.
+func (m *Manager) inspectOwnedAtlasProxy(ctx context.Context) (container.InspectResponse, error) {
 	result, err := m.client.ContainerInspect(
 		ctx,
 		atlasProxyContainer,
@@ -127,18 +140,18 @@ func (m *Manager) requireAtlasProxy(ctx context.Context) error {
 	)
 	if err != nil {
 		if errdefs.IsNotFound(err) {
-			return fmt.Errorf("proxy %q does not exist (run: atlas init): %w", atlasProxyContainer, err)
+			return container.InspectResponse{}, fmt.Errorf("proxy %q does not exist (run: atlas init): %w", atlasProxyContainer, err)
 		}
-		return fmt.Errorf("inspect proxy %q: %w", atlasProxyContainer, err)
+		return container.InspectResponse{}, fmt.Errorf("inspect proxy %q: %w", atlasProxyContainer, err)
 	}
 
 	proxy := result.Container
 	if proxy.Config == nil || proxy.State == nil {
-		return fmt.Errorf("proxy %q inspection is incomplete", atlasProxyContainer)
+		return container.InspectResponse{}, fmt.Errorf("proxy %q inspection is incomplete", atlasProxyContainer)
 	}
 
 	if proxy.Config.Labels["atlas.proxy"] != "true" {
-		return fmt.Errorf(
+		return container.InspectResponse{}, fmt.Errorf(
 			"%w: container %q is not labeled atlas.proxy=true; refusing to reconcile it",
 			ErrUnmanaged,
 			atlasProxyContainer,
@@ -146,10 +159,10 @@ func (m *Manager) requireAtlasProxy(ctx context.Context) error {
 	}
 
 	if !proxy.State.Running {
-		return fmt.Errorf("%w: %q", ErrProxyNotRunning, atlasProxyContainer)
+		return container.InspectResponse{}, fmt.Errorf("%w: %q", ErrProxyNotRunning, atlasProxyContainer)
 	}
 
-	return nil
+	return proxy, nil
 }
 
 // readActiveProxyRoutes reads the active routes file from atlas-proxy.

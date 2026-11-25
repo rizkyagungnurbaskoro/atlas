@@ -123,6 +123,7 @@ Detailed planning and engineering notes are available in the `docs/` directory.
 - [Development Log](docs/03-development-log.md)
 - [Technical Decisions](docs/04-technical-decisions.md)
 - [Roadmap](docs/05-roadmap.md)
+- [Runtime behavior after restarts](docs/runtime.md) (restart policy, log rotation, upgrade steps; [ADR-0002](docs/adr/0002-reboot-safe-runtime.md))
 
 *Documentation links will become active as the corresponding files are created.*
 

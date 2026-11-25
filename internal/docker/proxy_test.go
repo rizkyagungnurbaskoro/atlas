@@ -33,15 +33,32 @@ func TestGenerateNginxConfig(t *testing.T) {
 	// Verify both applications have routes.
 	expected := []string{
 		"server_name alpha.localhost;",
-		"proxy_pass http://alpha:80;",
+		"set $atlas_upstream http://alpha:80;",
 		"server_name beta.localhost;",
-		"proxy_pass http://beta:3000;",
+		"set $atlas_upstream http://beta:3000;",
 	}
 
 	for _, value := range expected {
 		if !strings.Contains(config, value) {
 			t.Errorf("missing Nginx configuration: %s", value)
 		}
+	}
+
+	// Every app server resolves its upstream at request time, so a
+	// stopped app cannot block Nginx start or reload.
+	for _, directive := range []string{
+		"resolver 127.0.0.11 valid=10s ipv6=off;",
+		"resolver_timeout 5s;",
+		"proxy_pass $atlas_upstream;",
+	} {
+		if got := strings.Count(config, directive); got != len(routes) {
+			t.Errorf("%q appears %d times, want %d", directive, got, len(routes))
+		}
+	}
+
+	// No static upstream may remain: Nginx resolves those at startup.
+	if strings.Contains(config, "proxy_pass http://") {
+		t.Error("configuration still contains a static proxy_pass upstream")
 	}
 
 	// Verify alphabetical ordering.
@@ -148,5 +165,69 @@ func TestGenerateNginxConfigNoRoutes(t *testing.T) {
 
 	if strings.Count(config, "server {") != 1 {
 		t.Fatal("expected only the default server")
+	}
+}
+
+// TestGenerateNginxAppServersGolden pins the exact server block,
+// including runtime upstream resolution through Docker's embedded DNS.
+func TestGenerateNginxAppServersGolden(t *testing.T) {
+	got, err := GenerateNginxAppServers([]ProxyRoute{
+		{Name: "alpha", Hostname: "alpha.localhost", ContainerPort: 8080},
+	})
+	if err != nil {
+		t.Fatalf("generate app servers: %v", err)
+	}
+
+	const want = `
+ server {
+     listen 80;
+     server_name alpha.localhost;
+
+     resolver 127.0.0.11 valid=10s ipv6=off;
+     resolver_timeout 5s;
+
+     location / {
+         set $atlas_upstream http://alpha:8080;
+         proxy_pass $atlas_upstream;
+
+         proxy_set_header Host $host;
+         proxy_set_header X-Real-IP $remote_addr;
+         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+         proxy_set_header X-Forwarded-Proto $scheme;
+     }
+ }
+ `
+
+	if got != want {
+		t.Fatalf("app server block mismatch:\n got %q\nwant %q", got, want)
+	}
+}
+
+// TestGenerateNginxConfigRejectsInjection ensures values that could
+// break out of the set/proxy_pass directives never reach the template.
+func TestGenerateNginxConfigRejectsInjection(t *testing.T) {
+	names := []string{
+		"app;resolver 8.8.8.8",
+		"app$host",
+		"app{}",
+		"app\nproxy_pass",
+		"app http://evil",
+		"App",
+	}
+
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			config, err := GenerateNginxConfig([]ProxyRoute{{
+				Name:          name,
+				Hostname:      name + ".localhost",
+				ContainerPort: 80,
+			}})
+			if err == nil {
+				t.Fatalf("expected route %q to be rejected", name)
+			}
+			if config != "" {
+				t.Fatal("expected empty config on error")
+			}
+		})
 	}
 }

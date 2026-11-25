@@ -77,7 +77,8 @@ unset keeps `http://<name>.localhost:8080`. The rules are in
 
 - **Same value everywhere.** Set `ATLAS_BASE_DOMAIN` identically for the
   controller and the CLI, and `ATLAS_PROXY_ADDR` identically for
-  `atlas init` and `atlas apps deploy`. The controller does not read
+  `atlas init`, `atlas apps deploy` and `atlas apps redeploy`. The
+  controller does not read
   `ATLAS_PROXY_ADDR`.
 - **Fail closed.** A set but invalid value, including an empty one, is an
   error; nothing falls back to the default and values are not trimmed.
@@ -115,7 +116,8 @@ own environment; it does not ask the controller.
    startup log shows
    `configuration: base_domain=<base> (source=ATLAS_BASE_DOMAIN)`.
 2. Set the same value for the CLI.
-3. Redeploy each app (`atlas apps delete <app> --yes`, then
+3. Redeploy each app (`atlas apps redeploy --file <path>`, or
+   `atlas apps stop <app>`, `atlas apps delete <app> --yes`, then
    `atlas apps deploy --file <path>`). Until then, apps deployed under the
    old base are skipped as `hostname mismatch` (see
    [reconciliation.md](reconciliation.md#skipped-containers)) and their
@@ -325,7 +327,9 @@ another one runs. A deploy is also refused with 409 while a managed
 - A rollback does not undo schema or data migrations the new version ran.
 - The failed version's logs are removed with its container.
 
-**Moving data out of an anonymous volume.** The data lives in the
+#### Moving data out of an anonymous volume
+
+The data lives in the
 anonymous volume, not in the container. Deleting the app and deploying
 it again with a named volume for that path does **not** move it: the new
 container starts with an empty named volume, and the old data stays in
@@ -413,8 +417,9 @@ example both running) — inspect with `docker ps -a` and fix manually.
    prints `true`).
 4. Docker cannot change the log configuration of an existing container.
    Pre-upgrade apps and a pre-upgrade `atlas-proxy` keep their old,
-   unrotated logs until they are recreated: `atlas apps delete <app> --yes` then
-   `atlas apps deploy --file <path>` for an app. Recreating `atlas-proxy` means removing it,
+   unrotated logs until they are recreated: `atlas apps stop <app>`,
+   `atlas apps delete <app> --yes`, then `atlas apps deploy --file <path>`
+   for an app. Recreating `atlas-proxy` means removing it,
    which needs explicit owner approval. Named volumes survive an app
    redeploy (see [volumes.md](volumes.md)).
 

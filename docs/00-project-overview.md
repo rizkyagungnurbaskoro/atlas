@@ -1,5 +1,10 @@
 # Atlas — Project Overview
 
+> **Historical planning document.** It is kept as written before
+> development started; its status, technology plans (including Python)
+> and roadmap are out of date. For what Atlas does now, see the
+> [README](../README.md) and the [documentation index](README.md).
+
 **Project:** Atlas — Lightweight Self-Hosted PaaS  
 **Category:** Cloud Infrastructure / Platform Engineering / Developer Tools  
 **Status:** Planning  

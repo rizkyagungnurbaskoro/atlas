@@ -93,9 +93,11 @@ container is created or changed.
   Docker creates it once. The deploy whose labels it carries owns it.
   The other deploy reads the volume back, sees a different owner, and
   is rejected with 409.
-- Two deploys of the **same app** cannot both succeed. They need the same
-  container name, so the second one fails with a name conflict, not with
-  a volume error.
+- Two deploys of the **same app** cannot both succeed. Within one
+  controller the second one is refused with `409 Application operation
+  in progress` while the first runs (the per-app lock); after that, the
+  name exists and it fails with a name conflict, not with a volume
+  error.
 - Atlas checks the volume after Docker returns it, never by trusting its
   own create request. Docker returns an existing volume of the same
   name without applying the requested labels, and Atlas catches that

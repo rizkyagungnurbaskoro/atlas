@@ -24,7 +24,7 @@ jobs:
     # with sudo and runs tests that create and remove Docker resources;
     # never point this job at a self-hosted runner.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
@@ -43,10 +43,11 @@ jobs:
 
       - name: shellcheck
         # warning and above fail the job; style/info notes do not.
-        run: shellcheck --severity=warning scripts/integration-test.sh
+        run: shellcheck --severity=warning scripts/integration-test.sh scripts/e2e-test.sh
 
-      # Before the daemon is marked, both guards must refuse it. A pass
-      # here means a guard is broken, so it is treated as an error.
+      # Before the daemon is marked, every guard (integration script, Go
+      # guard, end-to-end script) must refuse it. A pass here means a
+      # guard is broken, so it is treated as an error.
       - name: Guard self-test (unmarked daemon must be refused)
         run: |
           set +e
@@ -57,8 +58,11 @@ jobs:
             go test -count=1 -run 'CreateProxyWithOptionsIntegration$' ./internal/docker \
             >"$RUNNER_TEMP/go-refusal.log" 2>&1
           go_rc=$?
+          ATLAS_TEST_DOCKER_HOST=unix:///var/run/docker.sock \
+            scripts/e2e-test.sh >"$RUNNER_TEMP/e2e-refusal.log" 2>&1
+          e2e_rc=$?
           set -e
-          cat "$RUNNER_TEMP/script-refusal.log" "$RUNNER_TEMP/go-refusal.log"
+          cat "$RUNNER_TEMP/script-refusal.log" "$RUNNER_TEMP/go-refusal.log" "$RUNNER_TEMP/e2e-refusal.log"
           failed=0
           if [ "$script_rc" -ne 3 ]; then
             echo "::error::script exited $script_rc on an unmarked daemon (want 3)"
@@ -74,6 +78,14 @@ jobs:
           fi
           if ! grep -q refusing "$RUNNER_TEMP/go-refusal.log"; then
             echo "::error::go test output lacks 'refusing'"
+            failed=1
+          fi
+          if [ "$e2e_rc" -ne 3 ]; then
+            echo "::error::e2e script exited $e2e_rc on an unmarked daemon (want 3)"
+            failed=1
+          fi
+          if ! grep -q refusing "$RUNNER_TEMP/e2e-refusal.log"; then
+            echo "::error::e2e script refusal output lacks 'refusing'"
             failed=1
           fi
           exit "$failed"
@@ -101,6 +113,18 @@ jobs:
           ATLAS_TEST_DOCKER_HOST: unix:///var/run/docker.sock
         run: scripts/integration-test.sh all
 
+      # Same disposable daemon. integration-test.sh has already removed
+      # the atlas-proxy and atlas-network it created (and exits 4 on any
+      # leak), so this step runs its own atlas init on a clean daemon and
+      # removes only what it created. See docs/testing-integration.md.
+      - name: End-to-end test
+        # About 3 minutes on CI; the bound leaves room for slow pulls
+        # while keeping time for the diagnostics step within the job's 30.
+        timeout-minutes: 15
+        env:
+          ATLAS_TEST_DOCKER_HOST: unix:///var/run/docker.sock
+        run: scripts/e2e-test.sh
+
       # The script already printed the tail of each test log and the
       # atlas-proxy logs before its cleanup removed them; this shows what
       # is left on the daemon (leaks) afterwards. Read-only.
@@ -108,6 +132,9 @@ jobs:
         if: failure()
         run: |
           docker ps -a || true
+          docker ps -a --filter label=atlas.managed=true || true
+          docker volume ls --filter label=atlas.managed=true || true
           docker network ls || true
           docker logs atlas-proxy || true
-          tail -n 50 "$RUNNER_TEMP/script-refusal.log" "$RUNNER_TEMP/go-refusal.log" 2>/dev/null || true
+          tail -n 50 "$RUNNER_TEMP/script-refusal.log" "$RUNNER_TEMP/go-refusal.log" \
+            "$RUNNER_TEMP/e2e-refusal.log" 2>/dev/null || true

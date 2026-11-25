@@ -74,7 +74,7 @@ Use merge commits (not squash), so the stacked branches keep their SHAs.
 | M8 Readiness | review fixes applied; awaiting owner merge (after #9-#14) | `mvp/m8-readiness` (base: M6 branch) | [#15](https://github.com/rizkyagungnurbaskoro/atlas/pull/15) | `2e7d855` `4565f63` `9045cd2` `13bb7db` `5b80f34` + review fixes | local suite pass; CI standard + integration pass (22/22 shared, incl. 3 readiness tests on a real daemon); reviewer: approve with minor changes (P2-1 streaming-body false negative fixed; P3-1..P3-6 applied) |
 | M9 Redeploy & rollback | review fixes applied; awaiting owner merge (after #9-#15) (owner decisions 1-4 approved 2026-11-21) | `mvp/m9-redeploy-rollback` (base: M8 branch) | [#16](https://github.com/rizkyagungnurbaskoro/atlas/pull/16) | `d06cd7e`..`2712379` + review fixes | local suite pass; CI standard + integration pass (27/27 shared); review: changes requested (P1-1, P2-1, P2-2) → fixed; re-review: approve with minor changes (P3-a, P3-b applied) |
 | M10 Packaging & install | review fixes applied; awaiting owner merge (after #9-#16); publishing blocked pending approval | `mvp/m10-packaging` (base: M9 branch) | [#17](https://github.com/rizkyagungnurbaskoro/atlas/pull/17) | `7ef1afc` `7b175df` `5187465` `ea66981` + review fixes | local suite pass; reproducible build; CI build + ci + integration pass (27/27); reviewer: approve with minor changes (install.md P2s and P3s applied) |
-| M11 Docs & end-to-end validation | pending | — | — | — | — |
+| M11 Docs & end-to-end validation | in review | `mvp/m11-docs-e2e` (base: M10 branch) | pending | see PR | docs link check clean; e2e guard refuses locally (exit 3); CI and review pending |
 | Final release-readiness audit | pending | — | — | — | — |
 
 ## Open blockers
@@ -118,15 +118,14 @@ None yet.
   controller container image. The `build` workflow only uploads
   7-day workflow-run artifacts (`contents: read`). Also confirm the
   `atlas-controller` binary name (ADR-0010).
+- ADR status: ADRs 0001-0008 and 0010 are still "Proposed" although
+  implemented; the owner decides whether to mark them Accepted.
 - Optional: making `ATLAS_API_TOKEN` mandatory (follow-up to M5a).
 - Optional: migrating or removing the unlabeled development volume
   `atlas-persist-test-data` (see `docs/volumes.md`).
 
 ## Next implementation task
 
-Finish M10 (CI + review), then M11 (stacked on M10): documentation pass
-(quick start from a clean machine, CLI and REST reference, operations
-guide index) and an end-to-end test on the disposable CI daemon that
-builds the binaries, runs `atlas init`, starts the controller, and
-exercises deploy → readiness → route → redeploy → rollback → delete
-through the CLI. Then the final release-readiness audit.
+Finish M11 (first real CI run of the end-to-end test, then review), then
+the final release-readiness audit and the GO / CONDITIONAL GO / NO-GO
+decision with the deliverables listed in the program brief.

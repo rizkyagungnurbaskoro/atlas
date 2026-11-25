@@ -1,5 +1,12 @@
 # Atlas — macOS Development Environment Setup
 
+> **Out of date.** Sections 6 and 8 create `atlas-network` and
+> `atlas-proxy` by hand. A proxy created that way has no
+> `atlas.proxy=true` label, so `atlas init` and the Controller refuse to
+> use it. Run `atlas init` instead, as in the
+> [quick start](quickstart.md). For integration tests, see
+> [testing-integration.md](testing-integration.md).
+
 **Project:** Atlas — Lightweight Self-Hosted PaaS  
 **Platform:** macOS (Apple Silicon ARM64)  
 **Editor:** VSCodium  

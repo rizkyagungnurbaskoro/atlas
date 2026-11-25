@@ -97,9 +97,13 @@ again after an upgrade. It is idempotent.
    file is kept as is.
 3. Ensures the bridge network `atlas-network` exists (created with
    `atlas.managed=true`; an existing one must use the `bridge` driver).
-4. Creates `atlas-proxy` (`nginx:stable-alpine`, label
-   `atlas.proxy=true`, `80/tcp` published on `ATLAS_PROXY_ADDR`) if it
-   does not exist, and starts it. An existing proxy is never recreated:
+4. Creates `atlas-proxy` (the pinned image
+   `nginx:1.30-alpine@sha256:8eb2b554…`, label `atlas.proxy=true`,
+   `80/tcp` published on `ATLAS_PROXY_ADDR`, runtime hardening as in
+   [runtime.md](runtime.md#container-runtime-hardening)) if it does not
+   exist, and starts it. An existing proxy created from the legacy
+   `nginx:stable-alpine` image or without hardening is still accepted;
+   init prints a `Warning:` line for each. An existing proxy is never recreated:
    it must carry `atlas.proxy=true` and publish exactly
    `ATLAS_PROXY_ADDR`, otherwise init stops and changes nothing
    ([Changing the proxy address](runtime.md#changing-the-proxy-address)).

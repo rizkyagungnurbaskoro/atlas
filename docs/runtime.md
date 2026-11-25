@@ -383,8 +383,13 @@ and `web_previous` appears in `atlas apps list`. Then either:
   successful redeploy that warned the previous version was kept.
 
 `web_previous` can only be stopped, started, restarted or deleted by
-that exact name, never by its container ID or an ID prefix (409): the
-name is covered by the app's operation lock, an ID is not.
+that exact name, never by its container ID or an ID prefix (409). Any
+lifecycle call by container ID or ID prefix is first resolved to its
+app and takes that app's operation lock, so it gets `409` (busy) while
+a deploy or redeploy of the app is running. Starting or restarting
+`web_previous` while a container named `web` exists, or `web` while
+`web_previous` is running, is refused with `409`: use
+`atlas apps rollback web --yes` instead.
 
 States (`N` = `web`, `P` = `web_previous`): D2 P running, no N; D3 P
 stopped, no N; D4 N created but not started; D5 N running, not
@@ -562,6 +567,13 @@ Ctrl-C (`SIGINT`). It then shuts down gracefully
    `atlas apps list` after the restart and deploy again if needed.
 4. The background proxy sync stops, the Docker client closes, and the
    controller logs `HTTP server stopped` and exits with status 0.
+
+Do not stop the controller while a redeploy is running. A redeploy
+still in its readiness gate when the drain ends is rolled back, but the
+controller gives handlers only 15 more seconds, so it can exit before
+the rollback finishes. The app is then left in one of the states above;
+the next start of the controller reports it, and
+`atlas apps rollback <name> --yes` completes it.
 
 A full stop takes at most about 85 seconds. Under systemd, keep
 `TimeoutStopSec` at 90 seconds or more (90s is the default), or the

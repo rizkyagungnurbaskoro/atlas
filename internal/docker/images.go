@@ -84,24 +84,23 @@ func (m *Manager) ensureImageWithProgress(
 			return classifyImagePullError(imageName, event.Error)
 		}
 
-		// Skip empty or unchanged status messages.
+		// Skip empty or unchanged status messages; report each new one.
 		if event.Status == "" ||
 			lastStatus[event.ID] == event.Status {
-			message := event.Status
-
-			if event.ID != "" {
-				message = fmt.Sprintf(
-					"Layer %s: %s",
-					event.ID,
-					event.Status,
-				)
-			}
-
-			reportProgress(reporter, "image", message)
 			continue
 		}
 
 		lastStatus[event.ID] = event.Status
+
+		message := event.Status
+		if event.ID != "" {
+			message = fmt.Sprintf(
+				"Layer %s: %s",
+				event.ID,
+				event.Status,
+			)
+		}
+		reportProgress(reporter, "image", message)
 
 		if event.ID != "" {
 			log.Printf(

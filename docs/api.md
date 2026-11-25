@@ -29,11 +29,13 @@ never echo request values.
 | 1 | `Host` | `Host` is not exactly `localhost`, `127.0.0.1` or `[::1]` (any case), optionally with a port 1-65535 | `403 {"error":"forbidden"}` |
 | 2 | Browser | An `Origin` header is present (any value), or `Sec-Fetch-Site` is present and is not a single `none` | `403 {"error":"forbidden"}` |
 | 3 | `Content-Type` | The method is not `GET` or `HEAD`, a `Content-Type` is sent or a body may be present, and the media type is not `application/json`. `POST /deploy`, `POST /deploy/stream` and `POST /redeploy/stream` always require exactly one `Content-Type: application/json` (parameters such as `charset` are allowed) | `415 {"error":"content type must be application/json"}` |
-| 4 | Token (only when `ATLAS_API_TOKEN` is set) | Not exactly one `Authorization: Bearer <token>` header with the configured token | `401 {"error":"unauthorized"}` with `WWW-Authenticate: Bearer realm="atlas"` and `Cache-Control: no-store` |
+| 4 | Token (always, unless the Controller was started with `ATLAS_API_AUTH=disabled`) | Not exactly one `Authorization: Bearer <token>` header with the configured token | `401 {"error":"unauthorized"}` with `WWW-Authenticate: Bearer realm="atlas"` and `Cache-Control: no-store` |
 
 Body-less `POST` and `DELETE` calls (stop, start, restart, delete,
-rollback) need no `Content-Type`. With a token configured, write the
-header to a 0600 file once and add `-H @"$HOME/.config/atlas/auth.header"`
+rollback) need no `Content-Type`. The Controller refuses to start
+without `ATLAS_API_TOKEN` unless `ATLAS_API_AUTH=disabled` is set
+explicitly ([security.md](security.md#api-token-authentication)), so
+write the header to a 0600 file once and add `-H @"$HOME/.config/atlas/auth.header"`
 to every `curl` call below, so the token stays off the command line:
 
 ```bash
@@ -54,10 +56,16 @@ to every `curl` call below, so the token stays off the command line:
   prefix. Only Atlas-managed containers (label `atlas.managed=true`) are
   accepted.
 - **One operation per app.** Deploy, redeploy, rollback, and
-  stop/start/restart/delete addressed by `<name>` or `<name>_previous`
-  take a per-app lock in the Controller. A second one for the same app
-  gets `409 {"error":"Application operation in progress"}` at once.
-  References by container ID are not locked.
+  stop/start/restart/delete take a per-app lock in the Controller. A
+  second one for the same app gets
+  `409 {"error":"Application operation in progress"}` at once. A
+  lifecycle reference by container ID or ID prefix (or a name made only
+  of the hex digits `0-9a-f`, which Docker also accepts as an ID prefix)
+  is first resolved to its container; the container's name selects the
+  app to lock (`<name>` or `<name>_previous` lock `<name>`), and the
+  operation then addresses the full container ID. A reference that
+  cannot be resolved answers as in the [error mapping](#error-mapping)
+  (`403`, `404`, `500`).
 - A `<name>_previous` container can only be managed by that exact name.
   Addressing it by container ID or prefix answers
   `409 {"error":"A previous version can only be managed by its <name>_previous name"}`.
@@ -85,6 +93,7 @@ Operations that reach Docker map errors to these responses:
 | `409` | `Volume is not owned by this application` | A listed volume belongs to someone else ([volumes.md](volumes.md)) |
 | `409` | `Previous version stores data in an anonymous volume; add a named volume for that path before redeploying` | Redeploy only |
 | `409` | `A previous version can only be managed by its <name>_previous name` | `<name>_previous` addressed by ID |
+| `409` | `Starting this container would run two versions of <name>; nothing changed; restore the previous version with: atlas apps rollback <name> --yes` (with the real app name; `the application` and `<name>` when it is unknown) | Start or restart only: `<name>_previous` while a container named `<name>` exists, or `<name>` while a managed `<name>_previous` is running ([ADR-0009](adr/0009-redeploy-rollback.md), I1) |
 | `422` | `Docker image not found in registry` | The image does not exist |
 | `502` | `Failed to pull Docker image` | Any other pull failure |
 | `500` | `Internal Server Error` | Anything else, including timeouts |
@@ -187,7 +196,9 @@ Timeout 10 seconds.
 
 `health` (`starting`, `healthy` or `unhealthy`) is added only when the
 image defines a Docker health check. `exit_code` is the last exit code.
-Errors: [error mapping](#error-mapping) (`403`, `404`, `500`).
+Errors: `400 {"error":"invalid container reference"}` for a reference
+containing `/`, and the [error mapping](#error-mapping) (`403`, `404`,
+`500`).
 
 ### GET /apps/{id}/logs
 
@@ -231,7 +242,12 @@ curl -sS -X POST http://127.0.0.1:9000/deploy \
 Errors:
 
 - `400`: `invalid JSON request`, `request must contain one JSON object`,
-  or a validation message ([spec.md](spec.md#fields)).
+  a validation message ([spec.md](spec.md#fields)), or
+  `host_port is reserved by Atlas: it is the controller's or the proxy's port; choose another host port`
+  when `host_port` is the Controller's listen port (`9000` by default,
+  or the port of `ATLAS_CONTROLLER_ADDR`) or the proxy port `8080`. The
+  Controller does not read `ATLAS_PROXY_ADDR`, so a proxy moved to
+  another port is not reserved by this check.
 - `409 Application operation in progress`, `409 Conflict` (the name
   exists), and the other [mapped errors](#error-mapping): `409` previous
   version or volume, `422`, `502`, `500`.

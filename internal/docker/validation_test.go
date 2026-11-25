@@ -116,6 +116,40 @@ func TestDeploySpecValidation(t *testing.T) {
 	}
 }
 
+// TestDeploySpecReservedNames reserves exactly Atlas's own container and
+// network names; other atlas- names (the e2e script deploys atlas-e2e-*)
+// stay valid.
+func TestDeploySpecReservedNames(t *testing.T) {
+	tests := []struct {
+		name    string
+		wantErr bool
+	}{
+		{name: "atlas-proxy", wantErr: true},
+		{name: "atlas-network", wantErr: true},
+		{name: "atlas-e2e-1a2b3c"},
+		{name: "atlas-web"},
+		{name: "atlas-proxy2"},
+		{name: "atlas"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := DeploySpec{
+				Name: tt.name, Image: "nginx:alpine", HostPort: 8082, ContainerPort: 80, MemoryMB: 256, CPUs: 0.5,
+			}
+			err := spec.Validate()
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "is reserved by Atlas") {
+					t.Fatalf("Validate() = %v, want reserved-name error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Validate() = %v, want nil", err)
+			}
+		})
+	}
+}
+
 func TestDeploySpecEnvironmentValidation(t *testing.T) {
 	tests := []struct {
 		name    string

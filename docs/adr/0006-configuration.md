@@ -188,3 +188,58 @@ Revert the M5b change. The defaults equal the previous constants, so an
 installation that never set the new variables behaves exactly as before;
 an installation that did set them returns to `127.0.0.1:9000`. No API,
 on-disk or state format changes.
+
+## Amendment: fail-closed API authentication
+
+- Status: Proposed
+- Date: 2026-11-25
+- Related: M12 release hardening; [security.md](../security.md#api-token-authentication)
+
+**Context.** Decision 6 kept the M5a rule that an unset `ATLAS_API_TOKEN`
+disables authentication with a startup warning. A Controller started
+without the token, for example from a service file that forgot the
+`EnvironmentFile=` line, therefore served the full API to every local
+process and every container that can reach the host loopback, with only
+a log line as evidence.
+
+**Decision.** Authentication fails closed in the Controller:
+
+1. An unset or empty `ATLAS_API_TOKEN` is a startup configuration error,
+   reported before Docker is contacted:
+   ``ATLAS_API_TOKEN is not set; generate one with `openssl rand -hex 32`, or set ATLAS_API_AUTH=disabled to run without authentication (not recommended)``.
+2. The only way to run without authentication is the explicit
+   Controller-only opt-out `ATLAS_API_AUTH=disabled` (exact value). It
+   keeps the startup log line `configuration: … auth=disabled` and logs
+   `WARNING: API authentication disabled by ATLAS_API_AUTH=disabled; any
+   local process can use the controller`.
+3. Any other non-empty `ATLAS_API_AUTH` value is a configuration error;
+   an empty value counts as unset.
+4. A non-empty `ATLAS_API_TOKEN` together with `ATLAS_API_AUTH=disabled`
+   is a configuration error (ambiguous intent).
+5. The token rules, the request check and the CLI are unchanged: the CLI
+   does not read `ATLAS_API_AUTH` and sends no `Authorization` header
+   when `ATLAS_API_TOKEN` is unset. No error or log contains the token.
+
+**Compatibility consequence.** A Controller started without a token,
+which used to run unauthenticated with a warning, now refuses to start
+and exits `1`. Operators either set a token (recommended) or add
+`ATLAS_API_AUTH=disabled`. No Atlas release has been published, so there
+is no installed base to migrate and no migration path is provided. The
+"Failure modes" table above gains:
+
+| Failure | Behavior |
+|---|---|
+| `ATLAS_API_TOKEN` unset or empty, no opt-out | `configuration error: ATLAS_API_TOKEN is not set; …`, exit 1 before Docker is contacted |
+| `ATLAS_API_AUTH` set to anything but `disabled` | `configuration error: invalid ATLAS_API_AUTH: …`, exit 1 |
+| Token and `ATLAS_API_AUTH=disabled` both set | `configuration error: ATLAS_API_TOKEN is set and ATLAS_API_AUTH=disabled; set only one of them`, exit 1 |
+
+**Verification.** `cmd/controller/auth_test.go` `TestLoadAuthConfig`
+(opt-out, missing and empty token, ambiguous, invalid mode, invalid
+tokens; no configured value in errors), `cmd/controller/config_test.go`
+`TestLoadControllerConfig`, `TestLogControllerConfig` and
+`TestRunRefusesMissingTokenBeforeDocker` (`run` exits with the
+configuration error before creating a Docker client).
+
+**Rollback.** Revert the amendment's change; an unset token then
+disables authentication again. Remove `ATLAS_API_AUTH` from service
+files first, because the reverted Controller ignores it.

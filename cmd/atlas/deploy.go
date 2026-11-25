@@ -64,9 +64,7 @@ func deployAppAt(baseURL, filePath string) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/x-ndjson")
 
-	client := &http.Client{
-		Timeout: deployTimeout,
-	}
+	client := newControllerClient(deployTimeout)
 
 	// Inform the user that deployment has started.
 	fmt.Println("Sending deployment request to Atlas Controller...")
@@ -93,7 +91,7 @@ func deployAppAt(baseURL, filePath string) error {
 		return fmt.Errorf(
 			"deployment failed (HTTP %d): %s",
 			resp.StatusCode,
-			strings.TrimSpace(string(body)),
+			terminalSafe(strings.TrimSpace(string(body))),
 		)
 	}
 

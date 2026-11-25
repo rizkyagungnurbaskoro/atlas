@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/containerd/errdefs"
@@ -120,6 +121,41 @@ func refusePreviousByOtherReference(ref string, c container.InspectResponse) err
 	return nil
 }
 
+// refuseSecondRunningVersion enforces ADR-0009 I1 for start and restart
+// of the inspected container c: <app>_previous may not run while a
+// container named <app> exists (a rollback is the supported way back),
+// and <app> may not run while an Atlas-managed <app>_previous is running.
+// Names are compared exactly, because Docker may resolve <app> as an ID
+// prefix of an unrelated container.
+func (m *Manager) refuseSecondRunningVersion(ctx context.Context, c container.InspectResponse) error {
+	if match := previousNamePattern.FindStringSubmatch(c.Name); match != nil {
+		app := match[1]
+		current, found, err := m.inspectContainer(ctx, app)
+		if err != nil {
+			return fmt.Errorf("check current version: %w", err)
+		}
+		if found && current.Name == "/"+app {
+			return fmt.Errorf("%w: %w: application %s", ErrConflict, ErrTwoVersions, app)
+		}
+		return nil
+	}
+
+	app := strings.TrimPrefix(c.Name, "/")
+	if !appNamePattern.MatchString(app) {
+		return nil
+	}
+	prev, found, err := m.inspectContainer(ctx, previousName(app))
+	if err != nil {
+		return fmt.Errorf("check previous version: %w", err)
+	}
+	if found && prev.Name == "/"+previousName(app) &&
+		prev.Config != nil && prev.Config.Labels[labelManaged] == "true" &&
+		prev.State != nil && prev.State.Running {
+		return fmt.Errorf("%w: %w: application %s", ErrConflict, ErrTwoVersions, app)
+	}
+	return nil
+}
+
 // StopApp stops an Atlas-managed container.
 func (m *Manager) StopApp(ctx context.Context, containerID string) error {
 	if containerID == "" {
@@ -191,6 +227,10 @@ func (m *Manager) StartApp(ctx context.Context, containerID string) error {
 		return err
 	}
 
+	if err := m.refuseSecondRunningVersion(ctx, result.Container); err != nil {
+		return err
+	}
+
 	// Act on the inspected ID, never the caller's reference (see StopApp).
 	_, err = m.client.ContainerStart(
 		ctx,
@@ -230,6 +270,11 @@ func (m *Manager) RestartApp(ctx context.Context, containerID string) error {
 	}
 
 	if err := refusePreviousByOtherReference(containerID, result.Container); err != nil {
+		return err
+	}
+
+	// A restart starts a stopped container, so it is held to I1 too.
+	if err := m.refuseSecondRunningVersion(ctx, result.Container); err != nil {
 		return err
 	}
 

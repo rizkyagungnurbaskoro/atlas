@@ -4,15 +4,19 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"errors"
 	"log"
 	"mime"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/rizkyagungnurbaskoro/atlas/internal/apiauth"
+	"github.com/rizkyagungnurbaskoro/atlas/internal/appaddr"
 	"github.com/rizkyagungnurbaskoro/atlas/internal/controladdr"
+	atlasdocker "github.com/rizkyagungnurbaskoro/atlas/internal/docker"
 )
 
 // listenAddr is the Controller's validated listen address. It is always a
@@ -50,6 +54,59 @@ func (a listenAddr) String() string {
 	return a.addr
 }
 
+// port returns the listen port, or 0 if the address cannot be parsed
+// (never the case for a listenAddr built by loadListenAddr or
+// defaultListenAddr).
+func (a listenAddr) port() uint16 {
+	return addrPort(a.addr)
+}
+
+// addrPort returns the port of a host:port address, or 0.
+func addrPort(addr string) uint16 {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return 0
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		return 0
+	}
+	return uint16(n)
+}
+
+// reservedHostPorts are the host ports a deployed application may not
+// publish: the Controller's listen port and the port atlas-proxy
+// publishes. The Controller does not read ATLAS_PROXY_ADDR
+// (docs/adr/0007-app-reachability.md), so the proxy port is the one its
+// Docker manager is configured with: the default, 8080.
+type reservedHostPorts struct {
+	controller uint16
+	proxy      uint16
+}
+
+// reservedHostPortsFor returns the reserved ports for a Controller
+// listening on addr.
+func reservedHostPortsFor(addr listenAddr) reservedHostPorts {
+	return reservedHostPorts{
+		controller: addr.port(),
+		proxy:      addrPort(appaddr.DefaultProxyAddr),
+	}
+}
+
+// msgReservedHostPort is the fixed client message for a spec that would
+// publish a reserved port.
+const msgReservedHostPort = "host_port is reserved by Atlas: it is the controller's or the proxy's port; choose another host port"
+
+// allow answers 400 and returns false when spec publishes a reserved
+// port. spec must already be valid.
+func (p reservedHostPorts) allow(w http.ResponseWriter, spec atlasdocker.DeploySpec) bool {
+	if spec.HostPort != 0 && (spec.HostPort == p.controller || spec.HostPort == p.proxy) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": msgReservedHostPort})
+		return false
+	}
+	return true
+}
+
 // authConfig is the Controller's API token configuration. Build it only
 // with newAuthConfig, loadAuthConfig or authDisabled: the zero value is not
 // "disabled" and makes newHandler panic, so a forgotten configuration
@@ -82,15 +139,58 @@ func newAuthConfig(token string, enabled bool) authConfig {
 	}
 }
 
-// loadAuthConfig reads the API token through lookup (normally
-// os.LookupEnv). Its error never contains the token value.
+// envAuthMode is the Controller-only opt-out of API authentication. The
+// only accepted value is authModeDisabled; the CLI never reads it.
+const (
+	envAuthMode      = "ATLAS_API_AUTH"
+	authModeDisabled = "disabled"
+)
+
+// Authentication configuration errors. Their text never contains a
+// configured value.
+var (
+	errTokenMissing = errors.New(apiauth.EnvToken + " is not set; generate one with `openssl rand -hex 32`, " +
+		"or set " + envAuthMode + "=" + authModeDisabled + " to run without authentication (not recommended)")
+	errAuthModeInvalid = errors.New("invalid " + envAuthMode + ": the only accepted value is " +
+		authModeDisabled + "; unset it to require " + apiauth.EnvToken)
+	errAuthAmbiguous = errors.New(apiauth.EnvToken + " is set and " + envAuthMode + "=" + authModeDisabled +
+		"; set only one of them")
+)
+
+// loadAuthConfig reads the API authentication settings through lookup
+// (normally os.LookupEnv). Authentication fails closed: a valid
+// ATLAS_API_TOKEN is required unless ATLAS_API_AUTH=disabled is set
+// explicitly, and setting both is refused as ambiguous. An empty variable
+// counts as unset. Its error never contains a configured value.
 func loadAuthConfig(lookup func(string) (string, bool)) (authConfig, error) {
+	mode, _ := lookup(envAuthMode)
+	token, _ := lookup(apiauth.EnvToken)
+
+	switch mode {
+	case "":
+	case authModeDisabled:
+		if token != "" {
+			return authConfig{}, errAuthAmbiguous
+		}
+		return authDisabled(), nil
+	default:
+		return authConfig{}, errAuthModeInvalid
+	}
+
+	if token == "" {
+		return authConfig{}, errTokenMissing
+	}
+
 	token, enabled, err := apiauth.LoadToken(lookup)
 	if err != nil {
 		return authConfig{}, err
 	}
+	if !enabled {
+		// Unreachable: the token was set above. Fail closed regardless.
+		return authConfig{}, errTokenMissing
+	}
 
-	return newAuthConfig(token, enabled), nil
+	return newAuthConfig(token, true), nil
 }
 
 // matches reports, in constant time, whether token is the configured one.
@@ -118,7 +218,7 @@ func newServer(addr listenAddr, manager AppManager, auth authConfig, syncer *pro
 
 	return &http.Server{
 		Addr:              addr.addr,
-		Handler:           newHandlerWithSyncer(manager, auth, syncer),
+		Handler:           newHandlerReserving(manager, auth, syncer, reservedHostPortsFor(addr)),
 		ReadHeaderTimeout: 5 * time.Second,
 		// IdleTimeout closes idle keep-alive connections. There is no
 		// WriteTimeout: POST /deploy/stream streams for up to 5 minutes.
@@ -140,8 +240,15 @@ func newHandler(manager AppManager, auth authConfig) http.Handler {
 
 // newHandlerWithSyncer is newHandler with an explicit proxy syncer, so
 // the served handler shares the syncer that main runs in the background.
+// It reserves the default listen and proxy ports.
 func newHandlerWithSyncer(manager AppManager, auth authConfig, syncer *proxySyncer) http.Handler {
-	return requireLocalRequest(requireAPIToken(auth, newRouterWithSyncer(manager, syncer)))
+	return newHandlerReserving(manager, auth, syncer, reservedHostPortsFor(defaultListenAddr()))
+}
+
+// newHandlerReserving is newHandlerWithSyncer with the host ports deploy
+// specs may not publish; newServer passes those of its listen address.
+func newHandlerReserving(manager AppManager, auth authConfig, syncer *proxySyncer, reserved reservedHostPorts) http.Handler {
+	return requireLocalRequest(requireAPIToken(auth, newRouterReserving(manager, syncer, reserved)))
 }
 
 // requireAPIToken rejects requests without the configured API token. When

@@ -72,9 +72,7 @@ func appActionTo(w io.Writer, baseURL, name, action string) error {
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	client := &http.Client{
-		Timeout: lifecycleTimeout,
-	}
+	client := newControllerClient(lifecycleTimeout)
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -96,7 +94,7 @@ func appActionTo(w io.Writer, baseURL, name, action string) error {
 		return fmt.Errorf(
 			"operation failed (HTTP %d): %s",
 			resp.StatusCode,
-			strings.TrimSpace(string(body)),
+			terminalSafe(strings.TrimSpace(string(body))),
 		)
 	}
 
@@ -114,7 +112,7 @@ func appActionTo(w io.Writer, baseURL, name, action string) error {
 	}
 
 	fmt.Fprintf(w, "Application: %s\n", name)
-	fmt.Fprintf(w, "Status:      %s\n", result.Status)
+	fmt.Fprintf(w, "Status:      %s\n", terminalSafe(result.Status))
 
 	readiness := readinessToken(result.Readiness)
 	if readiness != "" {

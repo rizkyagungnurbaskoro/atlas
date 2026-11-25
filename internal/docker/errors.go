@@ -18,7 +18,7 @@ var (
 
 	// Redeploy errors (docs/adr/0009-redeploy-rollback.md). Errors that
 	// carry ErrPreviousExists, ErrPreviousUnmanaged, ErrAnonymousVolume
-	// or ErrPreviousByNameOnly also match ErrConflict.
+	// ErrPreviousByNameOnly or ErrTwoVersions also match ErrConflict.
 	//
 	// ErrPreviousExists reports that <name>_previous exists, so a
 	// redeploy is incomplete or another one is running.
@@ -37,4 +37,7 @@ var (
 	// addressed by ID or ID prefix; it may only be managed by its exact
 	// name, which the controller locks for the application.
 	ErrPreviousByNameOnly = errors.New("a previous version can only be managed by its <name>_previous name")
+	// ErrTwoVersions reports that starting or restarting a container
+	// would run both <name> and <name>_previous (ADR-0009, I1).
+	ErrTwoVersions = errors.New("starting this container would run two versions of the application")
 )

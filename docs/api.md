@@ -54,7 +54,11 @@ to every `curl` call below, so the token stays off the command line:
 - `{id}` is an application reference: the app name, `<name>_previous`
   (the version kept during a redeploy), or a Docker container ID or ID
   prefix. Only Atlas-managed containers (label `atlas.managed=true`) are
-  accepted.
+  accepted. A hex-only app name shorter than 12 characters (for example
+  `cafe`) refers only to the container named `<name>` or
+  `<name>_previous`; if neither exists the answer is `404`, never
+  another container whose ID starts with those characters. Hex strings
+  of 12 or more characters are treated as container ID prefixes.
 - **One operation per app.** Deploy, redeploy, rollback, and
   stop/start/restart/delete take a per-app lock in the Controller. A
   second one for the same app gets

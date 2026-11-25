@@ -122,7 +122,7 @@ Fixed findings are listed with their tests in
 | R-5 | P2 | Hardening problems that appear only after commit cannot be rolled back by Atlas | A redeploy that passes readiness but fails under load stays broken until redeployed with a fix | Documented, with a pre-upgrade check. Later: keep the previous container after the first hardened redeploy, or a per-app opt-out ADR | architect | Beta (documented) |
 | R-6 | P2 | Only one controller should run, but nothing enforces it | Two controllers lose the busy guarantee | Startup `flock`; documented for now | go-engineer | Public |
 | R-7 | P2 | No isolation between apps, egress to cloud metadata, no disk quotas | One app can reach or starve another | Documented with `DOCKER-USER` example; per-app networks need an ADR | architect | Commercial |
-| R-8 | P2 | A hex-only app reference (for example `a`, `cafe`) that matches no container name falls back to a Docker ID-prefix match, so Atlas can act on another app (after a delete, on a typo). Found by the reviewer (F1) | An operator command stops or deletes the wrong app (volumes are kept) | Refuse with 404 when the resolved container is neither `<ref>` nor `<ref>_previous`. Fix in progress, see [mvp-progress.md](mvp-progress.md#independent-review) | go-engineer | Public; beta (avoid hex-only names until fixed) |
+| R-8 | — | (Fixed in `3dc69da`: hex-only app names under 12 characters never resolve to another app; security-audit S-20) | — | — | — | — |
 | R-9 | P3 | Apps not redeployed since M12 run unhardened, with no warning | Operators may assume hardening | Add hardening gaps to `atlas apps inspect` | go-engineer | — |
 | R-10 | P3 | Legacy proxy-pin list depends on a manual step when the pin changes | `atlas init` refuses a proxy created from an intermediate pin | Release checklist item, plus a test | platform-engineer | — |
 | R-11 | — | (Closed: `atlas apps logs` is now checked by the e2e) | — | — | — | — |
@@ -160,8 +160,7 @@ To move the public tier to CONDITIONAL GO:
 
 1. Owner approvals: merge the stack; decide publishing and signing (R-4),
    the serving model (R-3), and a licence plus `SECURITY.md` (R-15).
-2. Close R-1 (shutdown versus rollback) in code, with a test. R-8 must
-   be fixed with a test (in progress).
+2. Close R-1 (shutdown versus rollback) in code, with a test.
 3. Close R-2: a recorded install, reboot and recovery run on a
    disposable Linux VM, following install.md exactly.
 4. Close R-6, or state the single-controller limit prominently in the

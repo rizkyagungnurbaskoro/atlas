@@ -10,9 +10,9 @@ day-to-day operation in [runtime.md](runtime.md).
 | Item | Requirement | Verified on |
 |---|---|---|
 | OS | Linux with systemd (production); macOS with Docker Desktop or Colima (development only) | CI: Ubuntu 24.04 (GitHub-hosted) |
-| Docker Engine | 28.0 or newer | CI: 28.0.4 |
+| Docker Engine | 28.0 or newer (claimed; only 28.0.4 is tested) | CI: 28.0.4, cgroup v2. Not tested: 29.x, cgroup v1, rootless Docker, userns-remap |
 | Go (build from source) | the `go` line in `go.mod` | CI and local: go1.27.x |
-| Architectures | `linux/amd64`, `linux/arm64`, `darwin/arm64` binaries from `scripts/build.sh` | Cross-build on CI; the proxy image pin is a multi-arch index |
+| Architectures | `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64` binaries from `scripts/build.sh` | All four cross-built on CI; **runtime tested on linux/amd64 only**. The proxy image pin is a multi-arch index |
 | Host trust | One operator. No untrusted local users | — |
 
 ## What survives what
@@ -22,7 +22,7 @@ day-to-day operation in [runtime.md](runtime.md).
 | App process crash | Restarted by Docker (`unless-stopped`, back-off) | Nginx re-resolves the new IP within 10s | Unaffected | `TestRuntimeAppCrashRecoveryIntegration` (CI) |
 | Proxy restart | Unaffected | Routes kept; a stopped upstream does not stop the other routes | Unaffected | `TestRuntimeProxyRestartWithStoppedUpstreamIntegration` (CI) |
 | Docker daemon restart or host reboot | Running apps return; stopped apps stay stopped | Returns with its last configuration; reconciled when the controller starts | Returns only if installed as the systemd unit in runtime.md | `TestRuntimeRestartPolicyIntegration` (CI); a full reboot is **not** tested on CI |
-| Controller crash or SIGKILL, no redeploy running | Unaffected (no controller in the data path) | Unaffected; reconciled at the next start | `Restart=on-failure` in the unit | Design (ADR-0002, ADR-0004) |
+| Controller crash or SIGKILL, no redeploy running | Unaffected (no controller in the data path) | Unaffected; reconciled at the next start | `Restart=on-failure` in the unit (a crash or SIGKILL; a clean exit 0 after an external SIGTERM is **not** restarted) | Design (ADR-0002, ADR-0004) |
 | Controller SIGKILL during a redeploy | **App down or unverified** until a manual action: left in D2–D6 (for example D5: previous stopped, unverified candidate running). Nothing repairs it automatically | Unaffected | The next start logs the state and the exact command | e2e on CI: SIGKILL in the gate → D5 → restart → hint → `atlas apps rollback` restores the same container ID, env and volume marker; every D-state on the fake engine (`TestRollbackAppFromEveryState`) |
 | Controller SIGTERM, idle | Unaffected | Unaffected | Drains, exits 0 | e2e on CI: exit 0 after 1s |
 | Controller SIGTERM during a redeploy | If the gate ends within the 60s drain: committed or rolled back normally. If the drain expires: canceled and rolled back, but the rollback can be cut off about 25s later, leaving D2–D6 | Unaffected | Reports a leftover state at the next start | e2e on CI (gate ends inside the drain: rollback, exit 0); unit `TestRunServerShutdownDuringRedeployGateRollsBack`, `TestRunServerShutdownBoundsSlowRedeployRollback`. Drain expiry is not tested on a real daemon |
@@ -60,17 +60,23 @@ day-to-day operation in [runtime.md](runtime.md).
    that migrates data. Atlas never removes volumes, but it has no backup,
    and a rollback restores the previous container only: the data stays
    as the failed version left it.
-7. **Watch disk space** on `/var/lib/docker`. There are no per-app disk
+7. **Keep `atlas-proxy` running.** Redeploy readiness is probed from
+   inside the proxy, so while it is stopped every redeploy rolls back.
+   `atlas init` starts it again. The first `atlas init` pulls the pinned
+   proxy image from Docker Hub; air-gapped hosts must pre-load it.
+8. **Watch disk space** on `/var/lib/docker`. There are no per-app disk
    quotas.
-8. **On cloud VMs, block app egress to the metadata service** with a
+9. **On cloud VMs, block app egress to the metadata service** with a
    `DOCKER-USER` rule (example in runtime.md).
-9. **Pin your app images by digest** if you need repeatable deploys.
+10. **Pin your app images by digest** if you need repeatable deploys.
    Deploys and redeploys use the cached image for a tag.
 
 ## Upgrades
 
-- Build or obtain the new binaries, replace them, and restart the unit.
-  Running apps and the proxy are not touched.
+- Build or obtain the new binaries and replace them. Run `atlas init`
+  as the `atlas` user with the same `ATLAS_HOME` and
+  `DOCKER_HOST=unix:///var/run/docker.sock` (install.md, Upgrade), then
+  restart the unit. Running apps and the proxy are not touched.
 - **M12 changes on upgrade:**
   - The controller needs a token, or the explicit opt-out.
   - Apps adopt the runtime hardening at their next deploy or redeploy.

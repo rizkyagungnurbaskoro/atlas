@@ -76,7 +76,7 @@ Use merge commits (not squash), so the stacked branches keep their SHAs.
 | M9 Redeploy & rollback | review fixes applied; awaiting owner merge (after #9-#15) (owner decisions 1-4 approved 2026-11-21) | `mvp/m9-redeploy-rollback` (base: M8 branch) | [#16](https://github.com/rizkyagungnurbaskoro/atlas/pull/16) | `d06cd7e`..`2712379` + review fixes | local suite pass; CI standard + integration pass (27/27 shared); review: changes requested (P1-1, P2-1, P2-2) → fixed; re-review: approve with minor changes (P3-a, P3-b applied) |
 | M10 Packaging & install | review fixes applied; awaiting owner merge (after #9-#16); publishing blocked pending approval | `mvp/m10-packaging` (base: M9 branch) | [#17](https://github.com/rizkyagungnurbaskoro/atlas/pull/17) | `7ef1afc` `7b175df` `5187465` `ea66981` + review fixes | local suite pass; reproducible build; CI build + ci + integration pass (27/27); reviewer: approve with minor changes (install.md P2s and P3s applied) |
 | M11 Docs & end-to-end validation | review fixes applied; awaiting owner merge (after #9-#17) | `mvp/m11-docs-e2e` (base: M10 branch) | [#18](https://github.com/rizkyagungnurbaskoro/atlas/pull/18) | `0d896ac` `eaa8d1c` `2c73e91` `99eae98` `ee40f70` | CI build + ci + integration pass on `ee40f70` (27/27 shared, e2e PASS); reviewer: approve with minor changes (P3s applied in `ee40f70`) |
-| M12 Release hardening (final audit) | implemented and CI-green; awaiting independent review outcome and owner merge (after #9-#18) | `mvp/m12-release-hardening` (base: M11 branch) | [#19](https://github.com/rizkyagungnurbaskoro/atlas/pull/19) | `71e79f7` `2b4c9bd` `2a70cde` interrupted-redeploy e2e, recovery tests, `b1881da` `271f03d` | local suite pass on `271f03d`; CI build + ci + integration pass on `271f03d` (30/30 shared, e2e PASS incl. SIGKILL/SIGTERM-during-redeploy recovery); govulncheck clean on go1.27.4 |
+| M12 Release hardening (final audit) | done: CI-green on `192ef17`, independently reviewed; awaiting owner merge (after #9-#18) | `mvp/m12-release-hardening` (base: M11 branch) | [#19](https://github.com/rizkyagungnurbaskoro/atlas/pull/19) | `71e79f7` `2b4c9bd` `2a70cde` interrupted-redeploy e2e, recovery tests, `b1881da` `271f03d` `3dc69da` `192ef17` | local suite pass on `192ef17`; CI build + ci + integration pass on `192ef17` (30/30 shared, e2e PASS incl. SIGKILL/SIGTERM-during-redeploy recovery); govulncheck clean on go1.27.4 |
 | Final release-readiness audit | decision drafted; see [release-readiness.md](release-readiness.md) | — | — | — | — |
 
 ## Open blockers
@@ -201,13 +201,47 @@ CI logs before it was used.
 
 ## Independent review
 
-Pending. Filled in from the `reviewer` agent's report, with the lead's
-response to each finding.
+The `reviewer` agent reviewed `271f03d` (code, tests, workflows, CI logs,
+release documents). It ran nothing itself: it traced the code and read
+the saved CI logs. It then re-reviewed `192ef17` after the fixes below.
+
+| Finding | Sev | Lead response | Re-review at `192ef17` |
+|---|---|---|---|
+| F1: a hex-only app name (`a`, `cafe`) that matches no container fell back to a Docker ID-prefix match, so Atlas acted on another app | P2 | Fixed by go-engineer in `3dc69da`: names under 12 hex characters resolve only to `<name>`/`<name>_previous`, otherwise 404 (security-audit S-20; 19 of 24 new subtests fail on the old code). 12+ characters stay ID prefixes (Docker short-ID length), accepted by the lead | Resolved; the 12-character cutoff is acceptable |
+| F2: no licence and no `SECURITY.md` | P2 | Owner decision, R-15: blocks Public; beta needs usage terms | Reflected |
+| F3: manager errors embedded the raw reference, so log forging was still possible | P3 | Fixed in `3dc69da` (references quoted; test with the real manager) | Resolved |
+| F4: CLI printed list, inspect and logs-header fields raw | P3 | Fixed in `3dc69da`; cli.md now states log content is passed through | Resolved |
+| F5: stale statements in the release documents | P3 | Corrected in `f22d838`, `192ef17` and the final docs commit. Evidence now cites `192ef17`; the local run records commit, tree and Go version | Resolved. Its one leftover, the hand-check output, is recorded below |
+| F6: OpenTelemetry contrib version skew | P3 | R-16 | Reflected |
+
+**Hand check of the controller binary** (commit `192ef17`, go1.27.4
+darwin/arm64, `DOCKER_HOST` set to a nonexistent socket):
+
+| Environment | Result | Exit |
+|---|---|---|
+| No `ATLAS_API_TOKEN`, no `ATLAS_API_AUTH` | `configuration error: ATLAS_API_TOKEN is not set; generate one with openssl rand -hex 32, or set ATLAS_API_AUTH=disabled …` | 1 |
+| `ATLAS_API_AUTH=bogus` | `invalid ATLAS_API_AUTH: the only accepted value is disabled …` | 1 |
+| `ATLAS_API_AUTH=disabled` plus a token | `ATLAS_API_TOKEN is set and ATLAS_API_AUTH=disabled; set only one of them` | 1 |
+| `ATLAS_API_AUTH=disabled` alone | Starts; logs `WARNING: API authentication disabled by ATLAS_API_AUTH=disabled …` | (stopped by hand) |
+| Valid 64-hex token | `auth=enabled`, `API authentication enabled`, listening; `HTTP server stopped` on SIGTERM | 0 |
+
+### Final verdicts (all four agents, at `192ef17`, CI green)
+
+| Agent | Local alpha | Private beta | Public self-hosted | Commercial | Additions accepted by the lead |
+|---|---|---|---|---|---|
+| reviewer | GO after merge | CONDITIONAL GO | **NO-GO** | NO-GO | — |
+| architect | GO after merge | CONDITIONAL GO (VM run required, or invitees told in writing) | **NO-GO** | NO-GO | R-18 (delete guard is advisory only); a stopped proxy blocks every redeploy (operational-readiness item 7); S-20 residual stated |
+| platform-engineer | GO after merge | CONDITIONAL GO, with the R-2 VM run as a **required** condition | **NO-GO** | NO-GO | Beta condition 5 made required; R-17 (environment claims wider than tested); Docker Hub needed for the first `atlas init`; scheduled govulncheck in the checklist; doc corrections (darwin/amd64, `Restart=on-failure` scope, `atlas init` on upgrade) |
+| go-engineer | GO | CONDITIONAL GO | **NO-GO** (Go side: R-1, R-6) | NO-GO | R-19 to R-22; S-8 and S-14 wording tightened |
+
+All four agree, independently of the lead: **no P0 or P1 is open, and
+the first public self-hosted release is NO-GO**, for the reasons in
+[release-readiness.md](release-readiness.md#public-release-blockers).
 
 ## Next implementation task
 
-1. Apply the independent review's blocking findings, if any, on
-   `mvp/m12-release-hardening`, then rerun CI.
+1. Done: the independent review findings were applied and re-reviewed,
+   and CI is green on `192ef17`.
 2. Owner: merge #9–#19 using the integration plan above, and decide the
    approvals listed above and in [release-readiness.md](release-readiness.md).
 3. After the merge: run the release candidate checklist in

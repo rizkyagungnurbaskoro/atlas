@@ -573,11 +573,17 @@ func logIncompleteRedeploys(ctx context.Context, finder IncompleteRedeployFinder
 			log.Printf("incomplete redeploy of %s (state %s): changed outside Atlas; inspect %s and %s_previous manually",
 				r.App, r.State, r.App, r.App)
 			continue
-		case atlasdocker.RedeployStateRenamed, atlasdocker.RedeployStateStopped:
+		case atlasdocker.RedeployStateRenamed, atlasdocker.RedeployStateStopped,
+			atlasdocker.RedeployStateCandidateCreated, atlasdocker.RedeployStateCandidateFailed:
+			// No new version is serving (D2, D3: none exists; D4: never
+			// started; D6: exited or crash-looping). Deleting
+			// <app>_previous here would discard the last working
+			// version, so only the rollback is offered.
 			log.Printf("incomplete redeploy of %s (state %s): restore the previous version with `atlas apps rollback %s --yes`",
 				r.App, r.State, r.App)
 			continue
 		}
+		// D5: the new version is running but was never committed.
 		log.Printf("incomplete redeploy of %s (state %s): restore the previous version with "+
 			"`atlas apps rollback %s --yes`, or keep the new one with `atlas apps delete %s_previous --yes`",
 			r.App, r.State, r.App, r.App)

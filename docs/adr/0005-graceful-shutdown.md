@@ -160,9 +160,10 @@ No API, CLI, or on-disk format changes.
 - **Redeploy rollback window (accepted risk).** A redeploy that is still
   in its readiness gate when the 60s drain expires is canceled and rolls
   back under its own 60s detached budget
-  (`internal/docker/redeploy.go`), but the controller waits only 15s for
-  handlers to exit (`handlerExitTimeout`). The process can then exit
-  mid-rollback, leaving the app in a recoverable ADR-0009 state. The
+  (`internal/docker/redeploy.go`), but the controller then waits only
+  about 25s for handlers (`handlerExitTimeout` 15s, then the handlers
+  again inside the 10s `syncerStopTimeout`) before `run()` closes the
+  Docker manager. The process can then exit mid-rollback, leaving the app in a recoverable ADR-0009 state. The
   next startup reports it, and `atlas apps rollback <name> --yes`
   completes it. Operators should not stop the controller during a
   redeploy ([runtime.md](../runtime.md#stopping-the-controller)). Tracked

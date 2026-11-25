@@ -285,8 +285,13 @@ started by this redeploy; readiness is `ready`; the request was not
 canceled before that. **Any `not_ready` or `unknown` result rolls back**
 (for example `probe_unavailable` or `proxy_unavailable`), so an app
 that does not answer HTTP needs a Docker `HEALTHCHECK` to be
-redeployable. Closing the connection, Ctrl-C in the CLI, a controller
-shutdown or the 5-minute budget all roll back too. Removing the previous
+redeployable. Closing the connection, Ctrl-C in the CLI and the
+5-minute budget cancel the redeploy and start a rollback, which can
+itself fail (`rollback: failed`, exit 2). A controller shutdown does not
+cancel a redeploy during the 60-second drain: a readiness gate that
+passes in that time commits. A gate still running when the drain ends
+is canceled and rolled back, but the rollback can be cut off (see
+[Stopping the controller](#stopping-the-controller)). Removing the previous
 container and the proxy sync are not conditions: if the removal fails
 the redeploy still succeeds, with a warning to run
 `atlas apps delete <name>_previous --yes`. After that warning, use
@@ -378,17 +383,21 @@ and `web_previous` appears in `atlas apps list`. Then either:
   it answers 409 and changes nothing), then starts `web_previous` and
   renames it to `web`. The restored version is left running. It answers
   404 when there is no `web_previous`.
-- `atlas apps delete web_previous --yes` — keeps the new version (only
-  when `web` is running and you have checked it). Use this one after a
-  successful redeploy that warned the previous version was kept.
+- `atlas apps delete web_previous --yes` — keeps the new version. Use
+  it **only in state D5** (`web` running) after you have checked `web`,
+  or after a successful redeploy that warned the previous version was
+  kept. The command checks only that `web_previous` is Atlas-managed and
+  stopped (a running one is refused with 409); it does not check `web`.
+  In D2, D3, D4 or D6 it would discard the last working version, so the
+  startup hint offers only the rollback there. It never removes volumes.
 
 `web_previous` can only be stopped, started, restarted or deleted by
 that exact name, never by its container ID or an ID prefix (409). Any
 lifecycle call by container ID or ID prefix is first resolved to its
 app and takes that app's operation lock, so it gets `409` (busy) while
 a deploy or redeploy of the app is running. Starting or restarting
-`web_previous` while a container named `web` exists, or `web` while
-`web_previous` is running, is refused with `409`: use
+`web_previous` while a container named `web` exists, or `web` while an
+Atlas-managed `web_previous` is running, is refused with `409`: use
 `atlas apps rollback web --yes` instead.
 
 States (`N` = `web`, `P` = `web_previous`): D2 P running, no N; D3 P
@@ -444,8 +453,20 @@ How existing installations adopt it:
 
 - **Apps:** nothing changes for running apps. The policy is applied the
   next time an app is deployed or redeployed (`atlas apps redeploy`). A
-  failed redeploy rolls back to the previous container, which keeps its
-  old, unhardened settings. Check an app (read-only):
+  redeploy that fails its readiness gate rolls back to the previous
+  container, which keeps its old, unhardened settings. **A problem that
+  appears only after the redeploy committed** (more than 1024 tasks under
+  load, an OOM kill now that swap is off, a setuid binary used later)
+  **cannot be rolled back by Atlas**: the previous container is removed
+  at commit, and deploying the old image again applies the same policy.
+  Before upgrading, try the image under the same policy on a test host:
+  `docker run --rm --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE
+  --cap-add FOWNER --cap-add FSETID --cap-add KILL --cap-add
+  NET_BIND_SERVICE --cap-add SETGID --cap-add SETUID --security-opt
+  no-new-privileges --pids-limit 1024 --memory <memory_mb>m
+  --memory-swap <memory_mb>m <image>`. Apps named `atlas-proxy` or `atlas-network`, or with a
+  `host_port` of 8080 or the controller's port, can no longer be
+  redeployed (400); deploy them again under another name or port. Check an app (read-only):
 
   ```bash
   docker inspect <app> --format '{{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}} pids={{.HostConfig.PidsLimit}}'
@@ -569,9 +590,11 @@ Ctrl-C (`SIGINT`). It then shuts down gracefully
    controller logs `HTTP server stopped` and exits with status 0.
 
 Do not stop the controller while a redeploy is running. A redeploy
-still in its readiness gate when the drain ends is rolled back, but the
-controller gives handlers only 15 more seconds, so it can exit before
-the rollback finishes. The app is then left in one of the states above;
+whose readiness gate passes during the drain commits normally. One
+still in its gate when the drain ends is canceled and rolled back, but
+the controller then waits only about 25 more seconds for handlers (15s,
+then up to 10s while the proxy syncer stops) before it closes its
+Docker client, so it can exit before the rollback finishes. The app is then left in one of the states above;
 the next start of the controller reports it, and
 `atlas apps rollback <name> --yes` completes it.
 

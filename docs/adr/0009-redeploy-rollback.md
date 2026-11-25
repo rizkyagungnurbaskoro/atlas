@@ -128,7 +128,10 @@ All three must hold:
 - **SC2:** `WaitForReady(candidate)` returns ready. **Any `unknown` counts
   as failure.**
 - **SC3:** the request was not canceled before SC2 was observed. Client
-  disconnect, Ctrl-C and shutdown all lead to rollback.
+  disconnect and Ctrl-C cancel the request and start a rollback (which
+  can fail). A controller shutdown cancels the request only when the
+  60s drain expires; a gate that passes during the drain commits
+  (amended 2026-11-25, release audit; see ADR-0005).
 
 Proxy sync and removing the previous container are not conditions. A
 non-HTTP app therefore needs a Docker HEALTHCHECK to be redeployable.
@@ -205,6 +208,10 @@ Rollback and commit run on a detached context with a 60s bound.
   appears in `atlas apps list`.
 - `atlas apps rollback <name> --yes` restores the previous version.
 - `atlas apps delete <name>_previous --yes` accepts the new version.
+  Only in D5 (new version running): in D2, D3, D4 or D6 it discards the
+  last working version. Since the release audit the startup hint offers
+  it only for D5. The command itself checks only that `<name>_previous`
+  is managed and stopped.
 
 ### Data
 

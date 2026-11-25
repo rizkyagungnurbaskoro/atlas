@@ -196,8 +196,11 @@ To roll back, repeat the same steps with the previous binaries.
 ## Uninstall
 
 Removing the binaries does not remove anything in Docker. Atlas never
-deletes app containers, `atlas-proxy`, `atlas-network` or volumes on its
-own, and uninstalling does not either.
+removes volumes, `atlas-proxy`, `atlas-network` or containers it did not
+create. It removes its own app containers only as part of an operation:
+`atlas apps delete`, a committed redeploy (the previous version), a
+rollback (the failed candidate), or a failed or canceled deploy (the
+container it just created). Uninstalling removes nothing.
 
 1. Stop and disable the Controller:
 

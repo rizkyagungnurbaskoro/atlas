@@ -41,9 +41,9 @@ container, C the candidate.
 |---|---|---|
 | After the rename (D2) | P runs as `<name>_previous`. The proxy does not route it, because `_` fails `proxyAppNamePattern` | `atlas apps rollback <name> --yes` renames it back (`redeploy.go:696-706`) |
 | After P is stopped (D3) | P is stopped and stays stopped across a daemon restart | Rollback starts P and renames it back |
-| C created, running or crash-looping (D4–D6) | Rollback removes C only if it is managed, owned and carries a different nonce (`redeploy.go:672-694`) | Rollback, or accept C with `atlas apps delete <name>_previous --yes` |
+| C created, running or crash-looping (D4–D6) | Rollback removes C only if it is managed, owned and carries a different nonce (`redeploy.go:672-694`) | Rollback. Accepting C with `atlas apps delete <name>_previous --yes` is safe only in D5 (C running and checked) |
 | Reboot in D5 | C restarts and serves while P stays stopped (accepted risk) | Same as D4–D6; no data loss |
-| Crash inside a rollback | Back in D2 or D3. The operation can be repeated, and the fake engine tests every step (`redeploy_test.go:546-619`) | Rerun rollback |
+| Crash inside a rollback | D2–D6 depending on the step reached. The operation can be repeated. The fake engine injects a failure at every rollback step (`TestRedeployFailureInjection`, `TestRollbackRedeployFailureAtEachStep`) and covers recovery from each state (`TestRollbackAppFromEveryState`) | Rerun rollback |
 
 Two containers cannot share a name: Docker names are unique, and the
 rename fails with 409, which acts as a lock across processes. Before

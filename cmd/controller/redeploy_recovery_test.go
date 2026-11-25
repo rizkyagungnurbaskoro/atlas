@@ -347,8 +347,10 @@ func TestRollbackEndpointProxySyncFailure(t *testing.T) {
 }
 
 // TestLogIncompleteRedeploysHintPerState pins the startup hint for every
-// ADR-0009 state. D2 and D3 have no new version, so they only suggest
-// the rollback; D4-D6 also offer keeping the new one; D7 is manual.
+// ADR-0009 state. Only D5 has a running new version, so only D5 offers
+// keeping it; D2, D3, D4 and D6 suggest the rollback only (deleting
+// <app>_previous there would discard the last working version); D7 is
+// manual.
 func TestLogIncompleteRedeploysHintPerState(t *testing.T) {
 	rollbackOnly := func(state string) string {
 		return "incomplete redeploy of demo (state " + state + "): restore the previous version with `atlas apps rollback demo --yes`"
@@ -364,9 +366,9 @@ func TestLogIncompleteRedeploysHintPerState(t *testing.T) {
 	}{
 		{atlasdocker.RedeployStateRenamed, rollbackOnly("D2"), true},
 		{atlasdocker.RedeployStateStopped, rollbackOnly("D3"), true},
-		{atlasdocker.RedeployStateCandidateCreated, both("D4"), false},
+		{atlasdocker.RedeployStateCandidateCreated, rollbackOnly("D4"), true},
 		{atlasdocker.RedeployStateCandidateRunning, both("D5"), false},
-		{atlasdocker.RedeployStateCandidateFailed, both("D6"), false},
+		{atlasdocker.RedeployStateCandidateFailed, rollbackOnly("D6"), true},
 		{atlasdocker.RedeployStateAnomaly,
 			"incomplete redeploy of demo (state D7): changed outside Atlas; inspect demo and demo_previous manually", true},
 	}

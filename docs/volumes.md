@@ -43,10 +43,14 @@ docker volume inspect --format '{{.Driver}} {{json .Labels}}' <volume>
   different app called `demo` with the same volume name, that app can
   read and write the old data. Remove or migrate the volumes of
   apps you retire if this matters to you.
-- **Redeploy and rollback keep volumes.** `atlas apps redeploy` mounts
-  the same named volumes in the new version, and a rollback gives them
-  back to the previous one; no volume is removed in either case
-  ([ADR-0009](adr/0009-redeploy-rollback.md)). Redeploy is refused while
+- **Redeploy and rollback keep volumes; rollback does not restore
+  data.** `atlas apps redeploy` mounts the same named volumes in the new
+  version, and a rollback mounts them in the previous version again; no
+  volume is removed in either case
+  ([ADR-0009](adr/0009-redeploy-rollback.md)). A rollback is a container
+  rollback only: the previous version sees the data exactly as the new
+  version left it (migrations, new files, damage). Back up volumes
+  before a redeploy that changes data. Redeploy is refused while
   the current container uses image-declared anonymous volumes, because
   their data would not reach the new container. Deleting and deploying
   again with a named volume does not move that data either: it stays in

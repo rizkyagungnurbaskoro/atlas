@@ -434,7 +434,7 @@ Final events:
 |---|---|---|---|
 | `success`, stage `redeploy`, `Application redeployed successfully` | (absent) | The new version is ready and running; includes `container_id`, `previous_container_id`, `readiness` | `0` |
 | `error`, stage `redeploy` | (absent) | Failed before the current version was taken out of service; nothing changed. Messages: `Docker image not found in registry`, `Failed to pull Docker image`, the `409` messages above, `Application state conflict`, `Redeploy timed out`, `Redeploy canceled`, `Redeploy failed` | `1` |
-| `error`, stage `rollback`, `Redeploy failed; the previous version was restored` | `restored` | The previous version runs again as `<name>`; includes its `container_id` and `readiness` | `1` |
+| `error`, stage `rollback`, `Redeploy failed; the previous version was restored` | `restored` | The previous container is `<name>` again, in the state it was in before the redeploy (running, or stopped if it was stopped); includes its `container_id` and `readiness`. Volume data is not rolled back | `1` |
 | `error`, stage `rollback`, `Redeploy failed and the previous version was not restored; run: atlas apps rollback <name> --yes` | `failed` | Manual action needed ([incomplete redeploys](runtime.md#redeploying-and-rolling-back)) | `2` |
 
 Example of a redeploy whose new version fails the readiness check:

@@ -40,9 +40,13 @@ browser    ->  atlas-proxy (Nginx, 127.0.0.1:8080)  ->  app containers
   and Nginx upstreams resolved at request time.
 - **Readiness:** after deploy, start and restart, a bounded, read-only
   check reports whether the app actually serves HTTP.
-- **Redeploy with automatic rollback:** the running version is kept until
-  the new one is ready, and is restored otherwise. A manual rollback
-  recovers an interrupted redeploy.
+- **Redeploy with automatic rollback:** the previous container is kept
+  (stopped) until the new one passes its readiness check, and is
+  restored if it does not. Expect a short downtime while the old version
+  is stopped and the new one starts. If a redeploy is interrupted (for
+  example the controller is killed), `atlas apps rollback <name> --yes`
+  restores the previous container by hand. Rollback restores containers,
+  not volume data.
 - **Safety:** per-app operation lock, deploy identity so cleanup only
   touches what Atlas created, volume ownership by app, graceful
   Controller shutdown.

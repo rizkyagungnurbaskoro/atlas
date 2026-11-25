@@ -46,8 +46,9 @@ day-to-day operation in [runtime.md](runtime.md).
    per-app busy guarantee, and their proxy activations can interleave.
    This is not enforced.
 4. **Do not stop the controller during a redeploy.** If it happens,
-   follow the hint the controller logs at its next start. In every
-   state, `atlas apps rollback <name> --yes` restores the previous
+   follow the hint the controller logs at its next start. In states
+   D2–D6 (D7, changed outside Atlas, is refused and needs manual
+   inspection), `atlas apps rollback <name> --yes` restores the previous
    container. Accepting the new version with
    `atlas apps delete <name>_previous --yes` is safe **only in D5** (the
    new version is running and you checked it); in D2, D3, D4 or D6 it

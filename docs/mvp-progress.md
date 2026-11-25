@@ -134,9 +134,10 @@ No code blocker is open for the private beta. Public-release blockers
   `atlas-proxy`/`atlas-network` are rejected; the proxy image is pinned
   to `nginx:1.30-alpine@sha256:8eb2b554…` (legacy tag still accepted);
   Go 1.27.4 is required.
+- **Licence and `SECURITY.md` (R-15):** needed before any public release,
+  and usage terms before inviting beta users.
 - Optional: Dependabot or Renovate for actions, modules and the proxy
   pin (it opens PRs automatically).
-- Optional: making `ATLAS_API_TOKEN` mandatory (follow-up to M5a).
 - Optional: migrating or removing the unlabeled development volume
   `atlas-persist-test-data` (see `docs/volumes.md`).
 

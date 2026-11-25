@@ -834,8 +834,8 @@ wait_http 200 "$HOSTNAME_APP" 30
 # redeploy rolls back and streams its final event (CLI exit 1, "Previous
 # version restored."), and the controller exits 0. (The drain-expiry
 # path, a gate longer than 60s, is covered by unit tests:
-# TestRunServerForcedCloseCancelsStreamingDeploy and
-# TestRedeployStreamClientDisconnectRollsBack; it would add over 75s.)
+# TestRunServerShutdownDuringRedeployGateRollsBack and
+# TestRunServerShutdownBoundsSlowRedeployRollback; it would add over 75s.)
 CURRENT_STEP='SIGTERM during redeploy'
 step "SIGTERM atlas-controller during a redeploy"
 write_spec "$STATE/spec5.json" 81 5 20

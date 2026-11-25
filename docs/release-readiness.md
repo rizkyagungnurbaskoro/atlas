@@ -23,15 +23,15 @@ Companion documents:
 Atlas is a **CONDITIONAL GO** for a private invited beta, and a GO for
 local technical alpha use.
 
-The verdict is not about code defects. No P0 or P1 finding is open. The
-public release is blocked by:
+No P0 or P1 finding is open. The public release is blocked by:
 
-- owner decisions that are still pending (merging, publishing and
-  signing a release);
-- verification that has not been done (a real-host reboot under
-  systemd);
-- documented limitations a public user would hit (loopback-only serving
-  with no TLS, a shutdown/rollback window).
+- owner decisions that are still pending: merging, publishing and
+  signing a release, a licence and a security-disclosure policy;
+- verification that has not been done: a real-host reboot under
+  systemd;
+- one P2 code defect still open: the shutdown/rollback window (R-1);
+- documented limitations a public user would hit: loopback-only
+  serving with no TLS.
 
 ## Trust model (applies to every tier)
 
@@ -53,9 +53,9 @@ The tiers are: **CI-real**, run on CI's disposable Docker daemon;
 
 | Capability | Implemented | Verified by |
 |---|---|---|
-| Build, version metadata, reproducible cross-build, checksums | Yes | CI-real (`build` workflow: double build, `sha256sum --check`) |
+| Build, version metadata, deterministic cross-build, checksums | Yes | CI-real (`build` workflow: two builds on the same runner give identical `SHA256SUMS`; this shows determinism in one environment, not reproducibility across machines) |
 | `atlas init` (twice, idempotent), pinned and hardened proxy | Yes | CI-real (e2e, `TestProxyHardeningIntegration`; `nginx/1.30.8` recorded) |
-| Fail-closed API auth, explicit `ATLAS_API_AUTH=disabled` opt-out | Yes | unit (`TestLoadAuthConfig`, `TestRunRefusesMissingTokenBeforeDocker`); CI-real e2e (401 without and with a wrong token); binary checked by hand (exit 1, Docker never contacted) |
+| Fail-closed API auth, explicit `ATLAS_API_AUTH=disabled` opt-out | Yes | unit (`TestLoadAuthConfig`, `TestRunRefusesMissingTokenBeforeDocker`); CI-real e2e (401 without and with a wrong token); binary checked by hand by the lead (output recorded in [mvp-progress.md](mvp-progress.md#independent-review)) |
 | Host allowlist and browser refusal | Yes | unit; CI-real e2e (non-loopback `Host` → 403) |
 | Deploy, route, inspect, list | Yes | CI-real e2e (`Readiness: ready`, 200 through the proxy, `apps list`, `apps inspect`) |
 | Logs (`atlas apps logs`) | Yes | unit (`TestGetAppLogsReadsInspectedID`); CI-real e2e (the app's access-log line for the proxied `GET /`) |
@@ -122,12 +122,15 @@ Fixed findings are listed with their tests in
 | R-5 | P2 | Hardening problems that appear only after commit cannot be rolled back by Atlas | A redeploy that passes readiness but fails under load stays broken until redeployed with a fix | Documented, with a pre-upgrade check. Later: keep the previous container after the first hardened redeploy, or a per-app opt-out ADR | architect | Beta (documented) |
 | R-6 | P2 | Only one controller should run, but nothing enforces it | Two controllers lose the busy guarantee | Startup `flock`; documented for now | go-engineer | Public |
 | R-7 | P2 | No isolation between apps, egress to cloud metadata, no disk quotas | One app can reach or starve another | Documented with `DOCKER-USER` example; per-app networks need an ADR | architect | Commercial |
-| R-8 | P3 | Hex-only app names (for example `cafe`) can resolve by ID prefix to another app during a redeploy window | Wrong target in a narrow, unlikely case | Refuse when the resolved app is not the name given | go-engineer | — |
+| R-8 | P2 | A hex-only app reference (for example `a`, `cafe`) that matches no container name falls back to a Docker ID-prefix match, so Atlas can act on another app (after a delete, on a typo). Found by the reviewer (F1) | An operator command stops or deletes the wrong app (volumes are kept) | Refuse with 404 when the resolved container is neither `<ref>` nor `<ref>_previous`. Fix in progress, see [mvp-progress.md](mvp-progress.md#independent-review) | go-engineer | Public; beta (avoid hex-only names until fixed) |
 | R-9 | P3 | Apps not redeployed since M12 run unhardened, with no warning | Operators may assume hardening | Add hardening gaps to `atlas apps inspect` | go-engineer | — |
 | R-10 | P3 | Legacy proxy-pin list depends on a manual step when the pin changes | `atlas init` refuses a proxy created from an intermediate pin | Release checklist item, plus a test | platform-engineer | — |
+| R-11 | — | (Closed: `atlas apps logs` is now checked by the e2e) | — | — | — | — |
 | R-12 | P3 | Lifecycle and rollback CLI output does not show `proxy_sync` | A failed sync is visible only in the API, the logs and `/proxy/status` | Print it (additive) | go-engineer | — |
 | R-13 | P3 | `infra/nginx/*` is stale; `cmd/proxycheck` mutating flags; Docker types in `cmd/controller/reconcile.go`; one-shot startup scan | Maintainability | Backlog | architect | — |
-| R-14 | P3 | No Dependabot or Renovate | Dependencies and the pinned image age silently | Owner decision (it opens PRs automatically) | owner | — |
+| R-14 | P3 | No Dependabot or Renovate, and govulncheck runs only on PRs and pushes | A vulnerability disclosed after a release goes unnoticed until the next PR | Owner decision on Dependabot (it opens PRs automatically); a scheduled govulncheck workflow | owner + platform-engineer | — |
+| R-15 | P2 | No licence (README: "To be determined") and no `SECURITY.md` disclosure policy. Found by the reviewer (F2) | A public release cannot legally be used or redistributed, and reporters have no channel | Owner chooses a licence and a disclosure contact | owner | Public; beta (give invitees usage terms) |
+| R-16 | P3 | OpenTelemetry contrib `otelhttp` v0.60.0 runs with otel v1.47.0 (indirect, pulled in by the Docker SDK). Found by the reviewer (F6) | Builds, tests and govulncheck pass; possible skew | Bump with the next Docker SDK update | go-engineer | — |
 
 ## Beta conditions
 
@@ -136,7 +139,7 @@ Fixed findings are listed with their tests in
    `main` is green afterwards.
 2. Invitees run Atlas on hosts where they are the only operator, from a
    source build of the merged `main` (no published binaries exist).
-3. Invitees receive the trust model above and the residual risks in
+3. Invitees receive usage terms from the owner (R-15), the trust model above and the residual risks in
    [security-audit.md](security-audit.md) and
    [operational-readiness.md](operational-readiness.md). Specifically:
    - no TLS;
@@ -147,14 +150,18 @@ Fixed findings are listed with their tests in
    - deleting `<app>_previous` is safe only in D5.
 4. Invitees deploy only images they trust, and test them under the
    hardening policy first (runtime.md).
+5. Recommended: run the R-2 VM install and reboot once before inviting,
+   because invitees will follow the systemd path exactly. Otherwise,
+   tell them it is unverified.
 
 ## Public release blockers
 
 To move the public tier to CONDITIONAL GO:
 
-1. Owner approvals: merge the stack; decide publishing and signing (R-4)
-   and the serving model (R-3).
-2. Close R-1 (shutdown versus rollback) in code, with a test.
+1. Owner approvals: merge the stack; decide publishing and signing (R-4),
+   the serving model (R-3), and a licence plus `SECURITY.md` (R-15).
+2. Close R-1 (shutdown versus rollback) in code, with a test. R-8 must
+   be fixed with a test (in progress).
 3. Close R-2: a recorded install, reboot and recovery run on a
    disposable Linux VM, following install.md exactly.
 4. Close R-6, or state the single-controller limit prominently in the

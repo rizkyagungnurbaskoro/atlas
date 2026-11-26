@@ -18,6 +18,8 @@ export interface ConfirmActionProps {
   target: string;
   /** What happens and what is kept. */
   consequence: ReactNode;
+  /** Trigger text when it differs from the verb ("Roll back hello"). */
+  triggerLabel?: string;
   /** Cancel label for the inline level ("Keep running"). */
   cancelLabel?: string;
   icon?: ReactNode;
@@ -38,6 +40,7 @@ export function ConfirmAction({
   verb,
   target,
   consequence,
+  triggerLabel,
   cancelLabel = "Cancel",
   icon,
   disabled,
@@ -92,7 +95,7 @@ export function ConfirmAction({
       onClick={() => (open && level === "inline" ? close() : setOpen(true))}
     >
       {icon}
-      {pending ? (pendingLabel ?? `${verb}…`) : verb}
+      {pending ? (pendingLabel ?? `${verb}…`) : (triggerLabel ?? verb)}
     </Button>
   );
 

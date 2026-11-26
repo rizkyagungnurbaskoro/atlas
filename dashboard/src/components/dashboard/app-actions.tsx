@@ -1,9 +1,10 @@
 "use client";
 
-import { Play, RotateCw, Square, Trash2 } from "lucide-react";
+import { Play, RotateCw, Square, Trash2, Upload } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import type { LifecycleReadinessResponse, LifecycleResponse } from "@/lib/api/types";
 import { apiFetch, SessionExpired } from "@/lib/client/api";
 import { baseAppName, isPreviousVersion } from "@/lib/format";
@@ -108,6 +109,16 @@ export function AppActions({
     <div className="flex min-w-0 flex-col gap-3 sm:items-end" data-testid="app-actions">
       {actions.length > 0 && (
         <div className="flex flex-wrap gap-2 sm:justify-end">
+          {!isPreviousVersion(name) && (
+            <Link
+              href={`/apps/${encodeURIComponent(name)}/redeploy`}
+              className={buttonVariants({ variant: "secondary", size: "sm" })}
+              data-testid="redeploy-link"
+            >
+              <Upload className="size-4" aria-hidden />
+              Redeploy
+            </Link>
+          )}
           {actions.map((a) => {
             const Icon = icons[a];
             const icon = <Icon className="size-4" aria-hidden />;
@@ -192,12 +203,11 @@ function OutcomeText({ outcome, name, state, refreshing }: { outcome: Outcome; n
       <p className="font-medium">
         {DONE[outcome.action]} {name}
       </p>
-      {(body.proxy_sync !== "synced" || (readiness && readiness.readiness !== "ready")) && (
-        <p className="flex flex-wrap gap-2 sm:justify-end">
-          {readiness && <StatusIndicator domain="readiness" value={readiness.readiness} reason={readiness.readiness_reason || undefined} />}
-          {body.proxy_sync !== "synced" && <StatusIndicator domain="proxy-sync" value={body.proxy_sync} />}
-        </p>
-      )}
+      {/* Readiness (start, restart) and proxy sync on every result (design-system.md, D3). */}
+      <p className="flex flex-wrap gap-2 sm:justify-end">
+        {readiness && <StatusIndicator domain="readiness" value={readiness.readiness} reason={readiness.readiness_reason || undefined} data-testid="result-readiness" />}
+        <StatusIndicator domain="proxy-sync" value={body.proxy_sync} data-testid="result-proxy" />
+      </p>
     </>
   );
 }

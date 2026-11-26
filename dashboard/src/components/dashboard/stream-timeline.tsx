@@ -32,6 +32,16 @@ function announceFor(prev: Map<string, StageState>, rows: StageRow[]): string | 
   return changed.length ? changed.map((r) => `${r.label}: ${STATE_LABELS[r.state]}`).join(". ") : null;
 }
 
+/** Replaces the default outcome block content (redeploy outcomes). */
+export interface OutcomeView {
+  tone: "success" | "warning" | "destructive";
+  /** Polite live-region text; omit when the content has role="alert". */
+  announce?: string;
+  content: ReactNode;
+  "data-testid"?: string;
+  "data-outcome"?: string;
+}
+
 /**
  * Deploy/redeploy progress: an outcome block, then one row per stage in
  * the API order with its latest message (expandable), and the raw event
@@ -42,13 +52,18 @@ export function StreamTimeline({
   kind = "deploy",
   onCancel,
   cancelLabel,
+  cancelAction,
   successActions,
+  outcomeView,
 }: {
   run: StreamRun;
   kind?: StreamKind;
   onCancel?: () => void;
   cancelLabel?: string;
+  /** Replaces the Cancel button (for example a ConfirmAction). */
+  cancelAction?: ReactNode;
   successActions?: ReactNode;
+  outcomeView?: OutcomeView | null;
 }) {
   const { outcome } = run;
   const rows = useMemo(() => stageRows(run.events, kind, outcome), [run.events, kind, outcome]);
@@ -65,12 +80,15 @@ export function StreamTimeline({
     const text = announceFor(prevStates.current, rows);
     prevStates.current = new Map(rows.map((r) => [r.stage, r.state]));
     let final = "";
-    if (outcome.state === "success") final = `Succeeded: ${outcome.event.message}`;
+    if (outcomeView) final = outcomeView.announce ?? "";
+    else if (outcome.state === "success") final = `Succeeded: ${outcome.event.message}`;
     // Errors are announced by their role="alert" block, not here.
     else if (outcome.state === "unknown") final = "The outcome is unknown.";
     const msg = [text, final].filter(Boolean).join(". ");
     if (msg) setAnnouncement(msg);
-  }, [rows, outcome]);
+    // outcomeView is recreated on every render; its announce text is what matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, outcome, outcomeView?.announce]);
 
   // Move focus to the final result so it is not missed (the progress
   // column sits below the form on small screens).
@@ -90,15 +108,33 @@ export function StreamTimeline({
             <LoaderCircle className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden />
             In progress. Closing or reloading this tab cancels the operation.
           </p>
-          {onCancel && (
-            <Button variant="outline" size="sm" onClick={onCancel}>
-              {cancelLabel ?? "Cancel"}
-            </Button>
-          )}
+          {cancelAction ??
+            (onCancel && (
+              <Button variant="outline" size="sm" onClick={onCancel}>
+                {cancelLabel ?? "Cancel"}
+              </Button>
+            ))}
         </div>
       )}
 
-      {ended && (
+      {ended && outcomeView && (
+        <div
+          ref={outcomeRef}
+          tabIndex={-1}
+          className={cn(
+            "space-y-2 rounded-lg border bg-card px-4 py-3 text-sm",
+            outcomeView.tone === "success" && "border-success/60",
+            outcomeView.tone === "warning" && "border-warning/80",
+            outcomeView.tone === "destructive" && "border-destructive/60",
+          )}
+          data-testid={outcomeView["data-testid"]}
+          data-outcome={outcomeView["data-outcome"]}
+        >
+          {outcomeView.content}
+        </div>
+      )}
+
+      {ended && !outcomeView && (
         <div
           ref={outcomeRef}
           tabIndex={-1}

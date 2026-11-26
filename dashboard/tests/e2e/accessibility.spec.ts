@@ -1,27 +1,9 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { E2E } from "./env";
+import { controller, expectNoViolations, login } from "./helpers";
 
 // WCAG 2.2 AA checks (docs/design/design-system.md, "Accessibility
 // rules" and "Acceptance criteria per pattern").
-
-const TAGS = ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"];
-const controller = (path: string) => `http://127.0.0.1:${E2E.controllerPort}${path}`;
-
-async function login(page: Page) {
-  await page.goto("/login");
-  await page.getByLabel("Password").fill(E2E.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-}
-
-async function expectNoViolations(page: Page, what: string) {
-  // Next.js streams page metadata; scan once the title has arrived.
-  await expect(page).toHaveTitle(/ · Atlas$/);
-  const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze();
-  const summary = violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(" ")).join(", ")})`);
-  expect(summary, `axe violations on ${what}`).toEqual([]);
-}
 
 test.beforeEach(async ({ request }) => {
   await request.get(controller("/__mode?down=0&reset=1"));

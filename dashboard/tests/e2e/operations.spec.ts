@@ -197,3 +197,32 @@ test("closing the tab mid-stream closes the upstream request (the controller can
   await expect.poll(async () => (await lastStream(probe)).closedEarly, { timeout: 10_000 }).toBe(true);
   expect((await lastStream(probe)).name).toBe("closeme");
 });
+
+test("the close-tab warning survives an in-app navigation while a deploy runs", async ({ page }) => {
+  await login(page);
+  await fillDeploy(page, "guarded", "slow:latest");
+  await page.getByRole("button", { name: "Deploy", exact: true }).click();
+  await expect(page.getByTestId("stream-events")).toContainText("Deployment accepted");
+  await page.getByRole("link", { name: "Applications" }).first().click();
+  await expect(page).toHaveURL(/\/apps$/);
+  const dialog = page.waitForEvent("dialog");
+  await page.close({ runBeforeUnload: true });
+  const d = await dialog;
+  expect(d.type()).toBe("beforeunload");
+  await d.accept();
+});
+
+test("an expired session during deploy goes to sign-in without a stuck run or prompt", async ({ page, context }) => {
+  const dialogs: string[] = [];
+  page.on("dialog", (d) => {
+    dialogs.push(d.type());
+    void d.dismiss();
+  });
+  await login(page);
+  await fillDeploy(page, "expired", "nginx:1.30-alpine");
+  await context.clearCookies();
+  await page.getByRole("button", { name: "Deploy", exact: true }).click();
+  await expect(page).toHaveURL(/\/login\?/);
+  expect(page.url()).toContain("next=%2Fdeploy");
+  expect(dialogs).toEqual([]);
+});

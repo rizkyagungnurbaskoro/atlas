@@ -19,7 +19,13 @@ Atlas has two binaries:
 - Docker Engine **28.0 or newer** running on the same host (CI verifies
   Docker Engine 28.0.4). The user who runs `atlas init` and the
   Controller needs access to the Docker socket. That access is
-  equivalent to root ([security.md](security.md)).
+  equivalent to root ([security.md](security.md)). On Ubuntu, install
+  it from Docker's official apt repository
+  ([docs.docker.com/engine/install/ubuntu](https://docs.docker.com/engine/install/ubuntu/)):
+  the `docker-ce` package creates the `docker` group used below and
+  enables `docker.service` at boot, which reboot recovery needs
+  ([runtime.md](runtime.md#summary)). The `vm-validation` workflow
+  installs it this way and records the version it got.
 - Network access to Docker Hub for the first `atlas init`, which pulls
   the pinned proxy image
   `nginx:1.30-alpine@sha256:8eb2b5540eae779603cc3db84b3986a15ecb5308b54303146eee9837c137b51a`.
@@ -113,8 +119,9 @@ and `atlas-controller -version` do the same.
    directory without `ATLAS_HOME` would use a different file.
 
    ```bash
-   sudo useradd --system --user-group --home-dir /var/lib/atlas --no-create-home \
-     --shell /usr/sbin/nologin atlas
+   getent passwd atlas >/dev/null ||
+     sudo useradd --system --user-group --home-dir /var/lib/atlas --no-create-home \
+       --shell /usr/sbin/nologin atlas
    sudo usermod -aG docker atlas
    sudo install -d -m 0750 -o atlas -g atlas /var/lib/atlas
    ```
@@ -162,6 +169,10 @@ and `atlas-controller -version` do the same.
 
 Configuration variables are listed in the README under
 [Configuration](../README.md#configuration).
+
+Apps are served on `127.0.0.1` only. To reach them from other machines,
+run your own TLS reverse proxy on the host, as described in
+[Serving apps to other machines](runtime.md#serving-apps-to-other-machines-first-release).
 
 ## Upgrade
 

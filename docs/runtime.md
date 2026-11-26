@@ -87,7 +87,9 @@ unset keeps `http://<name>.localhost:8080`. The rules are in
   before contacting Docker; `atlas apps deploy` sends no request.
 - **Loopback only.** Serving applications on other interfaces is not
   supported in this release; `0.0.0.0`, LAN and public addresses are
-  refused.
+  refused. To reach apps from other machines, put your own TLS reverse
+  proxy in front, see
+  [Serving apps to other machines](#serving-apps-to-other-machines-first-release).
 - **No TLS, no DNS.** Atlas serves plain HTTP and never creates DNS
   records or edits hosts files. `*.localhost` resolves to loopback in
   most browsers and resolvers. For another base, point the names at the
@@ -157,6 +159,148 @@ approval):
 Use the same `ATLAS_PROXY_ADDR` for later `atlas init` and
 `atlas apps deploy` runs. To go back, repeat the procedure with the old
 address (or with the variable unset for `127.0.0.1:8080`).
+
+## Serving apps to other machines (first release)
+
+Atlas itself only listens on loopback: `atlas-proxy` publishes
+`127.0.0.1:8080` (`ATLAS_PROXY_ADDR` accepts only `127.0.0.1`, `[::1]`
+or `localhost`, `internal/appaddr`), every app publishes its
+`host_port` on `127.0.0.1` (hard-coded for deploy and redeploy in
+`internal/docker/manager.go`), and the controller listens on
+`127.0.0.1:9000` and refuses requests whose `Host` is not a loopback
+name (`cmd/controller/security.go`). There is no TLS. To serve apps to
+other machines in this release:
+
+```text
+client --HTTPS--> your reverse proxy on the host (:443, TLS)
+                  --HTTP, original Host--> 127.0.0.1:8080 (atlas-proxy)
+                  --> <app> on atlas-network
+```
+
+1. **Pick a base domain** you control, for example `apps.example.com`,
+   so each app is `https://<app>.apps.example.com`. Set
+   `ATLAS_BASE_DOMAIN=apps.example.com` in `/etc/atlas/controller.env`
+   and in the CLI's environment, restart the controller, and redeploy
+   existing apps (see [Changing the base domain](#changing-the-base-domain)).
+   Atlas routes only `<app>.<base domain>`; there are no per-app custom
+   domains. The `URL:` line the CLI prints stays the loopback address
+   (`http://<app>.apps.example.com:8080`), not the public URL.
+2. **DNS:** one `A`/`AAAA` record per app hostname
+   (`<app>.apps.example.com`), or one wildcard record
+   (`*.apps.example.com`), pointing at the host's public address. Atlas
+   never creates DNS records.
+3. **Run a TLS-terminating reverse proxy on the host** that listens on
+   80/443 and forwards to `127.0.0.1:8080` **with the client's original
+   `Host` header**. Atlas selects the app by `Host`; any other value
+   gets `404`. Never forward to `127.0.0.1:9000` (the API) or to an
+   app's `host_port` (that bypasses the routing).
+4. **Firewall:** allow only SSH and 80/443 inbound. Never open 9000,
+   8080 or any app `host_port`.
+
+**Caddy** (Caddy 2; obtains and renews certificates automatically,
+which needs ports 80 and 443 reachable and the DNS records in place):
+
+```caddyfile
+# /etc/caddy/Caddyfile: one site address per app hostname.
+demo.apps.example.com, api.apps.example.com {
+	reverse_proxy 127.0.0.1:8080
+}
+```
+
+Caddy's `reverse_proxy` passes the incoming `Host` header through
+unchanged and sets `X-Forwarded-For` from the client address. List
+every app hostname: a wildcard site address (`*.apps.example.com`)
+needs a wildcard certificate, which needs the ACME DNS challenge and a
+Caddy build with your DNS provider's module.
+
+**nginx** (certificates from your ACME client, for example certbot):
+
+```nginx
+# /etc/nginx/conf.d/atlas-front.conf
+server {
+    listen 80;
+    listen [::]:80;
+    server_name demo.apps.example.com api.apps.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name demo.apps.example.com api.apps.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/apps.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/apps.example.com/privkey.pem;
+
+    # atlas-proxy rejects larger bodies anyway (see Limitations).
+    client_max_body_size 1m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        # Overwrite, do not append: the client cannot inject entries.
+        proxy_set_header X-Forwarded-For $remote_addr;
+    }
+}
+```
+
+If you use certbot's HTTP challenge, keep its `/.well-known/acme-challenge/`
+location on port 80 (certbot's nginx plugin adds it).
+
+**Firewall example (ufw).** Allow SSH first, or you lock yourself out:
+
+```bash
+sudo ufw allow OpenSSH
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw enable
+sudo ufw status verbose
+```
+
+Docker's published ports are normally not filtered by ufw (Docker's
+own iptables rules run first). That does not open Atlas ports, because
+Atlas publishes nothing on a non-loopback address (see above), so
+there is nothing for Docker to expose past ufw. Containers you start
+yourself with `-p 8081:80` are a different matter: Docker publishes
+those on every interface, past ufw.
+
+**Limitations of the first release** (from the server block Atlas
+generates, `internal/docker/proxy.go`):
+
+- `X-Forwarded-Proto` is always `http`. Atlas sets it to `$scheme`, and
+  `atlas-proxy` only listens on plain HTTP, so it overwrites the value
+  from your front proxy. Apps that build absolute URLs or force HTTPS
+  redirects from it can emit `http://` links or redirect in a loop;
+  configure the public `https://` URL in the app instead.
+- `Host` reaches the app as `$host` (lowercase, without a port).
+  `X-Forwarded-For` is appended to (`$proxy_add_x_forwarded_for`), so
+  the address your front proxy put first stays first. `X-Real-IP` is
+  the address `atlas-proxy` saw, which is not the client.
+  `X-Forwarded-Host` is not set.
+- **No WebSocket** or other `Upgrade` connections: the template sets no
+  `proxy_http_version 1.1` and no `Upgrade`/`Connection` headers, so
+  Nginx talks HTTP/1.0 to the app and drops the upgrade. No HTTP/2 or
+  gRPC to the app either.
+- **Request bodies are limited to 1 MiB.** Neither the generated server
+  blocks nor `default.conf` set `client_max_body_size`, so the Nginx
+  default of `1m` applies and larger uploads get `413` from
+  `atlas-proxy`. The same goes for timeouts: no `proxy_read_timeout`
+  is set, so the Nginx default of 60 seconds without data from the app
+  closes long-polling or slow responses. (Checked against the Atlas
+  templates. That the image's own `/etc/nginx/nginx.conf` sets neither
+  is what the stock image does, but it was not checked for the pinned
+  digest.)
+- A stopped app returns `502`, an unknown hostname `404`, from
+  `atlas-proxy` through your front proxy.
+
+Not verified by Atlas tests: the Caddy and nginx examples above (they
+were not run in CI), the exact `X-Real-IP` value (typically the Docker
+bridge gateway), and Docker's behaviour toward ports published on
+`127.0.0.1` when other machines send packets for them (Docker Engine
+28.0 and newer block this, per its release notes). The
+`vm-validation` workflow checks that ports 8080, 9000 and an app port
+listen only on `127.0.0.1` and are refused on the VM's own
+non-loopback address.
 
 ## Application readiness
 
@@ -638,12 +782,16 @@ verifies Docker Engine 28.0.4).
 Create a dedicated system user and give it Docker access:
 
 ```bash
-sudo useradd --system --user-group --home-dir /var/lib/atlas --no-create-home \
-  --shell /usr/sbin/nologin atlas
+# Safe to re-run: skips the user if it exists (install.md, First run,
+# step 1) and never truncates an existing controller.env.
+getent passwd atlas >/dev/null ||
+  sudo useradd --system --user-group --home-dir /var/lib/atlas --no-create-home \
+    --shell /usr/sbin/nologin atlas
 sudo usermod -aG docker atlas
 sudo install -d -m 0750 -o atlas -g atlas /var/lib/atlas   # ATLAS_HOME
 sudo install -d -m 0750 /etc/atlas
-sudo install -m 0600 -o atlas -g atlas /dev/null /etc/atlas/controller.env
+sudo test -e /etc/atlas/controller.env ||
+  sudo install -m 0600 -o atlas -g atlas /dev/null /etc/atlas/controller.env
 ```
 
 > **Membership of the `docker` group is equivalent to root on the

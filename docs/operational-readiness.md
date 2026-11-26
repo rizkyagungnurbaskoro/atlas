@@ -50,8 +50,12 @@ day-to-day operation in [runtime.md](runtime.md).
    "One controller per host"). The lock is per host for the service and
    per user for ad-hoc runs; it cannot stop two hosts from sharing one
    Docker daemon, so do not do that.
-4. **Do not stop the controller during a redeploy.** If it happens,
-   follow the hint the controller logs at its next start. In states
+4. **Avoid stopping the controller during a redeploy.** With the
+   shutdown-safe redeploy (#23) a normal stop (SIGTERM, `systemctl
+   stop`) rolls an uncommitted redeploy back within the drain. A second
+   signal, SIGKILL, or a hung Docker daemon can still leave the app
+   mid-redeploy. Then follow the hint the controller logs at its next
+   start. In states
    D2–D6 (D7, changed outside Atlas, is refused and needs manual
    inspection), `atlas apps rollback <name> --yes` restores the previous
    container. Accepting the new version with

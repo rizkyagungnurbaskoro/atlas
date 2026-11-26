@@ -191,4 +191,6 @@ profile.
 
 ## License
 
-To be determined.
+To be determined by the owner. Until a licence is chosen, no rights are
+granted beyond viewing. The options under consideration are in
+[docs/proposals/license-and-distribution.md](docs/proposals/license-and-distribution.md).

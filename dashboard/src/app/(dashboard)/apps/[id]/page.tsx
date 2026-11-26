@@ -1,75 +1,114 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AppActions } from "@/components/dashboard/app-actions";
 import { AutoRefresh } from "@/components/dashboard/auto-refresh";
-import { ControllerErrorAlert } from "@/components/dashboard/controller-error";
-import { LogsPanel } from "@/components/dashboard/logs-panel";
-import { HealthBadge, StateBadge } from "@/components/dashboard/status";
+import { ErrorState } from "@/components/dashboard/error-state";
+import { KeyValueList } from "@/components/dashboard/key-value-list";
+import { LogViewer } from "@/components/dashboard/log-viewer";
+import { PageHeader } from "@/components/dashboard/page-header";
+import { StatusIndicator } from "@/components/dashboard/status-indicator";
+import { Alert } from "@/components/ui/alert";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { appName } from "@/lib/format";
+import { appName, baseAppName, isPreviousVersion, renderTime } from "@/lib/format";
 import { requireSession } from "@/lib/server/auth";
 import { validAppId } from "@/lib/server/bff";
-import { getApp } from "@/lib/server/data";
+import { getApp, listApps } from "@/lib/server/data";
 
 export const dynamic = "force-dynamic";
 
-export default async function AppDetailPage({ params }: { params: Promise<{ id: string }> }) {
+type Props = { params: Promise<{ id: string }> };
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { id } = await params;
+  return { title: validAppId(id) ? id : "Not found" };
+}
+
+export default async function AppDetailPage({ params }: Props) {
   await requireSession();
   const { id } = await params;
   if (!validAppId(id)) notFound();
-  const app = await getApp(id);
+  const previous = isPreviousVersion(id);
+  const base = baseAppName(id);
+  // A previous version needs to know whether its app exists (Start is
+  // refused while both versions exist).
+  const [app, list] = await Promise.all([getApp(id), previous ? listApps() : Promise.resolve(null)]);
+  const renderedAt = renderTime();
+  const baseExists = list?.ok ? list.data.some((a) => appName(a.name) === base) : previous;
 
   return (
     <>
-      <AutoRefresh />
-      <div className="text-sm text-muted-foreground">
-        <Link href="/apps" className="hover:underline">
-          Applications
-        </Link>{" "}
-        / {id}
-      </div>
-      {!app.ok ? (
-        <ControllerErrorAlert status={app.status} error={app.error} />
-      ) : (
-        <Card data-testid="app-detail">
-          <CardHeader>
-            <h1 className="text-xl font-semibold">{appName(app.data.name)}</h1>
-            <div className="flex gap-2">
-              <StateBadge state={app.data.state} />
-            </div>
-            <div className="pt-2">
-              <AppActions name={id} running={app.data.running} />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
-              <dt className="text-muted-foreground">Image</dt>
-              <dd className="font-mono text-xs">{app.data.image}</dd>
-              <dt className="text-muted-foreground">Container ID</dt>
-              <dd className="break-all font-mono text-xs">{app.data.id}</dd>
-              <dt className="text-muted-foreground">Running</dt>
-              <dd>{app.data.running ? "yes" : "no"}</dd>
-              <dt className="text-muted-foreground">Health check</dt>
-              <dd>
-                <HealthBadge health={app.data.health} />
-              </dd>
-              <dt className="text-muted-foreground">Restart count</dt>
-              <dd>{app.data.restart_count}</dd>
-              <dt className="text-muted-foreground">Last exit code</dt>
-              <dd>{app.data.exit_code}</dd>
-            </dl>
-          </CardContent>
-        </Card>
+      <PageHeader
+        breadcrumb={
+          <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
+            <ol className="flex flex-wrap gap-1">
+              <li>
+                <Link href="/apps" className="underline-offset-4 hover:underline">
+                  Applications
+                </Link>
+                <span aria-hidden> /</span>
+              </li>
+              <li aria-current="page" className="break-words">
+                {id}
+              </li>
+            </ol>
+          </nav>
+        }
+        title={id}
+        status={
+          app.ok ? (
+            <>
+              <StatusIndicator domain="state" value={app.data.state} exitCode={app.data.running ? undefined : app.data.exit_code} data-testid="app-state" />
+              {app.data.health && <StatusIndicator domain="health" value={app.data.health} />}
+              {previous && <StatusIndicator domain="previous" value="previous version" />}
+            </>
+          ) : undefined
+        }
+        actions={<AppActions name={id} state={app.ok ? app.data.state : null} running={app.ok && app.data.running} baseExists={baseExists} />}
+        updated={<AutoRefresh renderedAt={renderedAt} />}
+      />
+
+      {previous && (
+        <Alert variant="warning" data-testid="previous-banner">
+          <p className="font-medium">
+            Previous version of{" "}
+            <Link href={`/apps/${encodeURIComponent(base)}`} className="underline underline-offset-4">
+              {base}
+            </Link>
+            , kept by an incomplete redeploy.
+          </p>
+          <p className="mt-1 text-muted-foreground">Deleting it removes the version you could roll back to.</p>
+        </Alert>
       )}
-      {app.ok && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Logs</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <LogsPanel name={id} />
-          </CardContent>
-        </Card>
+
+      {!app.ok ? (
+        <ErrorState title={`Could not load ${id}`} cause={app.error} status={app.status} retry={app.status === 404 ? undefined : "refresh"} />
+      ) : (
+        <>
+          <Card data-testid="app-detail">
+            <CardHeader>
+              <CardTitle>Details</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <KeyValueList
+                items={[
+                  { label: "Image", value: app.data.image, mono: true, copy: app.data.image },
+                  { label: "Container ID", value: app.data.id, mono: true, copy: app.data.id },
+                  { label: "Restart count", value: String(app.data.restart_count) },
+                  ...(app.data.running ? [] : [{ label: "Last exit code", value: String(app.data.exit_code) }]),
+                ]}
+              />
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle>Logs</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <LogViewer name={id} />
+            </CardContent>
+          </Card>
+        </>
       )}
     </>
   );

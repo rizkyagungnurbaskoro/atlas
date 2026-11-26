@@ -5,7 +5,7 @@ import "./globals.css";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Atlas",
+  title: { default: "Atlas", template: "%s · Atlas" },
   description: "Atlas self-hosted PaaS dashboard",
   robots: { index: false, follow: false },
 };

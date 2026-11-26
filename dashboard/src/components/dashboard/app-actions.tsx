@@ -2,112 +2,202 @@
 
 import { Play, RotateCw, Square, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { Alert } from "@/components/ui/alert";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import type { LifecycleReadinessResponse, LifecycleResponse } from "@/lib/api/types";
-import { apiFetch } from "@/lib/client/api";
+import { apiFetch, SessionExpired } from "@/lib/client/api";
+import { baseAppName, isPreviousVersion } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { ConfirmAction } from "./confirm-action";
+import { StatusIndicator } from "./status-indicator";
 
-type Action = "start" | "stop" | "restart" | "delete";
+export type Action = "start" | "stop" | "restart" | "delete";
 
-// Actions that interrupt service or remove the container need the
-// app name typed in (ADR-0012, BFF API).
-const NEEDS_CONFIRM: Record<Action, boolean> = { start: false, restart: false, stop: true, delete: true };
+const VERB: Record<Action, string> = { start: "Start", stop: "Stop", restart: "Restart", delete: "Delete" };
+const PENDING: Record<Action, string> = { start: "Starting…", stop: "Stopping…", restart: "Restarting…", delete: "Deleting…" };
+const DONE: Record<Action, string> = { start: "Started", stop: "Stopped", restart: "Restarted", delete: "Deleted" };
 
-const labels: Record<Action, string> = { start: "Start", stop: "Stop", restart: "Restart", delete: "Delete" };
+type Outcome =
+  | { kind: "success"; action: Action; body: LifecycleResponse | LifecycleReadinessResponse }
+  | { kind: "error"; action: Action; status: number; message: string }
+  | { kind: "unknown"; action: Action };
 
-type Outcome = { ok: true; text: string; warn: string | null } | { ok: false; text: string };
-
-function describe(action: Action, body: LifecycleResponse | LifecycleReadinessResponse): Outcome {
-  const done = { start: "Started", stop: "Stopped", restart: "Restarted", delete: "Deleted" }[action];
-  const warns: string[] = [];
-  if (body.proxy_sync === "failed" || body.proxy_sync === "deferred") warns.push(`Proxy sync ${body.proxy_sync}; it will be retried automatically.`);
-  if (body.proxy_sync === "unavailable") warns.push("Proxy sync unavailable.");
-  if ("readiness" in body && body.readiness !== "ready") {
-    warns.push(`Readiness: ${body.readiness}${body.readiness_reason ? ` (${body.readiness_reason})` : ""}.`);
-  }
-  return { ok: true, text: done, warn: warns.length ? warns.join(" ") : null };
+/** Which actions the detail page offers (design-system.md; ux-audit.md item 3). */
+export function availableActions(running: boolean, name: string, baseExists: boolean): Action[] {
+  if (running) return ["restart", "stop"];
+  // A previous version cannot start while the current version exists:
+  // the Controller refuses two versions (409).
+  if (isPreviousVersion(name) && baseExists) return ["delete"];
+  return ["start", "delete"];
 }
 
-export function AppActions({ name, running }: { name: string; running: boolean }) {
+function consequence(action: Action, name: string): string {
+  if (action === "delete" && isPreviousVersion(name)) {
+    return `Delete the previous version of ${baseAppName(name)}. You can no longer roll back to it. Volumes are kept.`;
+  }
+  if (action === "delete") return `Delete ${name}. The container is removed; volumes are kept.`;
+  if (action === "stop") return `Stop ${name}. It stops serving traffic until you start it again.`;
+  return "It stops serving for a few seconds.";
+}
+
+/**
+ * Lifecycle actions for one app. Results name the app; a network error or
+ * 504 after sending is reported as outcome unknown, never as a failure,
+ * and the page is refreshed at once so the current state shows.
+ */
+export function AppActions({
+  name,
+  state,
+  running,
+  baseExists = false,
+}: {
+  name: string;
+  /** Current container state from inspect; null when inspect failed. */
+  state: string | null;
+  running: boolean;
+  baseExists?: boolean;
+}) {
   const router = useRouter();
   const [pending, setPending] = useState<Action | null>(null);
-  const [confirming, setConfirming] = useState<Action | null>(null);
-  const [typed, setTyped] = useState("");
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [refreshing, startRefresh] = useTransition();
+  const result = useRef<HTMLDivElement>(null);
+
+  // Focus stays on the trigger if it still exists; otherwise (the action
+  // changed which buttons show) it moves to the result.
+  useEffect(() => {
+    if (!outcome || pending || refreshing) return;
+    const active = document.activeElement;
+    if (!active || active === document.body) result.current?.focus();
+  }, [outcome, pending, refreshing]);
 
   async function run(action: Action) {
     setPending(action);
     setOutcome(null);
-    setConfirming(null);
-    setTyped("");
+    let next: Outcome;
     try {
       const path = action === "delete" ? `/api/apps/${encodeURIComponent(name)}` : `/api/apps/${encodeURIComponent(name)}/${action}`;
       const res = await apiFetch(path, { method: action === "delete" ? "DELETE" : "POST" });
-      const body = (await res.json().catch(() => ({ error: `Request failed (${res.status})` }))) as LifecycleResponse | { error: string };
-      if (!res.ok || "error" in body) {
-        setOutcome({ ok: false, text: "error" in body ? body.error : `Request failed (${res.status})` });
+      const body = (await res.json().catch(() => null)) as LifecycleResponse | { error?: string } | null;
+      if (res.ok && body && !("error" in body)) {
+        next = { kind: "success", action, body: body as LifecycleResponse };
+      } else if (res.status === 504 || body === null) {
+        // Sent, but no Controller answer: it may have acted.
+        next = { kind: "unknown", action };
       } else {
-        setOutcome(describe(action, body));
-        if (action === "delete") {
-          router.push("/apps");
-          router.refresh();
-          return;
-        }
+        next = { kind: "error", action, status: res.status, message: (body as { error?: string }).error ?? `Request failed (${res.status})` };
       }
-    } catch {
-      setOutcome({ ok: false, text: "The dashboard server is unreachable." });
-    } finally {
-      setPending(null);
-      router.refresh();
+    } catch (e) {
+      if (e instanceof SessionExpired) return; // apiFetch is navigating to sign-in
+      next = { kind: "unknown", action };
     }
+    setPending(null);
+    if (next.kind === "success" && action === "delete") {
+      router.push(`/apps?deleted=${encodeURIComponent(name)}`);
+      return;
+    }
+    setOutcome(next);
+    startRefresh(() => router.refresh());
   }
 
-  const available: Action[] = running ? ["restart", "stop"] : ["start", "delete"];
+  const actions = state === null ? [] : availableActions(running, name, baseExists);
+  const busy = pending !== null;
   const icons = { start: Play, stop: Square, restart: RotateCw, delete: Trash2 };
 
   return (
-    <div className="space-y-3" data-testid="app-actions">
-      <div className="flex flex-wrap gap-2">
-        {available.map((a) => {
-          const Icon = icons[a];
-          return (
-            <Button
-              key={a}
-              variant={a === "delete" || a === "stop" ? "outline" : "secondary"}
-              size="sm"
-              disabled={pending !== null}
-              onClick={() => (NEEDS_CONFIRM[a] ? (setConfirming(a), setTyped("")) : run(a))}
-            >
-              <Icon className="size-4" aria-hidden />
-              {pending === a ? `${labels[a]}…` : labels[a]}
-            </Button>
-          );
-        })}
-      </div>
-      {confirming && (
-        <div className="space-y-2 rounded-md border p-3" data-testid="confirm-panel">
-          <p className="text-sm">
-            {confirming === "delete" ? "Delete the container. Volumes are kept." : "Stop the application. It stops serving traffic."} Type <code className="font-mono">{name}</code> to confirm.
-          </p>
-          <div className="flex gap-2">
-            <Input aria-label="Confirm application name" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoFocus />
-            <Button variant="destructive" size="sm" disabled={typed !== name} onClick={() => run(confirming)}>
-              {labels[confirming]}
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => setConfirming(null)}>
-              Cancel
-            </Button>
-          </div>
+    <div className="flex min-w-0 flex-col gap-3 sm:items-end" data-testid="app-actions">
+      {actions.length > 0 && (
+        <div className="flex flex-wrap gap-2 sm:justify-end">
+          {actions.map((a) => {
+            const Icon = icons[a];
+            const icon = <Icon className="size-4" aria-hidden />;
+            if (a === "start") {
+              return (
+                <Button key={a} variant="secondary" size="sm" disabled={busy} onClick={() => void run(a)}>
+                  {icon}
+                  {pending === a ? PENDING[a] : VERB[a]}
+                </Button>
+              );
+            }
+            return (
+              <ConfirmAction
+                key={a}
+                level={a === "restart" ? "inline" : "typed"}
+                verb={VERB[a]}
+                target={name}
+                consequence={consequence(a, name)}
+                cancelLabel={a === "restart" ? "Keep running" : "Cancel"}
+                icon={icon}
+                disabled={busy}
+                pending={pending === a}
+                pendingLabel={PENDING[a]}
+                triggerVariant={a === "restart" ? "secondary" : "outline"}
+                onConfirm={() => void run(a)}
+              />
+            );
+          })}
         </div>
       )}
       {outcome && (
-        <Alert variant={outcome.ok ? (outcome.warn ? "warning" : "default") : "destructive"} data-testid="action-result">
-          <p className="font-medium">{outcome.text}</p>
-          {outcome.ok && outcome.warn && <p className="mt-1 text-muted-foreground">{outcome.warn}</p>}
-        </Alert>
+        <div
+          ref={result}
+          tabIndex={-1}
+          role={outcome.kind === "error" ? "alert" : "status"}
+          data-testid="action-result"
+          data-outcome={outcome.kind}
+          className={cn(
+            "w-full max-w-md space-y-1 rounded-lg border bg-card px-3 py-2 text-sm sm:text-right",
+            outcome.kind === "error" && "border-destructive/60",
+            outcome.kind === "unknown" && "border-warning/80",
+          )}
+        >
+          <OutcomeText outcome={outcome} name={name} state={state} refreshing={refreshing} />
+        </div>
       )}
     </div>
+  );
+}
+
+function OutcomeText({ outcome, name, state, refreshing }: { outcome: Outcome; name: string; state: string | null; refreshing: boolean }) {
+  if (outcome.kind === "unknown") {
+    return (
+      <>
+        <p className="flex flex-wrap items-center gap-2 sm:justify-end">
+          <StatusIndicator domain="outcome" value="unknown" />
+          <span>
+            The result of {VERB[outcome.action]} is unknown. Current state:{" "}
+            {refreshing ? "checking…" : state === null ? "unavailable (the application may have been removed)" : ""}
+          </span>
+          {!refreshing && state !== null && <StatusIndicator domain="state" value={state} />}
+        </p>
+        <p className="text-muted-foreground">Check the state before you retry; a retry asks for confirmation again.</p>
+      </>
+    );
+  }
+  if (outcome.kind === "error") {
+    const busy = outcome.status === 409 && outcome.message === "Application operation in progress";
+    return (
+      <>
+        <p className="font-medium text-destructive-foreground">
+          {VERB[outcome.action]} {name} failed: {outcome.message}
+        </p>
+        {busy && <p className="text-muted-foreground">Another operation is running for {name}. Wait for it to finish, then retry.</p>}
+      </>
+    );
+  }
+  const body = outcome.body;
+  const readiness = "readiness" in body ? (body as LifecycleReadinessResponse) : null;
+  return (
+    <>
+      <p className="font-medium">
+        {DONE[outcome.action]} {name}
+      </p>
+      {(body.proxy_sync !== "synced" || (readiness && readiness.readiness !== "ready")) && (
+        <p className="flex flex-wrap gap-2 sm:justify-end">
+          {readiness && <StatusIndicator domain="readiness" value={readiness.readiness} reason={readiness.readiness_reason || undefined} />}
+          {body.proxy_sync !== "synced" && <StatusIndicator domain="proxy-sync" value={body.proxy_sync} />}
+        </p>
+      )}
+    </>
   );
 }

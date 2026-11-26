@@ -76,11 +76,13 @@ export function buildSpec(f: DeployForm): BuildResult {
     else env[row.key] = row.value;
   });
 
-  const volumes = f.volumes
-    .filter((v) => v.name !== "" || v.container_path !== "")
-    .map((v) => ({ name: v.name.trim(), container_path: v.container_path.trim(), read_only: v.read_only }));
-  volumes.forEach((v, i) => {
+  // Error keys use the form row index, so blank rows are skipped, not removed first.
+  const volumes: NonNullable<DeploySpec["volumes"]> = [];
+  f.volumes.forEach((row, i) => {
+    if (row.name === "" && row.container_path === "") return;
+    const v = { name: row.name.trim(), container_path: row.container_path.trim(), read_only: row.read_only };
     if (v.name === "" || !v.container_path.startsWith("/")) errors[`volumes.${i}`] = "Name and an absolute container path are required";
+    volumes.push(v);
   });
 
   let readiness: DeploySpec["readiness"];

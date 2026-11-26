@@ -61,4 +61,19 @@ describe("buildSpec", () => {
       expect(r.errors["env.2"]).toMatch(/Duplicate/);
     }
   });
+
+  it("keys volume errors by form row, skipping blank rows", () => {
+    const r = buildSpec({
+      ...valid,
+      volumes: [
+        { name: "", container_path: "", read_only: false },
+        { name: "data", container_path: "relative", read_only: false },
+      ],
+    });
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.errors["volumes.1"]).toBeDefined();
+      expect(r.errors["volumes.0"]).toBeUndefined();
+    }
+  });
 });

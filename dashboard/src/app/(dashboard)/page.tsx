@@ -1,54 +1,60 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { AutoRefresh } from "@/components/dashboard/auto-refresh";
-import { ControllerErrorAlert } from "@/components/dashboard/controller-error";
+import { ErrorState } from "@/components/dashboard/error-state";
+import { PageHeader } from "@/components/dashboard/page-header";
 import { ProxyCard } from "@/components/dashboard/proxy-card";
-import { Badge } from "@/components/ui/badge";
+import { StatusIndicator } from "@/components/dashboard/status-indicator";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { appName, isPreviousVersion } from "@/lib/format";
+import { appName, baseAppName, isPreviousVersion, renderTime } from "@/lib/format";
 import { requireSession } from "@/lib/server/auth";
 import { getHealth, getProxyStatus, listApps } from "@/lib/server/data";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Overview" };
+
+function Count({ value, testId }: { value: number | null; testId: string }) {
+  return (
+    <p className="text-3xl font-semibold tabular-nums" data-testid={testId}>
+      {value === null ? <><span aria-hidden>—</span><span className="sr-only">unavailable</span></> : value}
+    </p>
+  );
+}
 
 export default async function OverviewPage() {
   await requireSession();
   const [health, proxy, apps] = await Promise.all([getHealth(), getProxyStatus(), listApps()]);
+  const renderedAt = renderTime();
 
-  const counts = apps.ok
-    ? {
-        total: apps.data.filter((a) => !isPreviousVersion(appName(a.name))).length,
-        running: apps.data.filter((a) => a.state === "running" && !isPreviousVersion(appName(a.name))).length,
-        previous: apps.data.filter((a) => isPreviousVersion(appName(a.name))).length,
-      }
-    : null;
+  const names = apps.ok ? apps.data.map((a) => appName(a.name)) : [];
+  const current = apps.ok ? apps.data.filter((a) => !isPreviousVersion(appName(a.name))) : [];
+  const previous = names.filter(isPreviousVersion).map(baseAppName).sort();
+  const counts = apps.ok ? { total: current.length, running: current.filter((a) => a.state === "running").length } : null;
 
   return (
     <>
-      <AutoRefresh />
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold">Overview</h1>
-        <Badge variant={health.ok ? "success" : "destructive"} data-testid="controller-status">
-          controller {health.ok ? "online" : "offline"}
-        </Badge>
-      </div>
+      <PageHeader
+        title="Overview"
+        status={<StatusIndicator domain="controller" value={health.ok ? "online" : "unreachable"} data-testid="controller-status" />}
+        updated={<AutoRefresh renderedAt={renderedAt} />}
+      />
 
-      {!health.ok && <ControllerErrorAlert status={health.status} error={health.error} />}
+      {/* One error for the Controller; the cards then show "—". */}
+      {!health.ok ? (
+        <ErrorState title="The controller is unreachable" cause={health.error} status={health.status} retry="refresh" />
+      ) : (
+        !apps.ok && <ErrorState title="Could not list applications" cause={apps.error} status={apps.status} retry="refresh" />
+      )}
 
       <div className="grid gap-4 md:grid-cols-3">
         <Card>
           <CardHeader>
             <CardTitle>Applications</CardTitle>
           </CardHeader>
-          <CardContent>
-            {counts ? (
-              <p className="text-3xl font-semibold" data-testid="app-count">
-                {counts.total}
-              </p>
-            ) : (
-              <p className="text-sm text-destructive">unavailable</p>
-            )}
-            <Link href="/apps" className="text-sm text-muted-foreground underline-offset-4 hover:underline">
-              View all
+          <CardContent className="space-y-1">
+            <Count value={counts?.total ?? null} testId="app-count" />
+            <Link href="/apps" className="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground">
+              View all applications
             </Link>
           </CardContent>
         </Card>
@@ -56,14 +62,24 @@ export default async function OverviewPage() {
           <CardHeader>
             <CardTitle>Running</CardTitle>
           </CardHeader>
-          <CardContent>
-            <p className="text-3xl font-semibold" data-testid="running-count">
-              {counts ? counts.running : "—"}
-            </p>
-            {counts && counts.previous > 0 && (
-              <p className="mt-1 text-sm text-warning" data-testid="previous-warning">
-                {counts.previous} incomplete redeploy{counts.previous === 1 ? "" : "s"} (previous version kept)
-              </p>
+          <CardContent className="space-y-2">
+            <Count value={counts?.running ?? null} testId="running-count" />
+            {previous.length > 0 && (
+              <div className="space-y-1 text-sm" data-testid="previous-warning">
+                <StatusIndicator domain="previous" value={`${previous.length} incomplete redeploy${previous.length === 1 ? "" : "s"}`} />
+                <p className="text-muted-foreground">
+                  Previous version kept for{" "}
+                  {previous.map((n, i) => (
+                    <span key={n}>
+                      {i > 0 && ", "}
+                      <Link href={`/apps/${encodeURIComponent(n)}`} className="text-foreground underline underline-offset-4">
+                        {n}
+                      </Link>
+                    </span>
+                  ))}
+                  .
+                </p>
+              </div>
             )}
           </CardContent>
         </Card>
@@ -75,7 +91,13 @@ export default async function OverviewPage() {
               <CardTitle>Proxy routing</CardTitle>
             </CardHeader>
             <CardContent>
-              <p className="text-sm text-destructive">{proxy.error}</p>
+              {health.ok ? (
+                <p className="text-sm text-destructive-foreground">{proxy.error}</p>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  <><span aria-hidden>—</span><span className="sr-only">unavailable</span></>
+                </p>
+              )}
             </CardContent>
           </Card>
         )}

@@ -3,30 +3,66 @@ export function appName(dockerName: string): string {
   return dockerName.startsWith("/") ? dockerName.slice(1) : dockerName;
 }
 
+const PREVIOUS_SUFFIX = "_previous";
+
 export function isPreviousVersion(name: string): boolean {
-  return name.endsWith("_previous");
+  return name.endsWith(PREVIOUS_SUFFIX);
 }
 
-export type Tone = "success" | "warning" | "destructive" | "default";
-
-export function stateTone(state: string): Tone {
-  switch (state) {
-    case "running":
-      return "success";
-    case "restarting":
-    case "paused":
-    case "created":
-      return "warning";
-    case "exited":
-    case "dead":
-      return "destructive";
-    default:
-      return "default";
-  }
+/** "hello_previous" -> "hello"; other names unchanged. */
+export function baseAppName(name: string): string {
+  return isPreviousVersion(name) ? name.slice(0, -PREVIOUS_SUFFIX.length) : name;
 }
 
 export function formatTime(value: string | null | undefined): string {
   if (!value) return "never";
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? "unknown" : d.toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
+}
+
+/**
+ * When a server component rendered its data, for "Updated Xs ago". Every
+ * dashboard page is rendered per request (force-dynamic).
+ */
+export function renderTime(): number {
+  return Date.now();
+}
+
+/** Local wall-clock time, 24h, for "last updated" texts. */
+export function clockTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString("en-GB", { hour12: false });
+}
+
+/** "4s ago", "3 min ago". */
+export function ago(ms: number, now: number): string {
+  const s = Math.max(0, Math.round((now - ms) / 1000));
+  if (s < 5) return "just now";
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min ago`;
+  return `at ${clockTime(ms)}`;
+}
+
+export interface AppGroup<T> {
+  name: string;
+  app: T | null;
+  previous: T | null;
+}
+
+/**
+ * Groups an app list so a "<name>_previous" container sits directly
+ * under "<name>" (sorted by base name, then by full name, so "hello-api"
+ * never lands between "hello" and "hello_previous").
+ */
+export function groupApps<T extends { name: string }>(apps: T[]): AppGroup<T>[] {
+  const groups = new Map<string, AppGroup<T>>();
+  for (const a of apps) {
+    const name = appName(a.name);
+    const base = baseAppName(name);
+    const g = groups.get(base) ?? { name: base, app: null, previous: null };
+    if (isPreviousVersion(name)) g.previous = a;
+    else g.app = a;
+    groups.set(base, g);
+  }
+  return [...groups.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }

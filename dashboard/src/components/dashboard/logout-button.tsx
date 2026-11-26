@@ -5,12 +5,14 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/client/api";
 
+/** Below sm only the icon shows; the accessible name stays "Sign out". */
 export function LogoutButton() {
   const [pending, setPending] = useState(false);
   return (
     <Button
       variant="ghost"
       size="sm"
+      className="max-sm:size-11 max-sm:px-0"
       disabled={pending}
       onClick={async () => {
         setPending(true);
@@ -24,7 +26,7 @@ export function LogoutButton() {
       }}
     >
       <LogOut className="size-4" aria-hidden />
-      Sign out
+      <span className="max-sm:sr-only">{pending ? "Signing out…" : "Sign out"}</span>
     </Button>
   );
 }

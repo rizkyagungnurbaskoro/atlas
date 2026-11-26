@@ -1,8 +1,13 @@
 @import "tailwindcss";
 
-@custom-variant dark (&:where(.dark, .dark *));
-
+/*
+ * Design tokens (docs/design/design-system.md, Tokens). Status roles have
+ * a fill (backgrounds, borders, dots) and a foreground (text and icons,
+ * at least 4.5:1 on background, card and the role's 12% tint). Use only
+ * the *-foreground token for text. The theme follows the OS color scheme.
+ */
 :root {
+  color-scheme: light dark;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
@@ -10,15 +15,20 @@
   --muted: oklch(0.97 0 0);
   --muted-foreground: oklch(0.48 0 0);
   --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
+  --input: oklch(0.62 0 0);
   --primary: oklch(0.205 0 0);
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --success: oklch(0.6 0.15 150);
-  --warning: oklch(0.75 0.16 75);
-  --ring: oklch(0.708 0 0);
+  --success: oklch(0.62 0.15 150);
+  --success-foreground: oklch(0.45 0.12 150);
+  --warning: oklch(0.78 0.15 75);
+  --warning-foreground: oklch(0.48 0.11 65);
+  --destructive: oklch(0.58 0.22 27);
+  --destructive-foreground: oklch(0.48 0.19 27);
+  --info: oklch(0.6 0.14 250);
+  --info-foreground: oklch(0.47 0.13 250);
+  --ring: oklch(0.45 0 0);
   --radius: 0.5rem;
 }
 
@@ -31,15 +41,21 @@
     --muted: oklch(0.269 0 0);
     --muted-foreground: oklch(0.708 0 0);
     --border: oklch(1 0 0 / 12%);
-    --input: oklch(1 0 0 / 15%);
+    --input: oklch(1 0 0 / 35%);
     --primary: oklch(0.922 0 0);
     --primary-foreground: oklch(0.205 0 0);
     --secondary: oklch(0.269 0 0);
     --secondary-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --success: oklch(0.7 0.15 150);
-    --warning: oklch(0.8 0.15 80);
-    --ring: oklch(0.556 0 0);
+    --success: oklch(0.55 0.13 150);
+    --success-foreground: oklch(0.8 0.14 150);
+    --warning: oklch(0.62 0.13 75);
+    --warning-foreground: oklch(0.84 0.13 80);
+    /* 0.56 (not 0.60) keeps white button text at 4.5:1. */
+    --destructive: oklch(0.56 0.19 22);
+    --destructive-foreground: oklch(0.76 0.15 22);
+    --info: oklch(0.58 0.13 250);
+    --info-foreground: oklch(0.8 0.1 250);
+    --ring: oklch(0.75 0 0);
   }
 }
 
@@ -56,9 +72,14 @@
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
-  --color-destructive: var(--destructive);
   --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
   --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
   --color-ring: var(--ring);
   --radius-sm: calc(var(--radius) - 2px);
   --radius-md: var(--radius);
@@ -66,6 +87,24 @@
 }
 
 @layer base {
-  * { @apply border-border; }
-  body { @apply bg-background text-foreground antialiased; }
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+  /* One visible focus indicator for elements without their own ring. */
+  a:focus-visible,
+  summary:focus-visible,
+  pre:focus-visible,
+  input[type="checkbox"]:focus-visible,
+  [tabindex="-1"]:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+  }
+  /* Focus moved programmatically to a container is not a keyboard target. */
+  main[tabindex="-1"]:focus {
+    outline: none;
+  }
 }

@@ -90,9 +90,15 @@ jobs:
           done
 
           testenv_pkg="github.com/rizkyagungnurbaskoro/atlas/internal/testenv"
-          prod_pkgs="$(go list ./... | grep -vxF "$testenv_pkg")"
+          # Each go list runs on its own (not as the left side of a pipe),
+          # so a go list failure fails this step under bash -e instead of
+          # yielding an empty, passing result.
+          all_pkgs="$(go list ./...)"
+          prod_pkgs="$(printf '%s\n' "$all_pkgs" | grep -vxF "$testenv_pkg")"
+          [ -n "$prod_pkgs" ] || { echo "Gating audit: no production packages listed"; exit 1; }
           # shellcheck disable=SC2086 # word splitting of package list is intended
-          testenv_users="$(go list -f '{{.ImportPath}}{{range .Deps}} {{.}}{{end}}' $prod_pkgs \
+          pkg_deps="$(go list -f '{{.ImportPath}}{{range .Deps}} {{.}}{{end}}' $prod_pkgs)"
+          testenv_users="$(printf '%s\n' "$pkg_deps" \
             | awk -v p="$testenv_pkg" '{ for (i = 2; i <= NF; i++) if ($i == p) print $1 }')"
 
           docker_exec=""
@@ -100,7 +106,9 @@ jobs:
               ! -path 'internal/docker/context_test.go'); do
             # Join lines so multi-line exec.Command(...) calls are seen;
             # allow one level of nested parens, e.g. context.Background().
-            if tr '\n' ' ' < "$f" | grep -qE 'exec\.Command(Context)?\(([^()]|\([^()]*\))*"docker"'; then
+            # Process substitution: only grep's status decides, so a tr
+            # failure cannot hide a match.
+            if grep -qE 'exec\.Command(Context)?\(([^()]|\([^()]*\))*"docker"' < <(tr '\n' ' ' < "$f"); then
               docker_exec="$docker_exec $f"
             fi
           done

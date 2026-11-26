@@ -188,6 +188,74 @@ test("manual rollback with nothing to roll back answers 404", async () => {
   await expectRunning();
 });
 
+// UI-driven: browser -> dashboard -> controller -> disposable Docker.
+async function redeployThroughUI(readinessPath: string, timeoutSeconds: number) {
+  await page.goto(`/apps/${REAL.app}/redeploy`);
+  await expect(page.getByTestId("redeploy-form")).toBeVisible();
+  await expect(page.getByLabel("Image")).toHaveValue(REAL.image);
+  await page.getByLabel("Host port").fill(REAL.hostPort);
+  await page.getByLabel("Container port").fill("80");
+  await page.getByLabel("Memory (MiB)").fill("256");
+  await page.getByLabel("CPUs").fill("0.5");
+  await page.getByLabel("HTTP path").fill(readinessPath);
+  await page.getByLabel("Timeout (s)").fill(String(timeoutSeconds));
+  await page.getByRole("button", { name: `Redeploy ${REAL.app}`, exact: true }).click();
+}
+
+async function expectNoPrevious() {
+  await page.goto("/apps");
+  await expect(page.getByTestId("apps-table").getByRole("link", { name: `${REAL.app}_previous`, exact: true })).toHaveCount(0);
+}
+
+test("UI redeploy succeeds and shows readiness and proxy", async ({ request }) => {
+  test.setTimeout(300_000);
+  await redeployThroughUI("/", 30);
+  const outcome = page.getByTestId("redeploy-outcome");
+  await expect(outcome).toHaveAttribute("data-outcome", "success", { timeout: 180_000 });
+  await expect(page.getByTestId("outcome-readiness")).toHaveAttribute("data-status", "success");
+  await expect(page.getByTestId("stream-events").locator('[data-stage="redeploy"]')).toHaveAttribute("data-state", "done");
+  await expectRunning();
+  await expectProxy(request, 200);
+  await expectNoPrevious();
+});
+
+test("UI redeploy failing readiness is rolled back and the UI says restored", async ({ request }) => {
+  test.setTimeout(300_000);
+  await redeployThroughUI("/atlas-e2e-missing", 5);
+  const outcome = page.getByTestId("redeploy-outcome");
+  await expect(outcome).toHaveAttribute("data-outcome", "restored", { timeout: 180_000 });
+  await expect(outcome).toContainText("previous version was restored");
+  await expect(page.getByTestId("stream-events").locator('[data-stage="rollback"]')).toHaveAttribute("data-state", "done");
+  await expectRunning();
+  await expectProxy(request, 200);
+  await expectNoPrevious();
+});
+
+test("UI cancel during the readiness wait rolls the redeploy back", async ({ request }) => {
+  test.setTimeout(300_000);
+  // A failing path with a long timeout keeps the redeploy in its
+  // readiness gate long enough to cancel it.
+  await redeployThroughUI("/atlas-e2e-missing", 60);
+  await expect(page.getByTestId("stream-events")).toContainText("Waiting for application readiness", { timeout: 120_000 });
+  await page.getByRole("button", { name: "Cancel redeploy" }).click();
+  const dialog = page.getByRole("dialog", { name: `Cancel the redeploy of ${REAL.app}?` });
+  await dialog.getByLabel(`Type ${REAL.app} to confirm`).fill(REAL.app);
+  await dialog.getByRole("button", { name: `Cancel the redeploy of ${REAL.app}` }).click();
+  await expect(page.getByTestId("redeploy-outcome")).toContainText("You canceled the redeploy.");
+  // The controller rolls back on disconnect (ADR-0009); wait for it.
+  await expect
+    .poll(
+      async () => {
+        await page.goto("/apps");
+        return page.getByTestId("apps-table").getByRole("link", { name: `${REAL.app}_previous`, exact: true }).count();
+      },
+      { timeout: 90_000, intervals: [2_000] },
+    )
+    .toBe(0);
+  await expectRunning();
+  await expectProxy(request, 200);
+});
+
 test("stop and delete through the UI with typed confirmation", async ({ request }) => {
   await page.goto(`/apps/${REAL.app}`);
   const actions = page.getByTestId("app-actions");

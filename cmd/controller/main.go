@@ -834,6 +834,22 @@ func run() error {
 	}
 	logControllerConfig(cfg)
 
+	// Refuse to start if another controller holds the lock, before any
+	// Docker contact. Deferred first so the lock is released last, after
+	// every other cleanup.
+	target, err := instanceLockPath(os.LookupEnv, os.Lstat, os.Geteuid(), os.TempDir())
+	if err != nil {
+		return err
+	}
+	lock, err := acquireInstanceLock(target)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	if lock.f != nil {
+		log.Printf("controller lock: holding %s", lock.path)
+	}
+
 	manager, err := atlasdocker.NewManagerWithConfig(atlasdocker.Config{BaseDomain: cfg.baseDomain})
 	if err != nil {
 		return fmt.Errorf("create Docker manager: %w", err)

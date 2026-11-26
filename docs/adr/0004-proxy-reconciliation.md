@@ -149,7 +149,9 @@ discovery.
   to a deploy that is still in progress. This is follow-up work.
 - Routes are still keyed on the container name, not on `atlas.app`.
 - Only one controller process is supported. The lock is per-process, and
-  the temporary file paths inside the proxy are fixed.
+  the temporary file paths inside the proxy are fixed. (Amended by
+  [ADR-0011](0011-single-controller-lock.md): a second controller on the
+  same host is now refused at startup.)
 
 ## Consequences
 

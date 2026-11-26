@@ -23,8 +23,8 @@
 #
 # The daemon must start without atlas-proxy, atlas-network or any
 # atlas.managed/atlas.proxy resource (scripts/integration-test.sh
-# removes what it created before it exits), and 127.0.0.1:8080 and
-# 127.0.0.1:9000 must be free. On exit everything this script created
+# removes what it created before it exits), and 127.0.0.1:8080,
+# 127.0.0.1:9000 and 127.0.0.1:9001 must be free. On exit everything this script created
 # (recorded by ID, absent from the pre-run snapshot, labels re-checked)
 # is removed, after the daemon ID and marker are re-verified.
 #
@@ -49,6 +49,7 @@ readonly PROXY_HOST='127.0.0.1'
 readonly PROXY_PORT='8080'      # appaddr.DefaultProxyAddr
 readonly CONTROLLER_PORT='9000' # controladdr.DefaultAddr
 readonly CONTROLLER_URL="http://127.0.0.1:$CONTROLLER_PORT"
+readonly SECOND_CONTROLLER_PORT='9001' # must stay unused: the second controller is refused
 readonly DOCKER_TIMEOUT=60
 readonly KILL_GRACE=10 # with_timeout: seconds between SIGTERM and SIGKILL
 readonly SHUTDOWN_WAIT=90 # cmd/controller/shutdown.go worst case is about 85s
@@ -366,7 +367,7 @@ if [ -s "$pf.txt" ]; then
 fi
 
 port_in_use() { with_timeout 3 bash -c "exec 3<>/dev/tcp/127.0.0.1/$1" >/dev/null 2>&1; }
-for p in "$PROXY_PORT" "$CONTROLLER_PORT"; do
+for p in "$PROXY_PORT" "$CONTROLLER_PORT" "$SECOND_CONTROLLER_PORT"; do
 	if port_in_use "$p"; then
 		die 2 "127.0.0.1:$p is already accepting connections; free it first (ss -ltnp / lsof -nP -iTCP:$p -sTCP:LISTEN)"
 	fi
@@ -652,6 +653,27 @@ CURRENT_STEP='controller start'
 step "start atlas-controller"
 start_controller
 ctrl_log_has 'API authentication enabled' || fail "controller did not report API authentication enabled"
+ctrl_log_has 'controller lock: holding ' || fail "controller did not report holding the controller lock"
+
+# A second controller (same environment, other port) must be refused by
+# the controller lock before it contacts Docker or listens
+# (docs/adr/0011-single-controller-lock.md).
+CURRENT_STEP='second controller refused'
+step "second atlas-controller is refused"
+rc=0
+with_timeout 10 env ATLAS_CONTROLLER_ADDR="127.0.0.1:$SECOND_CONTROLLER_PORT" "$BIN/atlas-controller" >"$STATE/second-controller.out" 2>&1 || rc=$?
+sed 's/^/    | /' "$STATE/second-controller.out"
+[ "$rc" -eq 1 ] || fail "second atlas-controller exited $rc, want 1 (refused by the controller lock)"
+grep -Fq 'another Atlas controller is running' "$STATE/second-controller.out" ||
+	fail "second atlas-controller output lacks 'another Atlas controller is running'"
+if grep -Fq 'listening on' "$STATE/second-controller.out"; then
+	fail "second atlas-controller reported listening"
+fi
+if port_in_use "$SECOND_CONTROLLER_PORT"; then
+	fail "127.0.0.1:$SECOND_CONTROLLER_PORT is accepting connections after the refused second controller"
+fi
+kill -0 "$CTRL_PID" 2>/dev/null || fail "first atlas-controller exited after the second was refused"
+run_cli list-after-second 30 apps list || fail "first atlas-controller stopped answering after the second was refused"
 
 # ---- 4. Deploy ----------------------------------------------------------------
 CURRENT_STEP='deploy'

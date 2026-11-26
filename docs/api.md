@@ -291,8 +291,16 @@ Errors before the stream starts change nothing and are plain JSON:
 | `409` | `A container named <name>_previous exists that Atlas does not manage; resolve it manually` (with the real app name) |
 | `409` | `Previous version stores data in an anonymous volume; add a named volume for that path before redeploying` |
 | `500` | `Internal Server Error` |
+| `503` | `Controller is shutting down; retry after it restarts` (the Controller has started a graceful shutdown; nothing was attempted) |
 
-Then the status is `200` and the outcome is in the stream. A controller
+Then the status is `200` and the outcome is in the stream. A Controller
+shutdown cancels a redeploy that has not committed as soon as the
+shutdown starts: before the current version was touched it ends with
+`Redeploy canceled: the controller is shutting down; nothing changed`;
+later it rolls back (`Controller is shutting down; rolling back`) and
+ends with `rollback: restored` or `failed`
+([ADR-0005](adr/0005-graceful-shutdown.md)). A commit already under way
+completes. A controller
 that predates redeploy answers this path with the plain-text `404`.
 
 ### POST /apps/{id}/rollback
@@ -379,7 +387,9 @@ event is one JSON object on its own line, flushed as it happens.
 A stream ends with exactly one `error` or `success` event. If it ends
 without one (connection lost, Controller forced to close during
 shutdown), the outcome is unknown: check `GET /apps`. Closing the
-connection cancels the operation; a canceled redeploy rolls back.
+connection cancels the operation; a canceled redeploy rolls back. A
+Controller shutdown cancels a redeploy that has not committed in the
+same way, at the start of the shutdown.
 
 ### Deploy stream
 
@@ -429,7 +439,7 @@ above. In addition:
 | Stage | Events |
 |---|---|
 | `redeploy` | `Redeploying application: <name>` (first event), `Keeping current version as <name>_previous`, `Stopping current version: <name>` (only if it was running), then after success `Previous version removed` or `Warning: previous version kept; remove it with: atlas apps delete <name>_previous --yes` |
-| `rollback` | `New version did not pass the readiness check; rolling back`, `Removing new version: <name>`, `Starting previous version: <name>`, `Restoring container name: <name>`, `Previous version restored: <name>` |
+| `rollback` | `New version did not pass the readiness check; rolling back` (or `Controller is shutting down; rolling back` when a shutdown canceled the readiness gate), `Removing new version: <name>`, `Starting previous version: <name>`, `Restoring container name: <name>`, `Previous version restored: <name>` |
 | `readiness` | After a rollback, `Previous version: <readiness message>` |
 
 Final events:
@@ -437,7 +447,7 @@ Final events:
 | Event | `rollback` | Meaning | CLI exit code |
 |---|---|---|---|
 | `success`, stage `redeploy`, `Application redeployed successfully` | (absent) | The new version is ready and running; includes `container_id`, `previous_container_id`, `readiness` | `0` |
-| `error`, stage `redeploy` | (absent) | Failed before the current version was taken out of service; nothing changed. Messages: `Docker image not found in registry`, `Failed to pull Docker image`, the `409` messages above, `Application state conflict`, `Redeploy timed out`, `Redeploy canceled`, `Redeploy failed` | `1` |
+| `error`, stage `redeploy` | (absent) | Failed before the current version was taken out of service; nothing changed. Messages: `Docker image not found in registry`, `Failed to pull Docker image`, the `409` messages above, `Application state conflict`, `Redeploy timed out`, `Redeploy canceled`, `Redeploy canceled: the controller is shutting down; nothing changed`, `Redeploy failed` | `1` |
 | `error`, stage `rollback`, `Redeploy failed; the previous version was restored` | `restored` | The previous container is `<name>` again, in the state it was in before the redeploy (running, or stopped if it was stopped); includes its `container_id` and `readiness`. Volume data is not rolled back | `1` |
 | `error`, stage `rollback`, `Redeploy failed and the previous version was not restored; run: atlas apps rollback <name> --yes` | `failed` | Manual action needed ([incomplete redeploys](runtime.md#redeploying-and-rolling-back)) | `2` |
 

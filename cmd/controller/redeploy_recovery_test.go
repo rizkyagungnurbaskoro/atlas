@@ -103,7 +103,8 @@ func drainEvents(t *testing.T, r *bufio.Reader) []atlasdocker.DeployEvent {
 
 // TestRunServerShutdownDuringRedeployGateRollsBack sends SIGTERM (the
 // runServer context) while the candidate is in the readiness gate. The
-// drain times out, the forced close cancels the request, and the handler
+// drain start (or, at the latest, the forced close after its short drain)
+// cancels the request, and the handler
 // rolls back on a context that is not canceled, never commits, and
 // still reconciles the proxy before runServer returns. The client never
 // sees a success event.

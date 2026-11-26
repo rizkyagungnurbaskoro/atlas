@@ -323,7 +323,7 @@ assert_loopback_only() {
 		code=$(curl -q --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 3 "http://$guest_ip:$p/" 2>/dev/null || true)
 		[ "$code" = 000 ] || fail "$id" "http://$guest_ip:$p/ answered HTTP $code; it must be unreachable"
 	done
-	pass "$id" "ports $* listen on 127.0.0.1 only and are refused on $guest_ip"
+	pass "$id" "ports $* listen on 127.0.0.1 only; probed from inside the guest, the guest's own non-loopback address $guest_ip refuses them (no probe from another machine)"
 }
 
 apt_get() {
@@ -546,7 +546,7 @@ phase_pre_reboot() {
 
 # ==== post-reboot ====================================================================
 phase_post_reboot() {
-	local i=0 boots docker_ts ctrl_ts id1 marker id2 state code ok nrestarts proxy_id
+	local i=0 boots docker_ts ctrl_ts id1 marker id2 state code ok nrestarts proxy_id order first_attempt
 
 	step "the guest rebooted"
 	[ "$(cat /proc/sys/kernel/random/boot_id)" != "$(state_get BOOT_ID)" ] || fail reboot-guest "boot_id unchanged: the guest did not reboot"
@@ -575,11 +575,38 @@ phase_post_reboot() {
 	case "$docker_ts$ctrl_ts" in *[!0-9]* | '') fail controller-after-reboot "cannot read the unit timestamps" ;; esac
 	[ "$docker_ts" -gt 0 ] && [ "$ctrl_ts" -ge "$docker_ts" ] ||
 		fail controller-after-reboot "$UNIT started (${ctrl_ts}us) before docker.service was active (${docker_ts}us)"
+	# The unit properties above describe the latest activation and can
+	# pass trivially after a restart. The journal of this boot (ordered by
+	# time) shows the FIRST start attempt: systemd's first
+	# "Start(ing|ed) atlas-controller.service" line must come after its
+	# first "Started docker.service" line.
+	root journalctl -b -o short-monotonic --no-pager -u docker.service -u "$UNIT" >"$OUT/journal-boot2-order.log" 2>/dev/null || true
+	order=$(awk '
+		d == "" && /systemd\[1\]: Started docker\.service/ { d = NR; dt = $0 }
+		c == "" && /systemd\[1\]: Start(ing|ed) atlas-controller\.service/ { c = NR; ct = $0 }
+		END {
+			if (d == "" || c == "") { print "missing docker=" (d != "") " controller=" (c != ""); exit }
+			sub(/\].*/, "", dt); sub(/^\[ */, "", dt); sub(/\].*/, "", ct); sub(/^\[ */, "", ct)
+			# Compare the monotonic timestamps, not only the line order.
+			print ((c > d && ct + 0 >= dt + 0) ? "after" : "before") " docker_started=" dt "s first_controller_start=" ct "s"
+		}' "$OUT/journal-boot2-order.log")
+	log "journal order (this boot): $order"
+	case $order in
+	after*) ;;
+	missing*) fail controller-after-reboot "cannot find both systemd start lines in this boot's journal ($order)" ;;
+	*) fail controller-after-reboot "the first $UNIT start of this boot came before docker.service started ($order)" ;;
+	esac
 	wait_controller "$(t 60)" controller-after-reboot
 	root journalctl -b -u "$UNIT" -o cat --no-pager >"$OUT/journal-boot2.log" 2>/dev/null || true
 	grep -Fq 'API authentication enabled' "$OUT/journal-boot2.log" || fail controller-after-reboot "this boot's journal lacks 'API authentication enabled'"
-	pass controller-after-reboot "$UNIT active, started $(((ctrl_ts - docker_ts) / 1000))ms after docker.service became active, NRestarts=$nrestarts"
-	info controller-boot-restarts "NRestarts=$nrestarts after boot (0 means no failed start while Docker came up)"
+	pass controller-after-reboot "$UNIT active; first start of this boot after docker.service started (journal: ${order#after }); NRestarts=$nrestarts"
+	if [ "$nrestarts" = 0 ]; then
+		info controller-boot-restarts "NRestarts=0: the first start after boot succeeded"
+	else
+		# Record honestly what the failed first attempt logged.
+		first_attempt=$(awk '{ print } /Main process exited|Failed with result/ { exit }' "$OUT/journal-boot2.log" | tail -n 8 | tr '\n' ' ')
+		info controller-boot-restarts "NRestarts=$nrestarts: the controller was restarted after boot; first attempt logged: $first_attempt"
+	fi
 
 	load_token
 	cli list2 30 apps list || fail apps-list-after-reboot "atlas apps list failed"

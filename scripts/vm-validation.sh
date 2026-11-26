@@ -38,8 +38,9 @@
 # exposed. The SSH key is generated per run.
 #
 # Exit codes (run): 0 every phase passed, 1 a check failed, 2 usage or
-# prerequisite, 3 the VM could not be booted (report Phase 2 BLOCKED,
-# not passed). Exit codes (report): 0 Overall PASS, 1 FAIL (a phase
+# prerequisite, 3 the VM could not be booted (no QEMU tooling, QEMU did
+# not start, no SSH or cloud-init; report Phase 2 BLOCKED, not passed).
+# Image signature or checksum mismatches are 1 (FAIL), never BLOCKED. Exit codes (report): 0 Overall PASS, 1 FAIL (a phase
 # failed, was interrupted or did not run), 3 BLOCKED, 4 the token was
 # found in the artifacts after scrubbing (artifacts removed). The API token is generated here, masked in the GitHub
 # log, never printed, and scrubbed from the artifacts by `report`.
@@ -90,8 +91,18 @@ readonly PRIV="$WORK/private"
 readonly PHASE_FILE="$WORK/phases.txt"
 
 # ==== report ==========================================================================
+# fail_closed MSG: remove every artifact, so nothing secret is
+# uploaded, and exit 4.
+fail_closed() {
+	rm -rf "${ART:?}"/* "${ART:?}"/.[!.]* 2>/dev/null || true
+	mkdir -p "$ART"
+	echo "artifacts removed: $1" >"$ART/REMOVED.txt"
+	echo "::error::$1; artifacts removed"
+	die 4 "$1; artifacts removed"
+}
+
 report() {
-	local f leaked overall phase status kind id detail md first_bad='' rc
+	local f leaked overall phase status kind id detail md first_bad='' rc first_status
 	md=$(mktemp)
 	# 1. Scrub the token from every artifact (it should never be there),
 	# then prove it is gone. The token is read from a file (grep -f,
@@ -103,9 +114,16 @@ report() {
 		done
 		leaked=$(grep -rlF -f "$PRIV/token" "$ART" || true)
 		if [ -n "$leaked" ]; then
-			rm -rf "${ART:?}"/*
-			echo "token scrub failed; artifacts removed" >"$ART/REMOVED.txt"
-			die 4 "the API token was still present after scrubbing; artifacts removed"
+			fail_closed "the API token was still present after scrubbing"
+		fi
+	fi
+	# Fail closed: an ::add-mask:: line that was not scrubbed (for
+	# example no token file because the run died right after printing
+	# it) may carry the raw token.
+	if [ -d "$ART" ]; then
+		leaked=$(grep -raE '::add-mask::' "$ART" | grep -vE '::add-mask::\[REDACTED\][[:space:]]*$' || true)
+		if [ -n "$leaked" ]; then
+			fail_closed "an unscrubbed GitHub mask command line is in the artifacts (token file missing or scrub incomplete)"
 		fi
 	fi
 
@@ -139,12 +157,18 @@ report() {
 	} >"$md"
 	rc=0
 	[ "$overall" = PASS ] || rc=1
-	case $first_bad in
-	host-prereqs | cloud-image | vm-boot)
-		overall="BLOCKED (failed at $first_bad: the VM could not be booted; Phase 2 is not passed)"
+	# BLOCKED only when the VM could not be booted: a phase recorded
+	# BLOCKED (exit 3: no QEMU tooling, QEMU did not start, no SSH or
+	# cloud-init), vm-boot cut off by the step timeout, or the workflow's
+	# host package install failed (HOST_PACKAGES_OUTCOME). Signature,
+	# checksum and key mismatches and a missing dist/ stay FAIL.
+	first_status=$(awk -v p="$first_bad" '$1 == p { s = $2 } END { print s }' "$PHASE_FILE" 2>/dev/null || true)
+	if [ "$first_status" = BLOCKED ] ||
+		{ [ "$first_bad" = vm-boot ] && [ "$first_status" = INTERRUPTED ]; } ||
+		[ "${HOST_PACKAGES_OUTCOME:-}" = failure ]; then
+		overall="BLOCKED (at ${first_bad:-host packages}: the VM could not be booted; Phase 2 is not passed)"
 		rc=3
-		;;
-	esac
+	fi
 	echo "**Overall: $overall**" >>"$md"
 	if [ -d "$ART" ]; then
 		cp "$md" "$ART/summary.md"
@@ -204,8 +228,15 @@ cleanup() {
 	set +e
 	trap - EXIT INT TERM
 	if [ -n "$CURRENT_PHASE" ]; then
-		printf '%s FAIL\n' "$CURRENT_PHASE" >>"$PHASE_FILE"
-		result FAIL "$CURRENT_PHASE" "phase failed (exit $rc)"
+		# Exit 3 is reserved for "the VM could not be booted" (BLOCKED);
+		# integrity failures (signature, checksum) exit 1 and are FAIL.
+		if [ "$rc" -eq 3 ]; then
+			printf '%s BLOCKED\n' "$CURRENT_PHASE" >>"$PHASE_FILE"
+			result BLOCKED "$CURRENT_PHASE" "the VM could not be booted (exit 3)"
+		else
+			printf '%s FAIL\n' "$CURRENT_PHASE" >>"$PHASE_FILE"
+			result FAIL "$CURRENT_PHASE" "phase failed (exit $rc)"
+		fi
 	fi
 	if qemu_alive && [ "${#SSH_OPTS[@]}" -gt 0 ] && timeout 30 ssh "${SSH_OPTS[@]}" ubuntu@127.0.0.1 true </dev/null 2>/dev/null; then
 		step "collect guest artifacts"
@@ -256,7 +287,12 @@ mkdir -p "$ART" "$WORK"
 
 # ---- host-prereqs ------------------------------------------------------------------
 begin_phase host-prereqs
-for tool in qemu-system-x86_64 qemu-img cloud-localds ssh ssh-keygen curl gpg sha256sum openssl timeout tar; do
+# Missing virtualization tooling means the VM cannot be booted (3,
+# BLOCKED); anything else missing is an ordinary failure.
+for tool in qemu-system-x86_64 qemu-img cloud-localds; do
+	command -v "$tool" >/dev/null 2>&1 || die 3 "$tool not found in PATH (host package install failed?)"
+done
+for tool in ssh ssh-keygen curl gpg sha256sum openssl timeout tar; do
 	command -v "$tool" >/dev/null 2>&1 || die 2 "$tool not found in PATH"
 done
 DOCKER_APT_VERSION=${DOCKER_APT_VERSION:-}
@@ -361,8 +397,12 @@ begin_phase payload
 TOKEN=$(openssl rand -hex 32) # runtime.md: "Generate with: openssl rand -hex 32"
 case $TOKEN in *[!0-9a-f]* | '') die 2 "generated token is not hex" ;; esac
 [ "${#TOKEN}" -eq 64 ] || die 2 "generated token has the wrong length"
-echo "::add-mask::$TOKEN"
+# Write the token file BEFORE the mask line: the mask line goes through
+# the step's tee into the transcript, and report can only scrub it when
+# the file exists (report also fails closed if it does not).
 (umask 077 && printf '%s\n' "$TOKEN" >"$PRIV/token")
+[ "$(cat "$PRIV/token")" = "$TOKEN" ] || die 2 "cannot write the token file"
+echo "::add-mask::$TOKEN"
 TOKEN=''
 tar -C "$REPO_ROOT" -cf - dist docs/install.md docs/runtime.md scripts/vm-validation-guest.sh |
 	gssh "rm -rf $GUEST_DIR && mkdir -p $GUEST_DIR && tar -C $GUEST_DIR -xf - && touch $GUEST_DIR/.disposable-vm && (umask 077 && mkdir -p $GUEST_DIR/private)"

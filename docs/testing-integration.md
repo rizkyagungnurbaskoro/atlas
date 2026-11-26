@@ -306,8 +306,11 @@ the two documents, the workflow or its scripts, and on
   iptables rules.
 
 If the summary says **BLOCKED**, the VM could not be booted (for
-example no KVM and TCG too slow for the 45-minute step bound, or the
-image download failed). That is not a pass. Ubuntu prunes old release
+example no KVM and TCG too slow for the 45-minute step bound, QEMU
+tools missing, or no SSH within the boot bound). That is not a pass.
+An image signature or checksum mismatch, a failed download, or a
+missing `dist/` is reported as **FAIL**, because it is an integrity or
+build problem, not missing infrastructure. Ubuntu prunes old release
 directories eventually; when the pinned one disappears, update
 `CLOUD_RELEASE` and `CLOUD_IMAGE_SHA256` in `scripts/vm-validation.sh`
 from the new directory's signed `SHA256SUMS`.

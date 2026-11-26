@@ -22,11 +22,20 @@ export class SessionExpired extends Error {
 
 export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const method = (init.method ?? "GET").toUpperCase();
-  const headers = new Headers(init.headers);
-  if (method !== "GET" && method !== "HEAD") {
-    headers.set("X-CSRF-Token", csrfToken ?? (await loadCsrfToken()));
+  const unsafe = method !== "GET" && method !== "HEAD";
+  const send = async () => {
+    const headers = new Headers(init.headers);
+    if (unsafe) headers.set("X-CSRF-Token", csrfToken ?? (await loadCsrfToken()));
+    return fetch(path, { ...init, headers, credentials: "same-origin", cache: "no-store" });
+  };
+  let res = await send();
+  if (res.status === 403 && unsafe && csrfToken !== null && init.body == null) {
+    // The session may have been replaced from another tab: refresh the
+    // token once. Requests with a body are not replayed (their stream
+    // may be consumed); the caller shows the error instead.
+    csrfToken = null;
+    res = await send();
   }
-  const res = await fetch(path, { ...init, headers, credentials: "same-origin", cache: "no-store" });
   if (res.status === 401) {
     csrfToken = null;
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination

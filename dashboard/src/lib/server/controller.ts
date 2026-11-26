@@ -32,7 +32,7 @@ export interface ControllerResponse {
 }
 
 export class ControllerUnavailable extends Error {
-  constructor(readonly kind: "unreachable" | "timeout" | "aborted") {
+  constructor(readonly kind: "unreachable" | "timeout" | "aborted" | "too_large") {
     super(`controller ${kind}`);
   }
 }
@@ -47,7 +47,6 @@ export function defaultTarget(): ControllerTarget {
 function buildHeaders(t: ControllerTarget, req: ControllerRequest): http.OutgoingHttpHeaders {
   const headers: http.OutgoingHttpHeaders = {
     Accept: req.accept ?? "application/json",
-    "User-Agent": "atlas-dashboard",
   };
   if (t.token !== null) headers.Authorization = `Bearer ${t.token}`;
   if (req.body !== undefined) {
@@ -57,7 +56,13 @@ function buildHeaders(t: ControllerTarget, req: ControllerRequest): http.Outgoin
   return headers;
 }
 
-function open(t: ControllerTarget, req: ControllerRequest): Promise<http.IncomingMessage> {
+interface Opened {
+  res: http.IncomingMessage;
+  /** Why the request was ended early, if it was (timeout or abort). */
+  endedBy: () => ControllerUnavailable["kind"] | null;
+}
+
+function open(t: ControllerTarget, req: ControllerRequest): Promise<Opened> {
   return new Promise((resolve, reject) => {
     if (req.signal?.aborted) {
       reject(new ControllerUnavailable("aborted"));
@@ -74,7 +79,9 @@ function open(t: ControllerTarget, req: ControllerRequest): Promise<http.Incomin
       agent: false,
     });
     let settled = false;
+    let endedBy: ControllerUnavailable["kind"] | null = null;
     const fail = (e: ControllerUnavailable) => {
+      endedBy = e.kind;
       if (settled) {
         r.destroy(e);
         return;
@@ -92,7 +99,7 @@ function open(t: ControllerTarget, req: ControllerRequest): Promise<http.Incomin
         clearTimeout(timer);
         req.signal?.removeEventListener("abort", onAbort);
       });
-      resolve(res);
+      resolve({ res, endedBy: () => endedBy });
     });
     r.on("error", () => {
       clearTimeout(timer);
@@ -111,7 +118,7 @@ export async function controllerRequest(
   req: ControllerRequest,
   target: ControllerTarget = defaultTarget(),
 ): Promise<ControllerResponse> {
-  const res = await open(target, req);
+  const { res, endedBy } = await open(target, req);
   const chunks: Buffer[] = [];
   let size = 0;
   try {
@@ -119,13 +126,13 @@ export async function controllerRequest(
       size += (chunk as Buffer).length;
       if (size > MAX_RESPONSE_BYTES) {
         res.destroy();
-        throw new ControllerUnavailable("unreachable");
+        throw new ControllerUnavailable("too_large");
       }
       chunks.push(chunk as Buffer);
     }
   } catch (e) {
     if (e instanceof ControllerUnavailable) throw e;
-    throw new ControllerUnavailable(req.signal?.aborted ? "aborted" : "unreachable");
+    throw new ControllerUnavailable(endedBy() ?? (req.signal?.aborted ? "aborted" : "unreachable"));
   }
   return {
     status: res.statusCode ?? 502,
@@ -148,8 +155,10 @@ export async function controllerStream(
   req: ControllerRequest,
   target: ControllerTarget = defaultTarget(),
 ): Promise<ControllerStream> {
-  const res = await open(target, req);
-  req.signal?.addEventListener("abort", () => res.destroy(), { once: true });
+  const { res } = await open(target, req);
+  const onAbort = () => res.destroy();
+  req.signal?.addEventListener("abort", onAbort, { once: true });
+  res.once("close", () => req.signal?.removeEventListener("abort", onAbort));
   return {
     status: res.statusCode ?? 502,
     contentType: String(res.headers["content-type"] ?? ""),

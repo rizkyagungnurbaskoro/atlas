@@ -38,3 +38,19 @@ describe("LoginLimiter", () => {
     }
   });
 });
+
+describe("LoginLimiter under concurrency", () => {
+  it("queued requests cannot skip a backoff that started while they waited", async () => {
+    let t = 0;
+    const l = new LoginLimiter(() => t);
+    for (let i = 0; i < 5; i++) l.recordFailure();
+    t += 1000; // the first backoff window has passed
+    const attempts = [l.admit(), l.admit(), l.admit(), l.admit(), l.admit()];
+    const first = await attempts[0]!;
+    expect(first.ok).toBe(true);
+    l.recordFailure(); // the guess was wrong
+    if (first.ok) first.release();
+    const rest = await Promise.all(attempts.slice(1));
+    expect(rest.filter((a) => a.ok)).toHaveLength(0);
+  });
+});

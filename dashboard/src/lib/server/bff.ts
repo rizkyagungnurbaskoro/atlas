@@ -7,18 +7,23 @@ import { json } from "./guard";
 export const APP_ID_PATTERN = /^[a-z][a-z0-9-]{0,39}(_previous)?$/;
 
 /**
- * App names and <name>_previous only. A hex-only name of 12 or more
- * characters is refused: the controller treats it as a container ID
- * prefix (docs/api.md, Conventions), so it could address another app.
+ * App names and <name>_previous only. A plain hex-only name of 12 or
+ * more characters is refused: the controller treats it as a container
+ * ID prefix (docs/api.md, Conventions), so it could address another
+ * app. `<name>_previous` contains "_" and is never an ID prefix.
  */
 export function validAppId(id: string): boolean {
   if (!APP_ID_PATTERN.test(id)) return false;
-  const base = id.endsWith("_previous") ? id.slice(0, -"_previous".length) : id;
-  return !(base.length >= 12 && /^[0-9a-f]+$/.test(base));
+  return id.endsWith("_previous") || !isAmbiguousHexName(id);
+}
+
+export function isAmbiguousHexName(name: string): boolean {
+  return name.length >= 12 && /^[0-9a-f]+$/.test(name);
 }
 
 export function unavailableResponse(e: ControllerUnavailable): Response {
   if (e.kind === "timeout") return json(504, { error: "controller timed out" });
+  if (e.kind === "too_large") return json(502, { error: "controller response too large" });
   return json(502, { error: "controller unreachable" });
 }
 
@@ -67,7 +72,8 @@ export async function readJSON<T>(path: string, timeoutMs: number): Promise<T> {
     res = await controllerRequest({ method: "GET", path, timeoutMs });
   } catch (e) {
     if (e instanceof ControllerUnavailable) {
-      throw new ControllerError(e.kind === "timeout" ? 504 : 502, e.kind === "timeout" ? "controller timed out" : "controller unreachable");
+      const r = unavailableResponse(e);
+      throw new ControllerError(r.status, ((await r.json()) as { error: string }).error);
     }
     throw e;
   }

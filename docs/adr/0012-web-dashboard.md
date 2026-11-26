@@ -80,7 +80,8 @@ The browser talks only to the Next.js server.
 - `next start` is not supported, because it binds every interface by
   default.
 - `instrumentation.ts` checks `HOSTNAME` again and exits when it is not
-  loopback.
+  loopback. This is a backstop only: it runs after the socket is open,
+  so the launcher is the enforcing check.
 - **v0.2.0 has no non-loopback bind and no opt-in.** There is no TLS, so
   the password and the cookie would cross the network in clear text.
   Remote access is an SSH local forward only.
@@ -123,6 +124,9 @@ allowlist defends against DNS rebinding.
   - Login issues a new ID, so a session cannot be fixed in advance.
   - Logout deletes the entry, and a restart logs everyone out.
   - The dashboard runs as a single process only.
+- **Background polling.** Pages poll only while the tab is visible and
+  for 10 minutes after the last user interaction, so polling cannot
+  keep an unattended session alive past the idle expiry.
 - **Cookie.** `__Host-atlas_session; HttpOnly; Secure; SameSite=Strict;
   Path=/`, with no `Domain` and no `Max-Age`.
 - **Browser support.** Chromium and Firefox accept Secure cookies on
@@ -255,7 +259,7 @@ is one operator, and the attacker does not know the password.
 | Malicious log or NDJSON content | Text rendering, control characters stripped, a line cap | None known |
 | Clickjacking | `frame-ancestors 'none'` | None |
 | npm supply chain | Lockfile, `npm ci`, few and pinned dependencies | Inherent to Node |
-| Network exposure | The loopback-only bind is enforced twice; the SSH tunnel is documented | Misusing the tunnel (`-g`) is the operator's responsibility |
+| Network exposure | The launcher enforces the loopback-only bind and the server re-checks it; the SSH tunnel is documented | Misusing the tunnel (`-g`) is the operator's responsibility |
 
 **R1 (accepted, documented).** Cookies ignore the port. The browser
 therefore sends the session cookie to any server on the same loopback

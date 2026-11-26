@@ -38,16 +38,21 @@ export class LoginLimiter {
     }
     this.busy = true;
     let released = false;
-    return {
-      ok: true,
-      release: () => {
-        if (released) return;
-        released = true;
-        const next = this.queue.shift();
-        if (next) next();
-        else this.busy = false;
-      },
+    const release = () => {
+      if (released) return;
+      released = true;
+      const next = this.queue.shift();
+      if (next) next();
+      else this.busy = false;
     };
+    // Failures recorded while this request waited may have started a
+    // backoff: check again so queued requests cannot skip it.
+    const after = this.waitMs();
+    if (after > 0) {
+      release();
+      return { ok: false, retryAfterSeconds: Math.ceil(after / 1000) };
+    }
+    return { ok: true, release };
   }
 
   recordFailure(): void {

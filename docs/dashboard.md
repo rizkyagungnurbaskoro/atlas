@@ -133,8 +133,13 @@ node scripts/start.mjs   # from dashboard/ or from the package directory
 `npm start` runs the same command. **Never use `next start`:** it binds
 every network interface by default and skips the launcher's address
 check. The launcher validates `ATLAS_DASHBOARD_ADDR` and then loads the
-standalone server bound to that address. The server checks the bind
-address and the configuration again at startup and exits on an error.
+standalone server bound to that address. The launcher is the check
+that enforces the loopback bind, and it refuses to start without
+`ATLAS_DASHBOARD_PASSWORD_HASH` and `ATLAS_API_TOKEN` (or
+`ATLAS_API_AUTH=disabled`). The server checks the bind address and the
+full configuration again at startup as a backstop. That second check
+runs after the socket is open, so always start the dashboard through
+the launcher, never `node server.js` directly.
 
 A good start prints:
 
@@ -294,14 +299,17 @@ over plain HTTP (decision O2 in ADR-0012). To check again, run
 - **The token stays on the server.** Only the dashboard process holds
   `ATLAS_API_TOKEN`. It is never sent to the browser. CI builds with a
   canary token and fails if it appears in the build output.
-- **Loopback only.** The bind is checked twice (launcher and server),
-  and there is no non-loopback option. Remote access is an SSH tunnel.
+- **Loopback only.** The launcher refuses any non-loopback address, the
+  server re-checks it as a backstop, and there is no non-loopback
+  option. Remote access is an SSH tunnel.
 - **No Docker access.** The service user is not in the `docker` group,
   and the dashboard reaches Docker only through the Controller's API.
   Anyone who controls the dashboard process can still do everything the
   API allows, because it holds the token.
 - **Sign-in.** A session ends after 30 minutes idle or 12 hours in
-  total, on logout, and on a restart. After 5 failed logins in a row,
+  total, on logout, and on a restart. Open pages refresh themselves
+  only while the tab is visible and for 10 minutes after the last click
+  or key press, so an unattended tab lets the session expire. After 5 failed logins in a row,
   further logins are delayed, up to 60 seconds (`429` with
   `Retry-After`). The limit is global, because every client comes from
   loopback.

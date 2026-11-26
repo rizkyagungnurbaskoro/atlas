@@ -71,7 +71,7 @@ test("login, overview, list, detail and logout", async ({ page, context }) => {
   await expect(page).toHaveURL(/\/login$/);
 
   // No CSP violations or script errors during the flow.
-  expect(errors.filter((e) => !e.includes("404"))).toEqual([]);
+  expect(errors).toEqual([]);
 });
 
 test("controller failure is shown, not hidden", async ({ page, request }) => {

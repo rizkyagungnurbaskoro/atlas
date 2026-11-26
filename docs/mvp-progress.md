@@ -284,12 +284,16 @@ the browser: it holds `ATLAS_API_TOKEN`, keeps its own operator
 sessions, and calls the loopback controller. The browser never talks
 to the controller or Docker.
 
+The PRs are stacked: #28 → #29 → #30. Merge them in that order with
+merge commits, retargeting each to `main` after the one below it is
+merged.
+
 | Milestone | Scope | Branch | PR | Status |
 |---|---|---|---|---|
-| P0 Baseline | This record | `docs/v0.2.0-kickoff` | — | draft PR |
-| API contract | `api/openapi.json` and route drift test | `feat/openapi-contract` | — | in progress |
-| D1 Foundation | Scaffold, auth, sessions, CSRF, read-only BFF: overview, apps, app detail, proxy status; CI job | `feat/dashboard-d1` | — | in progress |
-| D2 Operations | Deploy with live progress, logs, start/stop/restart/delete | — | — | planned |
+| P0 Baseline | This record | `docs/v0.2.0-kickoff` | [#27](https://github.com/rizkyagungnurbaskoro/atlas/pull/27) | draft PR, CI green |
+| API contract | `api/openapi.json` and route drift test | `feat/openapi-contract` | [#28](https://github.com/rizkyagungnurbaskoro/atlas/pull/28) | draft PR, CI green |
+| D1 Foundation | Scaffold, auth, sessions, CSRF, read-only BFF: overview, apps, app detail, proxy status; CI job | `feat/dashboard-d1` (base: #28) | [#29](https://github.com/rizkyagungnurbaskoro/atlas/pull/29) | draft PR; independent review pending |
+| D2 Operations | Deploy with live progress, logs, start/stop/restart/delete | `feat/dashboard-d2` (base: D1) | [#30](https://github.com/rizkyagungnurbaskoro/atlas/pull/30) | draft PR; independent review pending |
 | D3 Release flows | Redeploy, rollback, readiness and proxy states, authenticated Playwright E2E against a real controller | — | — | planned |
 
 ## Next implementation task

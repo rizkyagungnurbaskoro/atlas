@@ -331,3 +331,112 @@ func TestNewServerShutdownSignalsRedeploys(t *testing.T) {
 		}
 	})
 }
+
+// preconditionBlockingFake blocks BeginRedeploy before it reports
+// anything and then fails with ctx.Err(), like a precondition inspect
+// canceled by a shutdown that began after the handler's stopping check.
+type preconditionBlockingFake struct {
+	*redeployControllerFake
+	beginEntered chan struct{}
+}
+
+func (f *preconditionBlockingFake) BeginRedeploy(
+	ctx context.Context,
+	spec atlasdocker.DeploySpec,
+	reporter atlasdocker.ProgressReporter,
+) (atlasdocker.RedeployHandle, error) {
+	f.record("begin " + spec.Name)
+	close(f.beginEntered)
+	<-ctx.Done()
+	return atlasdocker.RedeployHandle{}, ctx.Err()
+}
+
+func TestRedeployShutdownBeforeStreamAnswers503(t *testing.T) {
+	f := &preconditionBlockingFake{redeployControllerFake: newRedeployControllerFake(), beginEntered: make(chan struct{})}
+	stopping, beginShutdown := context.WithCancel(context.Background())
+	defer beginShutdown()
+	handler := newHandlerReserving(f, authDisabled(), newTestSyncer(f), reservedHostPortsFor(defaultListenAddr()), stopping)
+
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handler.ServeHTTP(rec, newLocalRequest(http.MethodPost, "/redeploy/stream", securityValidSpec))
+	}()
+	waitClosed(t, f.beginEntered, "the precondition checks")
+	beginShutdown()
+	waitClosed(t, done, "the handler to return")
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503 (body %q)", rec.Code, rec.Body.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+	}
+	if body["error"] != msgShuttingDown {
+		t.Errorf("error = %q, want %q", body["error"], msgShuttingDown)
+	}
+	// Only the read-only precondition step ran: no commit, rollback,
+	// stop, start, delete or proxy sync.
+	if got := f.callLog(); !reflect.DeepEqual(got, []string{"begin demo"}) {
+		t.Errorf("calls = %q, want only begin", got)
+	}
+}
+
+// readyAfterShutdownFake's candidate becomes ready only after the
+// redeploy's context was canceled: the race between a passing gate and
+// beginShutdown.
+type readyAfterShutdownFake struct {
+	*redeployControllerFake
+}
+
+func (f *readyAfterShutdownFake) WaitForReady(
+	ctx context.Context,
+	id string,
+	opts atlasdocker.ReadinessOptions,
+) atlasdocker.ReadinessResult {
+	f.record("ready " + id)
+	if id == rdCandidateID {
+		close(f.gateStarted)
+		<-ctx.Done()
+	}
+	return atlasdocker.ReadinessResult{Status: atlasdocker.ReadinessReady}
+}
+
+var _ ReadinessChecker = (*readyAfterShutdownFake)(nil)
+
+func TestRedeployGateReadyAfterShutdownRollsBack(t *testing.T) {
+	f := &readyAfterShutdownFake{redeployControllerFake: newRedeployControllerFake()}
+	stopping, beginShutdown := context.WithCancel(context.Background())
+	defer beginShutdown()
+	handler := newHandlerReserving(f, authDisabled(), newTestSyncer(f), reservedHostPortsFor(defaultListenAddr()), stopping)
+
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handler.ServeHTTP(rec, newLocalRequest(http.MethodPost, "/redeploy/stream", securityValidSpec))
+	}()
+	waitClosed(t, f.gateStarted, "the readiness gate")
+	beginShutdown()
+	waitClosed(t, done, "the handler to return")
+
+	calls := f.callLog()
+	if !contains(calls, "rollback "+rdCandidateID) {
+		t.Fatalf("calls = %q, want a rollback: SC3 fails once shutdown canceled the request", calls)
+	}
+	for _, c := range calls {
+		if strings.HasPrefix(c, "commit") {
+			t.Fatalf("committed a gate that became ready after shutdown began: %q", calls)
+		}
+	}
+	events := readStreamEvents(t, rec.Body)
+	assertNDJSONTypes(t, events)
+	if !contains(eventLines(events), "progress/rollback: "+msgShutdownRollback) {
+		t.Errorf("events = %q, want progress %q", eventLines(events), msgShutdownRollback)
+	}
+	if last := events[len(events)-1]; last.Type != "error" || last.Rollback != atlasdocker.RollbackRestored {
+		t.Errorf("final event = %+v, want error with rollback=restored", last)
+	}
+}

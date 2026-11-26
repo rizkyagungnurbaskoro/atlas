@@ -605,9 +605,16 @@ of the states above, when the Docker daemon hangs for more than about
 60 seconds during the rollback, when the shutdown arrives while the old
 version is being stopped and that stop still runs for more than about
 25 seconds, or when a second signal, `SIGKILL` or the init system's stop
-timeout ends the process. The next
-start of the controller then reports the state, and
-`atlas apps rollback <name> --yes` completes it.
+timeout ends the process. The next start of the controller then reports
+the state, and `atlas apps rollback <name> --yes` completes it.
+
+If the rollback itself takes most of its 60 seconds, the readiness
+report on the restored version and the proxy sync that follow can still
+be running when the drain ends. The stream is then closed before its
+final event and the CLI exits 2 (`redeploy stream ended without a final
+result`) although the previous version was restored. Check
+`atlas apps list` after the restart: if `<name>` runs the previous
+version and no `<name>_previous` exists, nothing else is needed.
 
 A full stop takes at most about 85 seconds. Under systemd, keep
 `TimeoutStopSec` at 90 seconds or more (90s is the default), or the

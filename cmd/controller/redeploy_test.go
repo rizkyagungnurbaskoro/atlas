@@ -1132,9 +1132,11 @@ func TestLifecycleLogQuotesReference(t *testing.T) {
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("status = %d %q, want 404", rec.Code, rec.Body.String())
 			}
+			// Every line holding the attacker's text must be the one quoted
+			// entry: an injected newline would put "forged" on a second line.
 			out := logs.String()
-			if strings.Count(out, "\n") != 1 || !strings.Contains(out, `"web\nforged entry"`) {
-				t.Errorf("log = %q, want one line with the quoted reference", out)
+			if got := logLinesContaining(out, "forged"); len(got) != 1 || !strings.Contains(got[0], `"web\nforged entry"`) {
+				t.Errorf("log lines with the reference = %q, want one line with the quoted reference; full log %q", got, out)
 			}
 		})
 	}

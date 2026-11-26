@@ -62,6 +62,21 @@ func captureLog(t *testing.T) *bytes.Buffer {
 	return &buf
 }
 
+// logLinesContaining returns the lines of captured log output that
+// contain substr. The standard logger is process-global, so assertions
+// about a test's own entries select them with this instead of comparing
+// the whole buffer, which a line logged by another goroutine would break.
+// Checks that something must never be logged still scan the whole output.
+func logLinesContaining(out, substr string) []string {
+	var lines []string
+	for line := range strings.Lines(out) {
+		if strings.Contains(line, substr) {
+			lines = append(lines, strings.TrimSuffix(line, "\n"))
+		}
+	}
+	return lines
+}
+
 // assertNoToken fails if the token appears in the response body, any
 // response header or the captured log.
 func assertNoToken(t *testing.T, token string, rec *httptest.ResponseRecorder, logs *bytes.Buffer) {
@@ -511,11 +526,18 @@ func TestAuthRejectionLog(t *testing.T) {
 	newHandler(m, newAuthConfig(token, true)).ServeHTTP(rec, req)
 	assertUnauthorized(t, rec, m)
 
+	// Only this test's own entry is compared, so a line logged by another
+	// test's goroutine cannot fail it; any other rejection line, such as a
+	// duplicate, still does.
 	out := logs.String()
-	want := `rejected request: reason=auth method="POST" path="/apps/demo/stop" host="127.0.0.1:9000"` + "\n"
-	if out != want {
-		t.Errorf("log = %q, want %q", out, want)
+	want := `rejected request: reason=auth method="POST" path="/apps/demo/stop" host="127.0.0.1:9000"`
+	if got := logLinesContaining(out, "rejected request:"); len(got) != 1 || got[0] != want {
+		t.Errorf("rejection log lines = %q, want exactly [%q]; full log %q", got, want, out)
 	}
+	if got := logLinesContaining(out, "reason=auth"); len(got) != 1 {
+		t.Errorf("reason=auth log lines = %q, want exactly one; full log %q", got, out)
+	}
+	// The credential check scans the whole output, not just this entry.
 	if strings.Contains(out, token[:40]) || strings.Contains(out, "Bearer") {
 		t.Errorf("log contains the credential: %q", out)
 	}

@@ -144,6 +144,11 @@ func startRunServer(t *testing.T, manager AppManager, timeouts shutdownTimeouts,
 
 	ctx, shutdown := context.WithCancel(context.Background())
 	server := newServer(defaultListenAddr(), manager, authDisabled(), syncer)
+	// runServer's own wait for handlers is bounded, so a test that lets it
+	// give up could leave a handler running, and logging, after the test
+	// returns. Track handlers here too, so cleanup can wait for them.
+	handlers := newHandlerTracker()
+	server.Handler = handlers.wrap(server.Handler)
 
 	rs := &runningServer{
 		url:      "http://" + inner.Addr().String(),
@@ -158,12 +163,20 @@ func startRunServer(t *testing.T, manager AppManager, timeouts shutdownTimeouts,
 		rs.err = runServer(ctx, ln, server, syncer, stopSync, timeouts)
 	}()
 
+	// Cleanups run in reverse order: a test that blocks a handler must
+	// register its release after calling startRunServer, so the release
+	// runs before this wait.
 	t.Cleanup(func() {
 		shutdown()
 		select {
 		case <-rs.finished:
 		case <-time.After(2 * testWait):
 			t.Errorf("runServer did not return during cleanup")
+		}
+		select {
+		case <-handlers.idleChan():
+		case <-time.After(2 * testWait):
+			t.Errorf("request handlers still running during cleanup")
 		}
 	})
 
@@ -351,12 +364,15 @@ func TestRunServerDrainTimeoutCancelsRequests(t *testing.T) {
 func TestRunServerHandlerExitWaitIsBounded(t *testing.T) {
 	m := newBlockingManager()
 	m.cleanup = make(chan struct{}) // never released by the server
-	t.Cleanup(func() { close(m.cleanup) })
 	rs := startRunServer(t, m, shutdownTimeouts{
 		drain:       50 * time.Millisecond,
 		handlerExit: 50 * time.Millisecond,
 		syncerStop:  testWait,
 	}, nil)
+	// Registered after startRunServer so it runs first: the handler that
+	// outlived runServer then returns, and startRunServer's cleanup waits
+	// for it before the test ends.
+	t.Cleanup(func() { close(m.cleanup) })
 
 	result := sendAsync(t, http.MethodPost, rs.url+"/apps/demo/stop", "")
 	waitClosed(t, m.started, "the stop request to reach the manager")

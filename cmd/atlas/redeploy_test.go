@@ -82,6 +82,22 @@ func TestReadRedeployStream(t *testing.T) {
 			wantOut:  []string{"[ROLLBACK] Removing new version: demo", "Previous version restored.", "Readiness:    ready", "Container ID: " + cliOldID},
 		},
 		{
+			name: "controller shutdown rolled back",
+			stream: `{"type":"progress","stage":"rollback","message":"Controller is shutting down; rolling back"}
+{"type":"error","stage":"rollback","message":"Redeploy failed; the previous version was restored","rollback":"restored","container_id":"` + cliOldID + `","readiness":"ready"}
+`,
+			wantCode: 1,
+			wantErr:  "redeploy failed: Redeploy failed; the previous version was restored",
+			wantOut:  []string{"[ROLLBACK] Controller is shutting down; rolling back", "Previous version restored.", "Container ID: " + cliOldID},
+		},
+		{
+			name:     "controller shutdown before any change",
+			stream:   `{"type":"error","stage":"redeploy","message":"Redeploy canceled: the controller is shutting down; nothing changed"}` + "\n",
+			wantCode: 1,
+			wantErr:  "redeploy failed: Redeploy canceled: the controller is shutting down; nothing changed",
+			notOut:   []string{"restored"},
+		},
+		{
 			name:     "failed before any change",
 			stream:   `{"type":"error","stage":"redeploy","message":"Docker image not found in registry"}` + "\n",
 			wantCode: 1,
@@ -172,6 +188,9 @@ func TestRedeployAppAtHTTPResponses(t *testing.T) {
 			body: `{"error":"Not Found"}`, wantErr: `redeploy failed (HTTP 404): {"error":"Not Found"}`, wantCode: 1},
 		{name: "busy", status: http.StatusConflict, contentType: "application/json",
 			body: `{"error":"Application operation in progress"}`, wantErr: "HTTP 409", wantCode: 1},
+		{name: "controller shutting down", status: http.StatusServiceUnavailable, contentType: "application/json",
+			body:    `{"error":"Controller is shutting down; retry after it restarts"}`,
+			wantErr: `redeploy failed (HTTP 503): {"error":"Controller is shutting down; retry after it restarts"}`, wantCode: 1},
 		{name: "unauthorized", status: http.StatusUnauthorized, contentType: "application/json",
 			body: `{"error":"unauthorized"}`, wantErr: unauthorizedHint, wantCode: 1},
 	}

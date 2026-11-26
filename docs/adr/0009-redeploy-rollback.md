@@ -129,9 +129,11 @@ All three must hold:
   as failure.**
 - **SC3:** the request was not canceled before SC2 was observed. Client
   disconnect and Ctrl-C cancel the request and start a rollback (which
-  can fail). A controller shutdown cancels the request only when the
-  60s drain expires; a gate that passes during the drain commits
-  (amended 2026-11-25, release audit; see ADR-0005).
+  can fail). A controller shutdown cancels every redeploy that has not
+  committed as soon as the drain starts, so a gate in progress then rolls
+  back instead of committing; a commit already in F8 completes, and new
+  redeploys are refused with 503 during the drain (amended 2026-11-26,
+  R-1, superseding the 2026-11-25 drain-expiry rule; see ADR-0005).
 
 Proxy sync and removing the previous container are not conditions. A
 non-HTTP app therefore needs a Docker HEALTHCHECK to be redeployable.
@@ -289,11 +291,15 @@ ordinary stopped managed container: delete it or rename it back.
 6. **Deploy refuses an app with a leftover redeploy.** `POST /deploy`
    returns 409 while a managed `<name>_previous` exists. This costs one
    extra inspect per deploy.
-7. **Shutdown during a rollback.** The rollback has a 60s detached budget,
-   but M4 gives handlers only 15s to exit after a forced close. A rollback
-   cut short by shutdown can leave a D-state. The startup hint and the
-   manual rollback recover it (accepted risk; the ADR-0005 budgets are
-   unchanged).
+7. **Shutdown during a rollback.** The rollback has a 60s detached
+   budget. Since 2026-11-26 (R-1, ADR-0005) a shutdown cancels an
+   uncommitted redeploy at drain start, so its rollback starts with the
+   whole shutdown budget (about 85s) ahead of it instead of the 25s left
+   after a forced close. A D-state can still remain when Docker hangs for
+   more than about 60s during R1–R3, when an F4 stop still runs for more
+   than about 25s after the shutdown starts, or after a second signal,
+   `SIGKILL` or an init-system kill. The startup hint and the manual
+   rollback recover it; the ADR-0005 budgets are unchanged.
 
 ## Owner decisions
 

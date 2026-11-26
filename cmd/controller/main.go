@@ -61,15 +61,17 @@ func newRouter(manager AppManager) http.Handler {
 }
 
 // newRouterWithSyncer builds the router reserving the default listen and
-// proxy ports.
+// proxy ports. Its redeploys are never canceled by a shutdown signal.
 func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
-	return newRouterReserving(manager, syncer, reservedHostPortsFor(defaultListenAddr()))
+	return newRouterReserving(manager, syncer, reservedHostPortsFor(defaultListenAddr()), context.Background())
 }
 
 // newRouterReserving builds the router. Every successful application
 // change triggers syncer, which is the only proxy update path. Deploy and
-// redeploy specs may not publish the reserved host ports.
-func newRouterReserving(manager AppManager, syncer *proxySyncer, reserved reservedHostPorts) http.Handler {
+// redeploy specs may not publish the reserved host ports. stopping is
+// canceled when the server starts shutting down; it cancels redeploys
+// that have not committed (see registerRedeployRoutes).
+func newRouterReserving(manager AppManager, syncer *proxySyncer, reserved reservedHostPorts, stopping context.Context) http.Handler {
 	if syncer == nil {
 		panic("controller: newRouterWithSyncer requires a proxy syncer")
 	}
@@ -79,7 +81,7 @@ func newRouterReserving(manager AppManager, syncer *proxySyncer, reserved reserv
 	// One lock per application for deploy, redeploy, rollback and
 	// name-addressed lifecycle calls (ADR-0009, Concurrency).
 	locker := newAppLocker()
-	registerRedeployRoutes(mux, manager, syncer, locker, reserved)
+	registerRedeployRoutes(mux, manager, syncer, locker, reserved, stopping)
 
 	// Health endpoint
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {

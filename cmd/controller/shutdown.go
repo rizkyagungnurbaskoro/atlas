@@ -28,6 +28,10 @@ const (
 	syncerStopTimeout = 10 * time.Second
 )
 
+// errControllerShutdown is the cancellation cause of a redeploy that the
+// controller's shutdown canceled before it committed.
+var errControllerShutdown = errors.New("controller shutting down")
+
 // shutdownTimeouts bounds each shutdown phase. Tests shrink them.
 type shutdownTimeouts struct {
 	drain       time.Duration
@@ -47,7 +51,8 @@ func defaultShutdownTimeouts() shutdownTimeouts {
 // ctx is done or serving fails. It then shuts down in this order:
 //
 //  1. stop accepting connections and drain in-flight requests for up to
-//     timeouts.drain;
+//     timeouts.drain (Shutdown runs the hook newServer registers, which
+//     cancels redeploys that have not committed, so they roll back now);
 //  2. if the drain times out, close every connection, which cancels the
 //     remaining request contexts, and wait up to timeouts.handlerExit for
 //     their handlers (and any detached cleanup they run) to return;

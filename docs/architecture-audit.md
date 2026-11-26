@@ -74,7 +74,27 @@ through P3 (minor). "M12" means the fix is on
 | A-P3-5 | P3 | `infra/nginx/*` is stale and unused (the runtime file is `$ATLAS_HOME/.atlas-local/nginx/default.conf`) | `cmd/atlas/nginx_config.go:18` | Backlog |
 | A-P3-6 | P3 | D-states across a real daemon restart are untested (only the fake engine covers them) | — | Backlog |
 
-## ADR recommendations
+## ADR status for v0.1.0 (stabilization review, 2026-11-26)
+
+The architect re-reviewed every ADR against `main` at `0ff5e61`.
+**Formal acceptance is the owner's decision**; this table is the
+recommendation.
+
+| ADR | Recommendation | Reason |
+|---|---|---|
+| 0001 Disposable integration daemon | **Accept** | Implemented; enforced by CI's guard self-test |
+| 0002 Reboot-safe runtime | **Accept** | Amendments in place; restart policy proven on CI's real daemon. The VM reboot run (R-2) verifies the systemd unit, not this decision |
+| 0003 Deployment identity | **Accept** | Amendments in place; the created-state orphan debt is recorded |
+| 0004 Proxy reconciliation | **Accept** | Amend the single-controller note when R-6 lands (ADR-0011) |
+| 0005 Graceful shutdown | Keep Proposed, **accept with the R-1 fix** | Its amendment still records R-1 as an accepted risk; the shutdown-safe redeploy fix replaces it |
+| 0006 Configuration | Keep Proposed, **amend then accept** | Still says the `ATLAS_HOME` move is "deferred to M10", which M10 did not do; record it as deferred past the MVP. The fail-closed auth amendment is itself marked Proposed |
+| 0007 App reachability | Keep Proposed until the serving decision | Owner decision (a), the non-loopback opt-in, is pending. If the first release uses loopback plus an operator TLS proxy, record (a) as "not in v0.1.0", then accept |
+| 0008 Readiness | Keep Proposed, **amend then accept** | Still says the policy for `unknown` is pending, although ADR-0009 decided that `unknown` fails a redeploy |
+| 0009 Redeploy and rollback | Accepted (keep) | Amend SC3 and note 7 with the R-1 fix; note R-18 (delete guard is advisory) |
+| 0010 Packaging | **Accept, scoped** to build and versioning | Publishing and signing belong in a future ADR (see [proposals/license-and-distribution.md](proposals/license-and-distribution.md)) |
+| 0011 Single controller (new with R-6) | Proposed | Accept after review of the R-6 PR |
+
+## ADR recommendations (release audit, 2026-11-25)
 
 | ADR | Recommendation |
 |---|---|

@@ -1,0 +1,822 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Atlas Controller API",
+    "version": "0.0.0-unreleased",
+    "summary": "REST API of the Atlas Controller (cmd/controller).",
+    "description": "Machine-readable contract for the Atlas Controller REST API. The human reference is docs/api.md and the deploy spec reference is docs/spec.md. Stability: MVP, unreleased; the API is not versioned and changes so far have been additive. Clients should ignore fields they do not know.\n\nEvery request, including /health and unknown paths, passes these checks in order before routing: Host must be localhost, 127.0.0.1 or [::1] (403 forbidden); no Origin header and Sec-Fetch-Site absent or none (403 forbidden); non-GET/HEAD requests that send a Content-Type or may carry a body must use application/json, and POST /deploy, /deploy/stream and /redeploy/stream always require it (415); then the bearer token (401), unless the Controller runs with ATLAS_API_AUTH=disabled.\n\nA request that matches no route gets Go's plain-text 404 page not found; a known path with the wrong method gets a plain-text 405 with an Allow header. Neither is JSON and neither is listed per operation."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:9000",
+      "description": "Default loopback listen address (ATLAS_CONTROLLER_ADDR, loopback only)."
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "getHealth",
+        "summary": "Liveness",
+        "description": "Answers without contacting Docker.",
+        "responses": {
+          "200": {
+            "description": "The Controller is serving.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Health" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/proxy/status": {
+      "get": {
+        "operationId": "getProxyStatus",
+        "summary": "Proxy sync status",
+        "description": "In-memory state of proxy route reconciliation. Never contacts Docker; resets when the Controller restarts.",
+        "responses": {
+          "200": {
+            "description": "Current proxy reconciliation state.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProxyStatus" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/apps": {
+      "get": {
+        "operationId": "listApps",
+        "summary": "List apps",
+        "description": "All Atlas-managed containers, running or not, including any <name>_previous. Timeout 5 minutes. An empty list is [].",
+        "responses": {
+          "200": {
+            "description": "Atlas-managed containers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/AppSummary" }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": {
+            "description": "Listing failed: failed to list applications.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "failed to list applications" }
+              }
+            }
+          },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/apps/{id}": {
+      "get": {
+        "operationId": "inspectApp",
+        "summary": "Inspect an app",
+        "description": "Timeout 10 seconds.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AppReference" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Application details.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AppDetail" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/InvalidReference" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "500": { "$ref": "#/components/responses/InternalServerError" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteApp",
+        "summary": "Delete a stopped app (volumes are kept)",
+        "description": "No body. Timeout 15 seconds. Removes only a stopped container; a running one answers 409 Conflict. A successful call then runs a proxy sync. container_id is the reference from the path, as given.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AppReference" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/LifecycleResponse" },
+                "example": { "status": "deleted", "container_id": "hello", "proxy_sync": "synced" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/InvalidReference" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/InternalServerError" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/apps/{id}/logs": {
+      "get": {
+        "operationId": "getAppLogs",
+        "summary": "Recent logs",
+        "description": "The last 100 log lines, stdout and stderr merged, each prefixed with Docker's timestamp. At most 1 MiB of raw log data is read. Timeout 15 seconds.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AppReference" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recent logs.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AppLogs" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/InvalidReference" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "500": { "$ref": "#/components/responses/InternalServerError" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/deploy": {
+      "post": {
+        "operationId": "deployApp",
+        "summary": "Deploy, single response",
+        "description": "Creates and starts a new app; the name must not exist. Runs the readiness check, then a proxy sync. A not-ready app is still deployed. Timeout 5 minutes.",
+        "requestBody": { "$ref": "#/components/requestBodies/DeploySpec" },
+        "responses": {
+          "201": {
+            "description": "Deployed.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DeployResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadDeploySpec" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "422": { "$ref": "#/components/responses/ImageNotFound" },
+          "500": { "$ref": "#/components/responses/InternalServerError" },
+          "502": { "$ref": "#/components/responses/ImagePullFailed" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/deploy/stream": {
+      "post": {
+        "operationId": "deployAppStream",
+        "summary": "Deploy with NDJSON progress",
+        "description": "Same body, validation and behavior as POST /deploy, but progress is streamed. Errors before the stream starts are plain JSON responses; from then on the status is 200 and every result, including a failure, is an event in the stream. A stream ends with exactly one error or success event. Timeout 5 minutes for the deploy and readiness check.",
+        "requestBody": { "$ref": "#/components/requestBodies/DeploySpec" },
+        "responses": {
+          "200": { "$ref": "#/components/responses/EventStream" },
+          "400": { "$ref": "#/components/responses/BadDeploySpec" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/InternalServerError" },
+          "501": { "$ref": "#/components/responses/NotImplemented" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/redeploy/stream": {
+      "post": {
+        "operationId": "redeployAppStream",
+        "summary": "Replace an app with NDJSON progress",
+        "description": "Body: a deploy spec for an app that already exists. Recreate-with-rollback: the current container is renamed to <name>_previous and stopped, the new one is created and started, and it must pass the readiness check or the previous version is restored. Errors before the stream starts change nothing and are plain JSON. Timeout 5 minutes for the forward path and readiness gate; commit and rollback run on separate 60 second budgets.",
+        "requestBody": { "$ref": "#/components/requestBodies/DeploySpec" },
+        "responses": {
+          "200": { "$ref": "#/components/responses/EventStream" },
+          "400": { "$ref": "#/components/responses/BadDeploySpec" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/InternalServerError" },
+          "501": { "$ref": "#/components/responses/NotImplemented" },
+          "503": {
+            "description": "Controller is shutting down; retry after it restarts (nothing was attempted), or Docker manager unavailable.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Controller is shutting down; retry after it restarts" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/apps/{id}/rollback": {
+      "post": {
+        "operationId": "rollbackApp",
+        "summary": "Restore the previous version after an incomplete redeploy",
+        "description": "{id} must be the app name itself. No body. Timeout 90 seconds. Removes the container named <name> only if it is Atlas-managed, belongs to the app and has a different deploy ID than <name>_previous; then starts <name>_previous if stopped and renames it to <name>. Volumes are never removed.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AppReference" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rolled back.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RollbackResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": {
+            "description": "No previous version to roll back to (also for any {id} that is not a plain app name).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "No previous version to roll back to" }
+              }
+            }
+          },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/InternalServerError" },
+          "501": { "$ref": "#/components/responses/NotImplemented" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/apps/{id}/stop": {
+      "post": {
+        "operationId": "stopApp",
+        "summary": "Stop",
+        "description": "No body. Timeout 15 seconds. A successful call then runs a proxy sync. container_id is the reference from the path, as given.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AppReference" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stopped.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/LifecycleResponse" },
+                "example": { "status": "stopped", "container_id": "hello", "proxy_sync": "synced" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/InvalidReference" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/InternalServerError" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/apps/{id}/start": {
+      "post": {
+        "operationId": "startApp",
+        "summary": "Start",
+        "description": "No body. Timeout 15 seconds, then up to 10 seconds for readiness. A successful call then runs a proxy sync. container_id is the reference from the path, as given.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AppReference" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Started.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/LifecycleReadinessResponse" },
+                "example": { "status": "running", "container_id": "hello", "proxy_sync": "synced", "readiness": "ready", "readiness_reason": "" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/InvalidReference" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/InternalServerError" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/apps/{id}/restart": {
+      "post": {
+        "operationId": "restartApp",
+        "summary": "Restart",
+        "description": "No body. Timeout 30 seconds, then up to 10 seconds for readiness. A successful call then runs a proxy sync. container_id is the reference from the path, as given.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AppReference" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Restarted.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/LifecycleReadinessResponse" },
+                "example": { "status": "restarted", "container_id": "hello", "proxy_sync": "synced", "readiness": "ready", "readiness_reason": "" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/InvalidReference" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/InternalServerError" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Authorization: Bearer <ATLAS_API_TOKEN>. Exactly one Authorization header is accepted. Not enforced when the Controller was started with ATLAS_API_AUTH=disabled."
+      }
+    },
+    "parameters": {
+      "AppReference": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Application reference: the app name, <name>_previous, or a Docker container ID or ID prefix of an Atlas-managed container. A hex-only name shorter than 12 characters refers only to the container named <name> or <name>_previous. A reference containing / (including an escaped %2F) is refused with 400.",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "requestBodies": {
+      "DeploySpec": {
+        "required": true,
+        "description": "Exactly one JSON object, at most 1 MiB. Unknown fields are rejected. Content-Type must be application/json.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/DeploySpec" }
+          }
+        }
+      }
+    },
+    "responses": {
+      "EventStream": {
+        "description": "NDJSON stream: one StreamEvent JSON object per line, flushed as it happens. It ends with exactly one error or success event; a stream that ends without one has an unknown outcome.",
+        "headers": {
+          "Cache-Control": {
+            "schema": { "type": "string", "const": "no-cache" }
+          }
+        },
+        "content": {
+          "application/x-ndjson": {
+            "schema": { "$ref": "#/components/schemas/StreamEvent" }
+          }
+        }
+      },
+      "BadDeploySpec": {
+        "description": "invalid JSON request, request must contain one JSON object, a validation message from docs/spec.md, or the reserved host_port message.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "invalidJSON": { "value": { "error": "invalid JSON request" } },
+              "multipleValues": { "value": { "error": "request must contain one JSON object" } },
+              "reservedPort": { "value": { "error": "host_port is reserved by Atlas: it is the controller's or the proxy's port; choose another host port" } }
+            }
+          }
+        }
+      },
+      "InvalidReference": {
+        "description": "The {id} reference contains /.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": { "error": "invalid container reference" }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Missing, duplicate or wrong bearer token.",
+        "headers": {
+          "WWW-Authenticate": {
+            "schema": { "type": "string", "const": "Bearer realm=\"atlas\"" }
+          },
+          "Cache-Control": {
+            "schema": { "type": "string", "const": "no-store" }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": { "error": "unauthorized" }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Request check failure (forbidden: non-loopback Host or browser request), or the container exists but is not Atlas-managed (Forbidden).",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "requestCheck": { "value": { "error": "forbidden" } },
+              "unmanaged": { "value": { "error": "Forbidden" } }
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No such container.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": { "error": "Not Found" }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "Invalid state or a held per-app lock. Messages include Conflict, Application operation in progress, the previous-version messages, Volume is not owned by this application, and the start/restart two-versions message (see docs/api.md, Error mapping).",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "conflict": { "value": { "error": "Conflict" } },
+              "busy": { "value": { "error": "Application operation in progress" } },
+              "previousExists": { "value": { "error": "Application has a previous version from an incomplete redeploy; roll it back or delete it first" } },
+              "volumeNotOwned": { "value": { "error": "Volume is not owned by this application" } }
+            }
+          }
+        }
+      },
+      "UnsupportedMediaType": {
+        "description": "Content-Type is not application/json.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": { "error": "content type must be application/json" }
+          }
+        }
+      },
+      "ImageNotFound": {
+        "description": "The image does not exist.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": { "error": "Docker image not found in registry" }
+          }
+        }
+      },
+      "ImagePullFailed": {
+        "description": "Any other image pull failure.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": { "error": "Failed to pull Docker image" }
+          }
+        }
+      },
+      "InternalServerError": {
+        "description": "Anything else, including timeouts.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": { "error": "Internal Server Error" }
+          }
+        }
+      },
+      "NotImplemented": {
+        "description": "The manager does not support this operation. Not expected with the real Controller.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" }
+          }
+        }
+      },
+      "ServiceUnavailable": {
+        "description": "Docker manager unavailable. Not expected with the real Controller.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": { "error": "Docker manager unavailable" }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "description": "Every JSON error body. Messages are fixed; raw Docker errors are only logged.",
+        "required": ["error"],
+        "properties": {
+          "error": { "type": "string" }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "required": ["status", "service"],
+        "properties": {
+          "status": { "type": "string", "const": "ok" },
+          "service": { "type": "string", "const": "atlas-controller" }
+        }
+      },
+      "ProxySyncOutcome": {
+        "type": "string",
+        "description": "Result of the proxy route sync that ran after a change. The operation succeeded whatever this value is; failed and deferred are retried by the periodic sync.",
+        "enum": ["synced", "unchanged", "failed", "deferred", "unavailable"]
+      },
+      "ReadinessStatus": {
+        "type": "string",
+        "enum": ["ready", "not_ready", "unknown"]
+      },
+      "ReadinessReason": {
+        "type": "string",
+        "description": "Empty when ready. not_ready reasons: exited, oom_killed, restarting, unhealthy, timeout, http_status. unknown reasons: proxy_unavailable, probe_unavailable, invalid_route_metadata, not_on_network, docker_unavailable, canceled.",
+        "enum": [
+          "",
+          "exited",
+          "oom_killed",
+          "restarting",
+          "unhealthy",
+          "timeout",
+          "http_status",
+          "proxy_unavailable",
+          "probe_unavailable",
+          "invalid_route_metadata",
+          "not_on_network",
+          "docker_unavailable",
+          "canceled"
+        ]
+      },
+      "SkippedRoute": {
+        "type": "object",
+        "required": ["container", "reason"],
+        "properties": {
+          "container": { "type": "string", "description": "12-character container ID." },
+          "reason": {
+            "type": "string",
+            "enum": ["incomplete route labels", "invalid route port", "invalid app name", "hostname mismatch", "duplicate hostname"]
+          }
+        }
+      },
+      "ProxyStatus": {
+        "type": "object",
+        "description": "Body of GET /proxy/status. Routes and skipped entries describe the last successful attempt.",
+        "required": [
+          "syncing",
+          "last_trigger",
+          "last_attempt",
+          "last_success",
+          "consecutive_failures",
+          "last_error_class",
+          "routes",
+          "skipped",
+          "skipped_routes"
+        ],
+        "properties": {
+          "syncing": { "type": "boolean", "description": "A sync is running now." },
+          "last_trigger": {
+            "type": "string",
+            "description": "What started the last attempt; empty before the first attempt.",
+            "enum": ["", "startup", "periodic", "deploy", "redeploy", "rollback", "stop", "start", "restart", "delete"]
+          },
+          "last_attempt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "RFC 3339 UTC time, null if it never happened."
+          },
+          "last_success": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "RFC 3339 UTC time, null if it never happened."
+          },
+          "consecutive_failures": { "type": "integer", "minimum": 0 },
+          "last_error_class": {
+            "type": "string",
+            "enum": ["", "docker_unavailable", "proxy_missing", "proxy_unmanaged", "proxy_unavailable", "timeout", "sync_failed"]
+          },
+          "routes": { "type": "integer", "minimum": 0 },
+          "skipped": { "type": "integer", "minimum": 0, "description": "Number of entries in skipped_routes." },
+          "skipped_routes": {
+            "type": "array",
+            "description": "Always an array.",
+            "items": { "$ref": "#/components/schemas/SkippedRoute" }
+          }
+        }
+      },
+      "AppSummary": {
+        "type": "object",
+        "description": "One entry of GET /apps.",
+        "required": ["id", "name", "image", "state", "status"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string", "description": "Docker name with its leading /." },
+          "image": { "type": "string" },
+          "state": { "type": "string", "description": "Docker state." },
+          "status": { "type": "string", "description": "Docker status text." }
+        }
+      },
+      "AppDetail": {
+        "type": "object",
+        "required": ["id", "name", "image", "state", "running", "restart_count", "exit_code"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string", "description": "Docker name with its leading /." },
+          "image": { "type": "string" },
+          "state": { "type": "string" },
+          "running": { "type": "boolean" },
+          "restart_count": { "type": "integer", "minimum": 0 },
+          "health": {
+            "type": "string",
+            "description": "Docker health status (for example starting, healthy or unhealthy); present only when the image defines a health check."
+          },
+          "exit_code": { "type": "integer", "description": "Last exit code; 0 while the container has not exited." }
+        }
+      },
+      "AppLogs": {
+        "type": "object",
+        "required": ["app", "logs"],
+        "properties": {
+          "app": { "type": "string", "description": "The reference from the path, as given." },
+          "logs": { "type": "string" }
+        }
+      },
+      "VolumeSpec": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "container_path"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$" },
+          "container_path": {
+            "type": "string",
+            "description": "Absolute, clean, not /, no whitespace, backslash, colon or NUL; not at or below /proc, /sys, /dev, /run or /var/run; unique per spec.",
+            "pattern": "^/"
+          },
+          "read_only": { "type": "boolean", "default": false }
+        }
+      },
+      "ReadinessSpec": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Empty, or a URL path starting with /. With a path the response must be 2xx or 3xx; without one any HTTP response to GET / counts as ready.",
+            "maxLength": 256,
+            "pattern": "^(/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*)?$"
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 120,
+            "default": 0,
+            "description": "0 or omitted selects the default of 30 seconds."
+          }
+        }
+      },
+      "DeploySpec": {
+        "type": "object",
+        "description": "Deploy spec (internal/docker/spec.go, validated by DeploySpec.Validate). See docs/spec.md for the validation messages and their order.",
+        "additionalProperties": false,
+        "required": ["name", "image", "host_port", "container_port", "memory_mb", "cpus"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "not": { "enum": ["atlas-proxy", "atlas-network"] }
+          },
+          "image": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^ \\t\\r\\n]+$"
+          },
+          "host_port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "Published on 127.0.0.1 only. The Controller's listen port and the proxy port 8080 are refused."
+          },
+          "container_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "memory_mb": { "type": "integer", "minimum": 64, "maximum": 4096 },
+          "cpus": { "type": "number", "minimum": 0.1, "maximum": 4.0 },
+          "env": {
+            "type": "object",
+            "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+            "additionalProperties": { "type": "string", "description": "Must not contain a NUL byte." }
+          },
+          "volumes": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/VolumeSpec" }
+          },
+          "readiness": { "$ref": "#/components/schemas/ReadinessSpec" }
+        }
+      },
+      "DeployResponse": {
+        "type": "object",
+        "description": "201 body of POST /deploy.",
+        "required": ["status", "app", "container_id", "proxy_sync", "readiness", "readiness_reason"],
+        "properties": {
+          "status": { "type": "string", "const": "deployed" },
+          "app": { "type": "string" },
+          "container_id": { "type": "string" },
+          "proxy_sync": { "$ref": "#/components/schemas/ProxySyncOutcome" },
+          "readiness": { "$ref": "#/components/schemas/ReadinessStatus" },
+          "readiness_reason": { "$ref": "#/components/schemas/ReadinessReason" }
+        }
+      },
+      "LifecycleResponse": {
+        "type": "object",
+        "description": "200 body of POST /apps/{id}/stop and DELETE /apps/{id}. container_id is the reference from the path, as given.",
+        "required": ["status", "container_id", "proxy_sync"],
+        "properties": {
+          "status": { "type": "string", "enum": ["stopped", "deleted"] },
+          "container_id": { "type": "string" },
+          "proxy_sync": { "$ref": "#/components/schemas/ProxySyncOutcome" }
+        }
+      },
+      "LifecycleReadinessResponse": {
+        "type": "object",
+        "description": "200 body of POST /apps/{id}/start and /restart. container_id is the reference from the path, as given.",
+        "required": ["status", "container_id", "proxy_sync", "readiness", "readiness_reason"],
+        "properties": {
+          "status": { "type": "string", "enum": ["running", "restarted"] },
+          "container_id": { "type": "string" },
+          "proxy_sync": { "$ref": "#/components/schemas/ProxySyncOutcome" },
+          "readiness": { "$ref": "#/components/schemas/ReadinessStatus" },
+          "readiness_reason": { "$ref": "#/components/schemas/ReadinessReason" }
+        }
+      },
+      "RollbackResponse": {
+        "type": "object",
+        "description": "200 body of POST /apps/{id}/rollback.",
+        "required": ["status", "container_id", "removed_container_id", "proxy_sync", "readiness", "readiness_reason"],
+        "properties": {
+          "status": { "type": "string", "const": "rolled_back" },
+          "container_id": { "type": "string", "description": "The restored container." },
+          "removed_container_id": { "type": "string", "description": "The removed container, or empty." },
+          "proxy_sync": { "$ref": "#/components/schemas/ProxySyncOutcome" },
+          "readiness": { "$ref": "#/components/schemas/ReadinessStatus" },
+          "readiness_reason": { "$ref": "#/components/schemas/ReadinessReason" }
+        }
+      },
+      "StreamEvent": {
+        "type": "object",
+        "description": "One NDJSON line of POST /deploy/stream or POST /redeploy/stream (internal/docker DeployEvent). Empty optional fields are omitted.",
+        "required": ["type", "stage", "message"],
+        "properties": {
+          "type": { "type": "string", "enum": ["progress", "error", "success"] },
+          "stage": {
+            "type": "string",
+            "description": "deployment, image, volume, container, readiness or proxy; redeploy streams also use redeploy and rollback."
+          },
+          "message": { "type": "string", "description": "Human-readable text; final events use fixed messages." },
+          "container_id": { "type": "string", "description": "On success, and on a redeploy error with rollback restored." },
+          "readiness": { "$ref": "#/components/schemas/ReadinessStatus" },
+          "readiness_reason": { "$ref": "#/components/schemas/ReadinessReason" },
+          "previous_container_id": { "type": "string", "description": "On redeploy success: the replaced container." },
+          "rollback": {
+            "type": "string",
+            "description": "On a redeploy error after the previous version was taken out of service.",
+            "enum": ["restored", "failed"]
+          }
+        }
+      }
+    }
+  }
+}

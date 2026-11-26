@@ -20,6 +20,9 @@ export default async function DashboardLayout({ children }: { children: React.Re
             <Link href="/apps" className="hover:text-foreground">
               Applications
             </Link>
+            <Link href="/deploy" className="hover:text-foreground">
+              Deploy
+            </Link>
           </nav>
           <div className="ml-auto">
             <LogoutButton />

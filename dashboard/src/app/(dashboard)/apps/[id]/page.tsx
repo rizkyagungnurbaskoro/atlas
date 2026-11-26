@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { AppActions } from "@/components/dashboard/app-actions";
 import { AutoRefresh } from "@/components/dashboard/auto-refresh";
 import { ControllerErrorAlert } from "@/components/dashboard/controller-error";
+import { LogsPanel } from "@/components/dashboard/logs-panel";
 import { HealthBadge, StateBadge } from "@/components/dashboard/status";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { appName } from "@/lib/format";
@@ -35,6 +37,9 @@ export default async function AppDetailPage({ params }: { params: Promise<{ id: 
             <div className="flex gap-2">
               <StateBadge state={app.data.state} />
             </div>
+            <div className="pt-2">
+              <AppActions name={id} running={app.data.running} />
+            </div>
           </CardHeader>
           <CardContent>
             <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
@@ -56,12 +61,16 @@ export default async function AppDetailPage({ params }: { params: Promise<{ id: 
           </CardContent>
         </Card>
       )}
-      <Card>
-        <CardHeader>
-          <CardTitle>Logs and actions</CardTitle>
-        </CardHeader>
-        <CardContent className="text-sm text-muted-foreground">Logs, lifecycle actions and redeploy arrive in milestone D2.</CardContent>
-      </Card>
+      {app.ok && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Logs</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <LogsPanel name={id} />
+          </CardContent>
+        </Card>
+      )}
     </>
   );
 }

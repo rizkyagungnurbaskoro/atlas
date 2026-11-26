@@ -7,22 +7,82 @@ import http from "node:http";
 const token = process.env.ATLAS_API_TOKEN;
 const port = Number(process.env.FAKE_CONTROLLER_PORT ?? 19100);
 let failApps = false;
-
-const apps = [
+const initialApps = () => [
   { id: "a1b2c3d4e5f6a1b2c3d4e5f6", name: "/hello", image: "nginx:1.30-alpine", state: "running", status: "Up 5 minutes" },
   { id: "b1b2c3d4e5f6a1b2c3d4e5f6", name: "/worker", image: "busybox:1.37", state: "exited", status: "Exited (0) 1 hour ago" },
   { id: "c1b2c3d4e5f6a1b2c3d4e5f6", name: "/hello_previous", image: "nginx:1.29-alpine", state: "exited", status: "Exited (0) 2 minutes ago" },
 ];
+let apps = initialApps();
 
 function send(res, status, body) {
   res.writeHead(status, { "Content-Type": "application/json" });
   res.end(JSON.stringify(body));
 }
 
+const find = (name) => apps.find((x) => x.name === `/${name}`);
+
+function lifecycle(res, name, action) {
+  const a = find(name);
+  if (!a) return send(res, 404, { error: "Not Found" });
+  if (action === "logs") {
+    return send(res, 200, { app: name, logs: "2026-11-26T10:00:01.000000000Z \u001b[32mlistening\u001b[0m on :80\n<script>alert(1)</script>\n" });
+  }
+  if (action === "stop") {
+    a.state = "exited";
+    a.status = "Exited (0) just now";
+    return send(res, 200, { status: "stopped", container_id: name, proxy_sync: "synced" });
+  }
+  a.state = "running";
+  a.status = "Up 1 second";
+  return send(res, 200, {
+    status: action === "start" ? "running" : "restarted",
+    container_id: name,
+    proxy_sync: "synced",
+    readiness: "not_ready",
+    readiness_reason: "http_status",
+  });
+}
+
+function deployStream(req, res) {
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => {
+    if (req.headers["content-type"] !== "application/json") return send(res, 415, { error: "content type must be application/json" });
+    const spec = JSON.parse(body);
+    if (find(spec.name)) return send(res, 409, { error: "Application operation in progress" });
+    res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-cache" });
+    const events = [
+      { type: "progress", stage: "deployment", message: "Deployment accepted" },
+      { type: "progress", stage: "image", message: `Checking image: ${spec.image}` },
+      { type: "progress", stage: "container", message: `Container started: ${spec.name}` },
+      { type: "progress", stage: "readiness", message: "Application is ready" },
+      { type: "progress", stage: "proxy", message: "Proxy routes synchronized" },
+    ];
+    if (spec.image === "missing:latest") {
+      events.splice(2);
+      events.push({ type: "error", stage: "deployment", message: "Docker image not found in registry" });
+    } else if (spec.image === "dropped:latest") {
+      events.splice(2);
+    } else {
+      apps.push({ id: "d".repeat(24), name: `/${spec.name}`, image: spec.image, state: "running", status: "Up 1 second" });
+      events.push({ type: "success", stage: "deployment", message: "Application deployed successfully", container_id: "d".repeat(64), readiness: "ready" });
+    }
+    let i = 0;
+    const tick = () => {
+      if (i >= events.length) return res.end();
+      res.write(JSON.stringify(events[i++]) + "\n");
+      setTimeout(tick, 50);
+    };
+    tick();
+  });
+}
+
 http
   .createServer((req, res) => {
     if (req.url?.startsWith("/__mode")) {
-      failApps = new URL(req.url, "http://x").searchParams.get("down") === "1";
+      const q = new URL(req.url, "http://x").searchParams;
+      failApps = q.get("down") === "1";
+      if (q.get("reset") === "1") apps = initialApps();
       return send(res, 200, { failApps });
     }
     if (req.headers.origin !== undefined || (req.headers["sec-fetch-site"] ?? "none") !== "none") {
@@ -43,6 +103,17 @@ http
         skipped: 0,
         skipped_routes: [],
       });
+    }
+    if (url === "/deploy/stream" && req.method === "POST") return deployStream(req, res);
+    const action = /^\/apps\/([a-z][a-z0-9_-]*)\/(stop|start|restart|logs)$/.exec(url);
+    if (action) return lifecycle(res, action[1], action[2]);
+    const del = /^\/apps\/([a-z][a-z0-9_-]*)$/.exec(url);
+    if (del && req.method === "DELETE") {
+      const a = find(del[1]);
+      if (!a) return send(res, 404, { error: "Not Found" });
+      if (a.state === "running") return send(res, 409, { error: "Conflict" });
+      apps = apps.filter((x) => x !== a);
+      return send(res, 200, { status: "deleted", container_id: del[1], proxy_sync: "synced" });
     }
     if (url === "/apps") return failApps ? send(res, 500, { error: "failed to list applications" }) : send(res, 200, apps);
     const m = /^\/apps\/([^/]+)$/.exec(url);

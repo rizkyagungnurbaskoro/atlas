@@ -79,3 +79,39 @@ export async function readJSON<T>(path: string, timeoutMs: number): Promise<T> {
   }
   return body as T;
 }
+
+export const MAX_BODY_BYTES = 1024 * 1024;
+
+export type BodyResult = { ok: true; raw: string } | { ok: false; response: Response };
+
+/** Reads a bounded request body that must be exactly one JSON object. */
+export async function readJSONObjectBody(req: Request, max = MAX_BODY_BYTES): Promise<BodyResult> {
+  const bad = (msg: string, status = 400): BodyResult => ({ ok: false, response: json(status, { error: msg }) });
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (declared > max) return bad("request body too large", 413);
+  if (!req.body) return bad("request must contain one JSON object");
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return bad("request body too large", 413);
+    }
+    chunks.push(value);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return bad("invalid JSON request");
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return bad("request must contain one JSON object");
+  }
+  return { ok: true, raw };
+}

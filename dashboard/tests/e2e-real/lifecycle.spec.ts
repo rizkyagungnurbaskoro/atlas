@@ -238,7 +238,7 @@ test("UI cancel during the readiness wait rolls the redeploy back", async ({ req
   test.setTimeout(300_000);
   // A failing path with a long timeout keeps the redeploy in its
   // readiness gate long enough to cancel it.
-  await redeployThroughUI("/atlas-e2e-missing", 60);
+  await redeployThroughUI("/atlas-e2e-missing", 20);
   await expect(page.getByTestId("stream-events")).toContainText("Waiting for application readiness", { timeout: 120_000 });
   await page.getByRole("button", { name: "Cancel redeploy" }).click();
   const dialog = page.getByRole("dialog", { name: `Cancel the redeploy of ${REAL.app}?` });
@@ -256,6 +256,11 @@ test("UI cancel during the readiness wait rolls the redeploy back", async ({ req
       { timeout: 90_000, intervals: [2_000] },
     )
     .toBe(0);
+  // The controller finishes the rollback (readiness check of the
+  // restored version, proxy sync) while holding the app's lock. A manual
+  // rollback with nothing to roll back is side-effect free: 409 while
+  // the lock is held, 404 once the app is idle again.
+  await expect.poll(async () => (await rollback(REAL.app)).status, { timeout: 120_000, intervals: [2_000] }).toBe(404);
   await expectRunning();
   await expectProxy(request, 200);
 });

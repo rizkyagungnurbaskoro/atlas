@@ -35,6 +35,16 @@ if (!addr) {
   process.exit(1);
 }
 
+// Presence checks before the server binds. The full validation (formats,
+// loopback controller URL) runs again in src/startup-check.ts.
+const missing = [];
+if (!process.env.ATLAS_DASHBOARD_PASSWORD_HASH) missing.push("ATLAS_DASHBOARD_PASSWORD_HASH");
+if (!process.env.ATLAS_API_TOKEN && process.env.ATLAS_API_AUTH !== "disabled") missing.push("ATLAS_API_TOKEN");
+if (missing.length > 0) {
+  console.error(`atlas-dashboard: configuration error: ${missing.join(" and ")} not set`);
+  process.exit(1);
+}
+
 const here = dirname(fileURLToPath(import.meta.url));
 // Works from the source tree (dashboard/scripts/start.mjs, after npm run
 // build) and from a packaged directory: the contents of .next/standalone

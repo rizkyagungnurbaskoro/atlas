@@ -201,8 +201,9 @@ is one operator, and the attacker does not know the password.
   React state. They never go into URLs, browser storage or logs, and are
   cleared after submit.
 - **In the BFF.** It never logs request bodies, headers or NDJSON
-  content. Each log line is `method route status duration`, nothing
-  more.
+  content. If an access log is added, each line is at most
+  `method route status duration`; v0.2.0 D1 and D2 log only startup
+  and configuration errors.
 - **On redeploy.** The Controller cannot return environment values, so
   the redeploy form cannot pre-fill them. The operator re-enters every
   value.
@@ -329,5 +330,9 @@ All routes need a session, except login. All non-GET routes need checks
   cookie without the `__Host-` prefix for loopback only.
 - **O3.** Use a dedicated dashboard hostname to reduce R1, or only
   document R1 (recommended for v0.2.0).
+- **O2 evidence (2026-11-26).** In Playwright WebKit on macOS the
+  `Secure` session cookie is not kept over `http://127.0.0.1`: login
+  succeeds, but the next page sends no cookie. Chromium and Firefox
+  keep it. The CI matrix runs Chromium and Firefox only.
 - **O4.** Confirm that v0.2.0 has no non-loopback bind, not even as an
   opt-in.

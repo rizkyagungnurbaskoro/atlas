@@ -9,6 +9,11 @@ a small JSON API on loopback. The `atlas` CLI is a client of this API
 > added, and existing fields, status codes and messages were kept.
 > Clients should ignore fields they do not know.
 
+A machine-readable OpenAPI 3.1 contract for every route below is in
+[`api/openapi.json`](../api/openapi.json). It describes the same routes,
+schemas and errors as this page. `cmd/controller/openapi_test.go` fails
+when the registered routes, response fields or enum values drift from it.
+
 ## Base URL
 
 `http://127.0.0.1:9000` by default. The listen address comes from

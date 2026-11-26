@@ -284,7 +284,7 @@ the browser: it holds `ATLAS_API_TOKEN`, keeps its own operator
 sessions, and calls the loopback controller. The browser never talks
 to the controller or Docker.
 
-The PRs are stacked: #28 → #29 → #30. Merge them in that order with
+The PRs are stacked: #28 → #29 → #30 → #32 → #33 → #34 (#31 is independent). Merge them in that order with
 merge commits, retargeting each to `main` after the one below it is
 merged.
 
@@ -294,13 +294,17 @@ merged.
 | API contract | `api/openapi.json` and route drift test | `feat/openapi-contract` | [#28](https://github.com/rizkyagungnurbaskoro/atlas/pull/28) | draft PR, CI green; reviewed: approve |
 | D1 Foundation | Scaffold, auth, sessions, CSRF, read-only BFF: overview, apps, app detail, proxy status; CI job | `feat/dashboard-d1` (base: #28) | [#29](https://github.com/rizkyagungnurbaskoro/atlas/pull/29) | draft PR, CI green; reviewed (approve with minor changes; F2-F5, F7, F9, F10, F12-F14 fixed) |
 | D2 Operations | Deploy with live progress, logs, start/stop/restart/delete | `feat/dashboard-d2` (base: D1) | [#30](https://github.com/rizkyagungnurbaskoro/atlas/pull/30) | draft PR, CI green; reviewed (approve with minor changes; F1, F6, F8, F11-F13 fixed) |
-| D3 Release flows | Redeploy, rollback, readiness and proxy states, authenticated Playwright E2E against a real controller | — | — | planned |
+| Design agents | `product-designer`, `frontend-design-engineer` | `chore/design-agents` | [#31](https://github.com/rizkyagungnurbaskoro/atlas/pull/31) | draft PR |
+| Cookie isolation | Dashboard on the `[::1]` host (R1), architect and reviewer findings fixed | `feat/dashboard-host-isolation` (base: #30) | [#32](https://github.com/rizkyagungnurbaskoro/atlas/pull/32) | draft PR, CI green; reviewed (approve with minor changes, fixed) |
+| UX pass | UX audit, design system, accessibility (axe clean, keyboard, 360px) | `feat/dashboard-ux` (base: #32) | [#33](https://github.com/rizkyagungnurbaskoro/atlas/pull/33) | draft PR, CI green; reviewed (approve with minor changes, fixed) |
+| D3 Release flows | Redeploy, rollback, readiness and proxy states; real-controller Playwright on the disposable CI daemon | `feat/dashboard-d3` (base: #33) | [#34](https://github.com/rizkyagungnurbaskoro/atlas/pull/34) | draft PR; reviewed (changes requested → fixed) |
 
 ## Next implementation task
 
-1. Dashboard program: D3 (redeploy, rollback, readiness and proxy
-   states, Playwright against a real controller on CI's disposable
-   daemon), stacked on #30. Owner decisions O1-O4 are in ADR-0012.
+1. Dashboard program: owner review and merge of #28 → #34 in order.
+   Owner decisions (2026-11-26): password login; Chromium and Firefox;
+   Safari without TLS unsupported; loopback-only; a distinct dashboard
+   host, which after security review is `[::1]` (ADR-0012 section 4).
 2. Owner decisions for v0.1.0, listed in
    [release-readiness.md](release-readiness.md#public-release-conditions):
    licence, security contact, publishing and signing, serving model,

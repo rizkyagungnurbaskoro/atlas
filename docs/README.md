@@ -57,6 +57,7 @@ Architecture decision records in [`adr/`](adr):
 | [0008](adr/0008-readiness.md) | Report bounded, read-only application readiness after start | Proposed |
 | [0009](adr/0009-redeploy-rollback.md) | Redeploy by recreate-with-rollback, gated on readiness | Accepted |
 | [0010](adr/0010-packaging.md) | Version metadata, a reproducible build script and build-only CI artifacts | Proposed |
+| [0011](adr/0011-single-controller-lock.md) | One controller per host, enforced with a flock(2) lock file | Proposed |
 
 The status is the one recorded in each ADR. "Proposed" ADRs are
 implemented on this branch but still await the owner's acceptance.

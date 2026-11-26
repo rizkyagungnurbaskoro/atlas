@@ -685,11 +685,20 @@ Restart=on-failure
 RestartSec=5
 # Graceful shutdown takes at most about 85s (see Stopping the controller).
 TimeoutStopSec=90
+# /run/atlas, created at the first start and kept until reboot, holds the
+# single-instance lock /run/atlas/controller.lock (see One controller
+# per host). 0755 lets a manual run by another user find the lock file.
+RuntimeDirectory=atlas
+RuntimeDirectoryMode=0755
+# Never remove /run/atlas (and so never unlink the lock) while the host
+# is up; /run is cleared at reboot.
+RuntimeDirectoryPreserve=yes
 
-# Sandboxing. The controller writes no files and never reads
-# ATLAS_HOME: it talks to Docker over the socket (proxy routes are
-# copied into atlas-proxy through the Docker API) and listens on
-# loopback TCP. atlas init (run separately, see install.md) is what
+# Sandboxing. Apart from its lock file in /run/atlas (RuntimeDirectory=
+# stays writable under ProtectSystem=strict), the controller writes no
+# files and never reads ATLAS_HOME: it talks to Docker over the socket
+# (proxy routes are copied into atlas-proxy through the Docker API) and
+# listens on loopback TCP. atlas init (run separately, see install.md) is what
 # writes ATLAS_HOME, and dockerd, not the controller, resolves the
 # proxy's bind mount, so no ReadWritePaths= is needed and ProtectHome=
 # does not matter even for an ATLAS_HOME under /home. HOME (the service
@@ -733,6 +742,47 @@ good start logs
 If you change the port, set `ATLAS_CONTROLLER_URL` to match for the CLI,
 for example `ATLAS_CONTROLLER_URL=http://127.0.0.1:19000`.
 
+### One controller per host
+
+The controller refuses to start while another controller holds its lock
+([ADR-0011](adr/0011-single-controller-lock.md)). Under the unit the lock
+is `/run/atlas/controller.lock` (from `RuntimeDirectory=atlas`); a
+manual run uses that file while the service runs, otherwise
+`$XDG_RUNTIME_DIR/atlas/controller.lock` or
+`$TMPDIR/atlas-<uid>/controller.lock`. A good start logs
+`controller lock: holding <path>`. A refused start exits with status 1,
+before Docker is contacted, and logs:
+
+```text
+Atlas Controller: another Atlas controller is running: lock /run/atlas/controller.lock is held (pid 1234 according to the lock file); stop it before starting another controller
+```
+
+or, for a manual run as a user other than root or the service user,
+once the service has started since boot (its lock file stays until
+reboot, whether or not the service is running):
+
+```text
+Atlas Controller: cannot open controller lock /run/atlas/controller.lock: permission denied; it belongs to the Atlas service user; run the controller as that user, or as root after systemctl stop atlas-controller; other users cannot run a controller on this host until reboot while the service's lock file exists
+```
+
+Stop the other controller (`sudo systemctl stop atlas-controller`, or
+the process with the logged pid) before starting another; never delete
+the lock file (`RuntimeDirectoryPreserve=yes` keeps it so that every
+controller locks the same file). For the permission error, run the
+controller as the service user, or as root after
+`sudo systemctl stop atlas-controller`; any other user cannot run a
+controller on this host until the next reboot, even with the service
+stopped. The kernel releases the lock whenever the holding process
+exits, including a crash or `SIGKILL`, so a leftover file never blocks a
+start. Under `Restart=on-failure` a refused service start is retried
+every 5 seconds until the other controller stops, including a manual run
+as root or the service user that took the lock while the service was
+stopped. `atlas init` does not
+take the lock, so the upgrade flow (init while the controller runs) is
+unchanged. The lock covers controllers on one host (per user for ad-hoc
+runs outside the service); it does not stop two hosts from sharing one
+Docker daemon.
+
 ## Troubleshooting
 
 | Symptom | Likely cause | What to do |
@@ -748,6 +798,7 @@ for example `ATLAS_CONTROLLER_URL=http://127.0.0.1:19000`.
 | `404` for every app after changing `ATLAS_BASE_DOMAIN` | Apps carry the old hostname label | Redeploy them, or restore the old value (see [Changing the base domain](#changing-the-base-domain)) |
 | `atlas init`: `Warning: atlas-proxy was created without runtime hardening` or `… uses the legacy image …` | Proxy created by an Atlas version before M12 | Nothing is broken; to adopt, [recreate the proxy](#recreating-the-proxy) |
 | `atlas init`: `proxy configuration file must be world-readable` | `default.conf` was created under a restrictive umask | `chmod 0644 <path>`, then run `atlas init` again |
+| Controller exits with `another Atlas controller is running: …` or `cannot open controller lock …` | A second controller was started, or a manual run is not the service user | Stop the other controller first, or run as the service user; see [One controller per host](#one-controller-per-host) |
 | A deploy is `not_ready`, or a redeploy rolls back, and `atlas apps logs` shows "Operation not permitted" or "Resource temporarily unavailable" | The image needs a dropped capability, a setuid binary, or more than 1024 tasks | See [Container runtime hardening](#container-runtime-hardening). A rolled-back redeploy leaves the previous (unhardened) version running; deploy an image that works without those privileges |
 
 After a daemon restart, the controller reconciles proxy routes on its

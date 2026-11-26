@@ -101,8 +101,9 @@ as skipped.
 
 - Changes made outside Atlas are picked up by polling, not instantly.
 - Status is not stored and is lost when the controller restarts.
-- Only one controller process should run. The lock does not work across
-  processes.
+- Only one controller process may run. The sync lock is per process, but
+  a second controller on the same host is refused at startup
+  ([ADR-0011](adr/0011-single-controller-lock.md)).
 - Leftover `created` containers from an interrupted deploy (ADR-0003) are
   not removed automatically. Remove them with
   `atlas apps delete <name> --yes`.

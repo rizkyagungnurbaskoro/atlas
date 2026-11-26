@@ -6,8 +6,9 @@ import { REAL } from "./env";
 // order in one browser page; a failure skips the rest, and
 // scripts/dashboard-e2e-test.sh removes whatever is left.
 //
-// Redeploy and rollback go through the BFF API from the signed-in page
-// (fetch with the CSRF token from /api/session), not through UI.
+// Redeploy and rollback are exercised twice: through the BFF API from
+// the signed-in page (fetch with the CSRF token from /api/session), and
+// through the redeploy page UI (redeployThroughUI).
 
 test.describe.configure({ mode: "serial" });
 
@@ -178,6 +179,7 @@ test("a redeploy whose readiness path 404s rolls back and the app keeps running"
   await expectProxy(request, 200);
   // The automatic rollback left no previous version behind.
   await page.goto("/apps");
+  await expect(page.getByTestId("apps-table").getByRole("link", { name: REAL.app, exact: true })).toBeVisible();
   await expect(page.getByTestId("apps-table").getByRole("link", { name: `${REAL.app}_previous`, exact: true })).toHaveCount(0);
 });
 
@@ -204,6 +206,7 @@ async function redeployThroughUI(readinessPath: string, timeoutSeconds: number) 
 
 async function expectNoPrevious() {
   await page.goto("/apps");
+  await expect(page.getByTestId("apps-table").getByRole("link", { name: REAL.app, exact: true })).toBeVisible();
   await expect(page.getByTestId("apps-table").getByRole("link", { name: `${REAL.app}_previous`, exact: true })).toHaveCount(0);
 }
 
@@ -247,6 +250,7 @@ test("UI cancel during the readiness wait rolls the redeploy back", async ({ req
     .poll(
       async () => {
         await page.goto("/apps");
+        await expect(page.getByTestId("apps-table").getByRole("link", { name: REAL.app, exact: true })).toBeVisible();
         return page.getByTestId("apps-table").getByRole("link", { name: `${REAL.app}_previous`, exact: true }).count();
       },
       { timeout: 90_000, intervals: [2_000] },

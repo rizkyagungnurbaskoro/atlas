@@ -22,6 +22,7 @@ export async function* readNDJSON(body: ReadableStream<Uint8Array>): AsyncGenera
   let skipping = false;
   const parse = (line: string): StreamItem | null => {
     if (line.trim() === "") return null;
+    if (line.length > MAX_LINE_BYTES / 3 && new TextEncoder().encode(line).byteLength > MAX_LINE_BYTES) return { kind: "invalid" };
     try {
       const v: unknown = JSON.parse(line);
       return isStreamEvent(v) ? { kind: "event", event: v } : { kind: "invalid" };
@@ -45,7 +46,8 @@ export async function* readNDJSON(body: ReadableStream<Uint8Array>): AsyncGenera
         const item = parse(line);
         if (item) yield item;
       }
-      if (buf.length > MAX_LINE_BYTES) {
+      // Cheap test first (a UTF-16 unit is 1-3 UTF-8 bytes), exact after.
+      if (buf.length > MAX_LINE_BYTES / 3 && new TextEncoder().encode(buf).byteLength > MAX_LINE_BYTES) {
         if (!skipping) yield { kind: "invalid" };
         skipping = true;
         buf = "";

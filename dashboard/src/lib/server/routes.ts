@@ -11,6 +11,24 @@ export type IdContext = { params: Promise<{ id: string }> };
 // up to 10 s for readiness.
 const LIFECYCLE_TIMEOUT_MS = { stop: 20_000, start: 30_000, restart: 45_000 } as const;
 const STREAM_TIMEOUT_MS = 10 * 60 * 1000;
+const MAX_ERROR_BODY_BYTES = 64 * 1024;
+
+async function readBounded(body: ReadableStream<Uint8Array>, max: number): Promise<string | null> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
 
 async function appId(ctx: IdContext): Promise<string | null> {
   const { id } = await ctx.params;
@@ -76,8 +94,9 @@ export function streamHandler(path: "/deploy/stream" | "/redeploy/stream") {
 
     const isNDJSON = upstream.contentType.split(";")[0]?.trim().toLowerCase() === "application/x-ndjson";
     if (upstream.status !== 200 || !isNDJSON) {
-      // Errors before the stream starts are plain JSON.
-      const text = await new Response(upstream.body).text();
+      // Errors before the stream starts are plain JSON (bounded read).
+      const text = await readBounded(upstream.body, MAX_ERROR_BODY_BYTES);
+      if (text === null) return json(502, { error: "controller response too large" });
       return mapControllerResponse(upstream.status, upstream.contentType, text);
     }
     return new Response(upstream.body, {

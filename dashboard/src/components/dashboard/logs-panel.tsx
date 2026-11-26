@@ -4,6 +4,7 @@ import { Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { AppLogs } from "@/lib/api/types";
+import { shouldPoll } from "@/lib/client/activity";
 import { apiFetch } from "@/lib/client/api";
 import { sanitizeLogText } from "@/lib/logtext";
 
@@ -20,8 +21,8 @@ export function LogsPanel({ name }: { name: string }) {
     if (paused) return;
     let stopped = false;
     let inFlight = false;
-    const load = async () => {
-      if (inFlight || document.visibilityState !== "visible") return;
+    const load = async (first = false) => {
+      if (inFlight || (!first && !shouldPoll())) return;
       inFlight = true;
       try {
         const res = await apiFetch(`/api/apps/${encodeURIComponent(name)}/logs`);
@@ -38,8 +39,8 @@ export function LogsPanel({ name }: { name: string }) {
         inFlight = false;
       }
     };
-    void load();
-    const id = window.setInterval(load, POLL_MS);
+    void load(true);
+    const id = window.setInterval(() => void load(), POLL_MS);
     return () => {
       stopped = true;
       window.clearInterval(id);
@@ -54,7 +55,7 @@ export function LogsPanel({ name }: { name: string }) {
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <p className="text-xs text-muted-foreground">Last 100 lines, refreshed every 5 seconds{paused ? " (paused)" : ""}.</p>
+        <p className="text-xs text-muted-foreground">Last 100 lines, refreshed every 5 seconds while you are active{paused ? " (paused)" : ""}.</p>
         <Button variant="ghost" size="sm" onClick={() => setPaused(!paused)}>
           {paused ? <Play className="size-4" /> : <Pause className="size-4" />}
           {paused ? "Resume" : "Pause"}

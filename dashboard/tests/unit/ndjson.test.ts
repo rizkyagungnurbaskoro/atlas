@@ -43,6 +43,14 @@ describe("readNDJSON", () => {
   });
 });
 
+describe("readNDJSON byte cap", () => {
+  it("counts UTF-8 bytes, not UTF-16 units", async () => {
+    const big = JSON.stringify({ type: "progress", stage: "x", message: "é".repeat(MAX_LINE_BYTES / 2 + 10) });
+    const items = await collect([big + "\n" + ev("progress", "after") + "\n"]);
+    expect(items.map((i) => i.kind)).toEqual(["invalid", "event"]);
+  });
+});
+
 describe("finalOutcome", () => {
   const p = { type: "progress" as const, stage: "image", message: "x" };
   it("is running until the stream ends, then unknown without a final event", () => {

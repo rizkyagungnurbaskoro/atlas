@@ -41,6 +41,18 @@ describe("buildSpec", () => {
     if (!r.ok) expect(r.errors[field]).toBeDefined();
   });
 
+  it("accepts env keys that name Object prototype members", () => {
+    const r = buildSpec({ ...valid, env: [{ key: "constructor", value: "a" }, { key: "toString", value: "b" }, { key: "__proto__", value: "c" }] });
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(Object.keys(r.spec.env!)).toEqual(["constructor", "toString", "__proto__"]);
+  });
+
+  it("refuses names that the controller would read as container IDs", () => {
+    const r = buildSpec({ ...valid, name: "deadbeefcafe" });
+    expect(r.ok).toBe(false);
+    expect(buildSpec({ ...valid, name: "deadbeefcaf" }).ok).toBe(true);
+  });
+
   it("flags bad and duplicate env keys", () => {
     const r = buildSpec({ ...valid, env: [{ key: "1BAD", value: "x" }, { key: "A", value: "1" }, { key: "A", value: "2" }] });
     expect(r.ok).toBe(false);

@@ -113,3 +113,38 @@ test("state-changing API calls without the CSRF token are refused", async ({ pag
   });
   expect(statuses).toEqual([403, 403, 403]);
 });
+
+const lastStream = async (page: Page) =>
+  (await (await page.request.get(`http://127.0.0.1:${E2E.controllerPort}/__last-stream`)).json()) as {
+    name: string;
+    completed: boolean;
+    closedEarly: boolean;
+  };
+
+test("progress arrives incrementally, and in-app navigation does not cancel the deploy", async ({ page }) => {
+  await login(page);
+  await fillDeploy(page, "slowapp", "slow:latest");
+  await page.getByRole("button", { name: "Deploy", exact: true }).click();
+  // The first event is visible while the stream is still running.
+  await expect(page.getByTestId("stream-events")).toContainText("Deployment accepted");
+  await expect(page.getByTestId("stream-success")).toHaveCount(0);
+
+  await page.getByRole("link", { name: "Applications" }).first().click();
+  await expect(page).toHaveURL(/\/apps$/);
+  await expect.poll(async () => (await lastStream(page)).completed, { timeout: 10_000 }).toBe(true);
+  expect((await lastStream(page)).closedEarly).toBe(false);
+  await page.reload();
+  await expect(page.getByTestId("apps-table").getByRole("link", { name: "slowapp", exact: true })).toBeVisible();
+});
+
+test("closing the tab mid-stream closes the upstream request (the controller cancels)", async ({ context }) => {
+  const page = await context.newPage();
+  await login(page);
+  await fillDeploy(page, "closeme", "slow:latest");
+  await page.getByRole("button", { name: "Deploy", exact: true }).click();
+  await expect(page.getByTestId("stream-events")).toContainText("Deployment accepted");
+  const probe = await context.newPage();
+  await page.close({ runBeforeUnload: false });
+  await expect.poll(async () => (await lastStream(probe)).closedEarly, { timeout: 10_000 }).toBe(true);
+  expect((await lastStream(probe)).name).toBe("closeme");
+});

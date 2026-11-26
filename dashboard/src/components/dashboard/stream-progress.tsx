@@ -32,7 +32,11 @@ export function useStream() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [running]);
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  // Deliberately no abort on unmount: an in-app navigation keeps the
+  // document (and this fetch) alive, so the operation continues and is
+  // not canceled behind the operator's back. Only an explicit Cancel or
+  // closing/reloading the page (which the beforeunload guard warns
+  // about) ends the stream.
 
   const start = useCallback(async (path: StreamPath, spec: DeploySpec) => {
     const ac = new AbortController();
@@ -87,7 +91,7 @@ export function StreamProgress({ run, onCancel, cancelLabel }: { run: StreamRun;
       {outcome.state === "running" && (
         <div className="flex items-center justify-between gap-3">
           <p className="flex items-center gap-2 text-sm">
-            <Loader2 className="size-4 animate-spin" aria-hidden /> In progress. Leaving this page cancels the operation.
+            <Loader2 className="size-4 animate-spin" aria-hidden /> In progress. Closing or reloading this tab cancels the operation.
           </p>
           {onCancel && (
             <Button variant="outline" size="sm" onClick={onCancel}>

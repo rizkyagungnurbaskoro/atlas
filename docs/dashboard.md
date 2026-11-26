@@ -10,9 +10,36 @@ The dashboard is optional. The Controller and the `atlas` CLI work
 without it, and the dashboard changes nothing in the API, the CLI or
 Docker.
 
-In this milestone (D1) the dashboard signs in the operator and shows
-read-only views: Controller health, proxy status, the app list and app
-details. Lifecycle actions come in later milestones.
+The dashboard signs in the operator and provides:
+
+- **Views:** Controller health, proxy status, the app list and app
+  details (D1).
+- **Operations (D2):**
+  - deploying with live progress
+  - recent logs
+  - start, stop, restart and delete; stop and delete ask you to type
+    the app name to confirm
+
+Redeploy and rollback come in D3.
+
+### Deploy progress and cancellation
+
+- **Live progress.** A deploy streams its progress into the page.
+- **Leaving the page.** Moving to another dashboard page does not
+  cancel the deploy: it continues, and the result shows up in the app
+  list.
+- **Canceling.** **Cancel deploy**, closing the tab, or reloading the
+  page closes the connection, and the Controller then cancels the
+  deploy. The browser warns before a close or a reload.
+- **Unknown outcome.** If the stream ends without a result, the page
+  says the outcome is unknown. Check the app list.
+
+### Environment values
+
+- They are entered in masked fields and sent once.
+- They are cleared from the form after submit.
+- They are never shown again, because the Controller does not return
+  them.
 
 ## Requirements
 
@@ -321,7 +348,7 @@ over plain HTTP (decision O2 in ADR-0012). To check again, run
   Do not open untrusted apps' `host_port`s in the browser profile you
   use for the dashboard: use a separate profile for the dashboard, and
   sign out when you are done.
-- **Logs.** In D1 the dashboard writes no request log, only startup
+- **Logs.** The dashboard writes no request log, only startup
   messages. It never logs request bodies, headers or the token
   (ADR-0012 allows at most `method route status duration` per request).
 - **CSRF.** Every state-changing request must come from the dashboard's

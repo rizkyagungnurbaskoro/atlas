@@ -52,6 +52,9 @@ export function buildSpec(f: DeployForm): BuildResult {
   const name = f.name.trim();
   if (!NAME.test(name)) errors.name = "1-40 lowercase letters, digits or hyphens, starting with a letter";
   else if (name === "atlas-proxy" || name === "atlas-network") errors.name = "This name is reserved by Atlas";
+  else if (name.length >= 12 && /^[0-9a-f]+$/.test(name)) {
+    errors.name = "Names of 12 or more hex digits are read as container IDs; add a letter outside a-f or a hyphen";
+  }
 
   if (f.image.trim() === "" || /\s/.test(f.image.trim())) errors.image = "Enter an image reference without spaces";
 
@@ -64,11 +67,11 @@ export function buildSpec(f: DeployForm): BuildResult {
   const cpus = Number(f.cpus);
   if (f.cpus.trim() === "" || !Number.isFinite(cpus) || cpus < 0.1 || cpus > 4) errors.cpus = "0.1-4.0";
 
-  const env: Record<string, string> = {};
+  const env: Record<string, string> = Object.create(null) as Record<string, string>;
   f.env.forEach((row, i) => {
     if (row.key === "" && row.value === "") return;
     if (!ENV_KEY.test(row.key)) errors[`env.${i}`] = "Letters, digits and _, not starting with a digit";
-    else if (row.key in env) errors[`env.${i}`] = "Duplicate variable";
+    else if (Object.hasOwn(env, row.key)) errors[`env.${i}`] = "Duplicate variable";
     else if (row.value.includes("\u0000")) errors[`env.${i}`] = "Value contains a NUL byte";
     else env[row.key] = row.value;
   });
@@ -98,7 +101,7 @@ export function buildSpec(f: DeployForm): BuildResult {
     container_port: containerPort!,
     memory_mb: memory!,
     cpus,
-    ...(Object.keys(env).length ? { env } : {}),
+    ...(Object.keys(env).length ? { env: { ...env } } : {}),
     ...(volumes.length ? { volumes } : {}),
     ...(readiness ? { readiness } : {}),
   };

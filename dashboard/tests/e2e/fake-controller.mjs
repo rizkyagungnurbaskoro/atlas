@@ -7,6 +7,8 @@ import http from "node:http";
 const token = process.env.ATLAS_API_TOKEN;
 const port = Number(process.env.FAKE_CONTROLLER_PORT ?? 19100);
 let failApps = false;
+// The last deploy stream: whether the client closed it before the end.
+let lastStream = { name: null, completed: false, closedEarly: false };
 const initialApps = () => [
   { id: "a1b2c3d4e5f6a1b2c3d4e5f6", name: "/hello", image: "nginx:1.30-alpine", state: "running", status: "Up 5 minutes" },
   { id: "b1b2c3d4e5f6a1b2c3d4e5f6", name: "/worker", image: "busybox:1.37", state: "exited", status: "Exited (0) 1 hour ago" },
@@ -63,15 +65,31 @@ function deployStream(req, res) {
       events.push({ type: "error", stage: "deployment", message: "Docker image not found in registry" });
     } else if (spec.image === "dropped:latest") {
       events.splice(2);
+    } else if (spec.image === "slow:latest") {
+      // Long enough to observe incremental delivery and navigation.
     } else {
       apps.push({ id: "d".repeat(24), name: `/${spec.name}`, image: spec.image, state: "running", status: "Up 1 second" });
       events.push({ type: "success", stage: "deployment", message: "Application deployed successfully", container_id: "d".repeat(64), readiness: "ready" });
     }
+    const slow = spec.image === "slow:latest";
+    const stream = { name: spec.name, completed: false, closedEarly: false };
+    lastStream = stream;
+    res.on("close", () => {
+      if (!stream.completed) stream.closedEarly = true;
+    });
     let i = 0;
     const tick = () => {
-      if (i >= events.length) return res.end();
+      if (res.destroyed) return;
+      if (i >= events.length) {
+        if (slow) {
+          apps.push({ id: "e".repeat(24), name: `/${spec.name}`, image: spec.image, state: "running", status: "Up 1 second" });
+          res.write(JSON.stringify({ type: "success", stage: "deployment", message: "Application deployed successfully", container_id: "e".repeat(64), readiness: "ready" }) + "\n");
+        }
+        stream.completed = true;
+        return res.end();
+      }
       res.write(JSON.stringify(events[i++]) + "\n");
-      setTimeout(tick, 50);
+      setTimeout(tick, slow ? 700 : 50);
     };
     tick();
   });
@@ -79,6 +97,7 @@ function deployStream(req, res) {
 
 http
   .createServer((req, res) => {
+    if (req.url === "/__last-stream") return send(res, 200, lastStream);
     if (req.url?.startsWith("/__mode")) {
       const q = new URL(req.url, "http://x").searchParams;
       failApps = q.get("down") === "1";

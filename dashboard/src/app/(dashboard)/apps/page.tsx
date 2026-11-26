@@ -4,6 +4,7 @@ import { AutoRefresh } from "@/components/dashboard/auto-refresh";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { ErrorState } from "@/components/dashboard/error-state";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { RollbackNotices } from "@/components/dashboard/rollback-panel";
 import { StatusIndicator } from "@/components/dashboard/status-indicator";
 import { Alert } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
@@ -56,6 +57,8 @@ export default async function AppsPage({ searchParams }: { searchParams: Promise
           Deleted {deleted}. Volumes were kept.
         </Alert>
       )}
+      {/* Always rendered here, so a rollback result survives the refresh that removes the row. */}
+      <RollbackNotices names={groups.filter((g) => g.previous).map((g) => g.name)} />
       {!apps.ok ? (
         <ErrorState title="Could not list applications" cause={apps.error} status={apps.status} retry="refresh" />
       ) : rows.length === 0 ? (

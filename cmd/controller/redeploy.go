@@ -502,7 +502,12 @@ func (run *redeployRun) serve(ctx context.Context, w http.ResponseWriter) {
 
 		if !stream.started {
 			// Nothing was streamed yet (preconditions): answer with the
-			// mapped status.
+			// mapped status. A shutdown that began after the handler's
+			// stopping check is reported like one that began before it.
+			if shutdown {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": msgShuttingDown})
+				return
+			}
 			writeRedeployAppError(w, run.spec.Name, err)
 			return
 		}

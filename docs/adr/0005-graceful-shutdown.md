@@ -197,10 +197,26 @@ No API, CLI, or on-disk format changes.
   while F4 is stopping the old version and that stop still runs for more
   than about 25s (F4 and the rollback together can then outlast the 85s
   budget); and a second signal, `SIGKILL` or an init-system kill, which
-  end the process without cleanup. Closes backlog item A-P2-3 in
+  end the process without cleanup.
+
+  Outcome unknown to the client although Docker was restored: when the
+  rollback uses most of its 60s, the informational readiness check of
+  the restored version (10s plus 5s slack) and the proxy sync that
+  follow it can run past the drain expiry. The forced `Close` then drops
+  the stream before its final event, and the CLI exits 2 ("ended
+  without a final result") even though the previous version runs.
+  `atlas apps list` shows it; there is no `<name>_previous` to roll
+  back.
+
+  A shutdown that starts between the handler's `stopping` check and the
+  derivation of the redeploy context, and cancels a precondition check
+  before anything was streamed, is also answered 503 with the same
+  message. Closes backlog item A-P2-3 in
   [architecture-audit.md](../architecture-audit.md) for the normal case.
   Tests: `TestRunServerShutdownCancelsRedeployGateAtDrainStart`,
   `TestRedeployRefusedWhileShuttingDown`,
+  `TestRedeployShutdownBeforeStreamAnswers503`,
+  `TestRedeployGateReadyAfterShutdownRollsBack`,
   `TestRedeployShutdownDuringPrepareReportsNothingChanged`,
   `TestRunServerShutdownDoesNotCancelManualRollback`,
   `TestNewServerShutdownSignalsRedeploys`

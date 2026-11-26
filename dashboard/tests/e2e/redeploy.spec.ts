@@ -46,7 +46,7 @@ test("app detail offers Redeploy (not for a previous version); the form fixes th
   await expect(name).toHaveValue("worker");
   await expect(name).toHaveAttribute("readonly", "");
   await expect(page.getByLabel("Image")).toHaveValue("busybox:1.37");
-  await expect(page.getByTestId("redeploy-note")).toContainText("Environment values are not stored; enter all of them again.");
+  await expect(page.getByTestId("redeploy-note")).toContainText("Environment values, ports, limits and the readiness check are not stored");
 
   // Ports and limits are not prefilled: an empty submit lists them.
   await page.getByRole("button", { name: "Redeploy worker", exact: true }).click();
@@ -86,6 +86,15 @@ test("success: Redeployed worker with readiness and proxy; env values are never 
   expect(page.url()).not.toContain("s3cr3t");
   const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
   expect(stored).not.toContain("s3cr3t");
+
+  // A resubmit without retyping the value is refused, never sent as "".
+  const bodies: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/redeploy/stream")) bodies.push(r.postData() ?? "");
+  });
+  await page.getByRole("button", { name: "Redeploy worker", exact: true }).click();
+  await expect(page.getByText("Enter the value again or remove the variable", { exact: true })).toBeVisible();
+  expect(bodies).toEqual([]);
 
   await outcome.getByRole("link", { name: "Open worker" }).click();
   await expect(page.getByTestId("app-detail")).toContainText("nginx:1.31-alpine");

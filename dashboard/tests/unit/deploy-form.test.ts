@@ -77,3 +77,14 @@ describe("buildSpec", () => {
     }
   });
 });
+
+describe("cleared env values", () => {
+  it("a row whose value was cleared after a submit must be re-entered or removed", () => {
+    const r = buildSpec({ ...valid, env: [{ key: "TOKEN", value: "", cleared: true }] });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors["env.0"]).toMatch(/Enter the value again/);
+    expect(buildSpec({ ...valid, env: [{ key: "TOKEN", value: "new", cleared: true }] }).ok).toBe(true);
+    // A never-filled empty value is still allowed (an explicit empty variable).
+    expect(buildSpec({ ...valid, env: [{ key: "EMPTY", value: "" }] }).ok).toBe(true);
+  });
+});

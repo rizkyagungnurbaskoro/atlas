@@ -91,3 +91,21 @@ describe("classifyRollback", () => {
     expect(classifyRollback(409, { error: message })).toEqual({ kind: "manual", message });
   });
 });
+
+describe("classifyRedeploy never claims nothing changed after the current version was touched", () => {
+  const err = (extra: Partial<StreamEvent>): StreamEvent => ({ type: "error", stage: "redeploy", message: "Redeploy failed", ...extra });
+  const run = (events: StreamEvent[]) => ({ events, outcome: finalOutcome(events, true), requestStatus: null, requestError: null });
+  it("a rollback-stage error without a rollback field is unknown", () => {
+    expect(classifyRedeploy(run([err({ stage: "rollback" })])).kind).toBe("unknown");
+  });
+  it("an unexpected rollback value is unknown", () => {
+    expect(classifyRedeploy(run([err({ rollback: "partial" as never })])).kind).toBe("unknown");
+  });
+  it("an error after 'Keeping current version as' is unknown", () => {
+    const keep: StreamEvent = { type: "progress", stage: "redeploy", message: "Keeping current version as hello_previous" };
+    expect(classifyRedeploy(run([keep, err({})])).kind).toBe("unknown");
+  });
+  it("a plain early error is still nothing-changed", () => {
+    expect(classifyRedeploy(run([err({ message: "Docker image not found in registry" })])).kind).toBe("nothing-changed");
+  });
+});

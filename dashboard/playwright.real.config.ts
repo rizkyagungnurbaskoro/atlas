@@ -19,6 +19,6 @@ export default defineConfig({
   expect: { timeout: 30_000 },
   globalTimeout: 540_000,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
-  use: { baseURL: REAL.baseURL, trace: "retain-on-failure", actionTimeout: 30_000 },
+  use: { baseURL: REAL.baseURL, trace: "off" /* traces would record the per-run password */, actionTimeout: 30_000 },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 });

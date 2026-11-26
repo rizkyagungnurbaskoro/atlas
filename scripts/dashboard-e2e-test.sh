@@ -381,7 +381,8 @@ mkdir -p "$RUN_DIR/home" "$RUN_DIR/tmp"
 export ATLAS_HOME=$RUN_DIR/home TMPDIR=$RUN_DIR/tmp
 
 # The token is generated into a 0600 file and read back from it; it is
-# exported for the CLI, the controller and the dashboard only.
+# exported to the commands below; Playwright, npm run build and
+# hash-password run with env -u ATLAS_API_TOKEN.
 TOKEN_FILE=$STATE/api-token
 (umask 077 && openssl rand -hex 32 >"$TOKEN_FILE") || die 2 "openssl rand failed"
 ATLAS_API_TOKEN=$(cat "$TOKEN_FILE")

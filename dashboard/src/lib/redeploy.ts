@@ -57,6 +57,14 @@ export function classifyRedeploy(run: RedeployRunInput): RedeployOutcome {
   }
   if (event.rollback === "restored") return { kind: "restored", event };
   if (event.rollback === "failed") return { kind: "rollback-failed", message: event.message };
+  // "Nothing changed" only when the current version was provably never
+  // touched: no rollback stage, no rollback field, and no "Keeping
+  // current version as <name>_previous" progress. Otherwise unknown.
+  const touched =
+    event.stage === "rollback" ||
+    event.rollback !== undefined ||
+    run.events.some((e) => e.stage === "redeploy" && e.message.startsWith("Keeping current version as "));
+  if (touched) return { kind: "unknown", requestError: event.message };
   return { kind: "nothing-changed", message: event.message, status: null };
 }
 

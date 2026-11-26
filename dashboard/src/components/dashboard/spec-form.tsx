@@ -114,7 +114,8 @@ export function SpecForm({ initial, fixedName = false, verb, ariaLabel, submitLa
     // them as soon as they have been sent. Keys and other fields stay.
     const spec = built.spec;
     const hadEnvValues = form.env.some((r) => r.value !== "");
-    const cleared: DeployForm = { ...form, env: form.env.map((r) => ({ key: r.key, value: "" })) };
+    // Rows with a key are marked so a resubmit cannot silently send "".
+    const cleared: DeployForm = { ...form, env: form.env.map((r) => ({ key: r.key, value: "", cleared: r.key !== "" })) };
     setForm(cleared);
     const final = await submit(spec);
     if (final?.requestStatus === 400 && final.outcome.state === "error") {

@@ -12,6 +12,11 @@ let streamClosed = false;
 
 beforeAll(async () => {
   fake = await startFakeController((c, res) => {
+    if (c.url === "/redeploy/stream" && c.body.includes('"busy"')) {
+      res.writeHead(409, { "Content-Type": "application/json" });
+      res.end('{"error":"Application has a previous version from an incomplete redeploy; roll it back or delete it first"}');
+      return;
+    }
     if (c.url === "/redeploy/stream") {
       res.writeHead(200, { "Content-Type": "application/x-ndjson" });
       res.end('{"type":"error","stage":"rollback","message":"Redeploy failed; the previous version was restored","container_id":"abc","readiness":"ready","rollback":"restored"}\n');
@@ -179,5 +184,18 @@ describe("D3 routes", () => {
     );
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('"rollback":"restored"');
+  });
+});
+
+describe("D3 redeploy route checks", () => {
+  it("needs the CSRF token and passes a pre-stream 409 through as JSON", async () => {
+    const { cookie, csrf } = await session();
+    const { POST } = await import("@/app/api/redeploy/stream/route");
+    const url = `${ORIGIN}/api/redeploy/stream`;
+    const h = { ...base, cookie, "content-type": "application/json" };
+    expect((await POST(new Request(url, { method: "POST", headers: h, body: '{"name":"hello"}' }))).status).toBe(403);
+    const busy = await POST(new Request(url, { method: "POST", headers: { ...h, "x-csrf-token": csrf }, body: '{"name":"busy"}' }));
+    expect(busy.status).toBe(409);
+    expect(((await busy.json()) as { error: string }).error).toMatch(/incomplete redeploy/);
   });
 });

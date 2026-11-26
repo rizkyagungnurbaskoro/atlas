@@ -23,6 +23,8 @@ export function isAmbiguousHexName(name: string): boolean {
 
 export function unavailableResponse(e: ControllerUnavailable): Response {
   if (e.kind === "timeout") return json(504, { error: "controller timed out" });
+  // 504 so clients treat it as "no controller answer": it may have acted.
+  if (e.kind === "no_answer") return json(504, { error: "controller closed the connection without answering" });
   if (e.kind === "too_large") return json(502, { error: "controller response too large" });
   return json(502, { error: "controller unreachable" });
 }

@@ -15,7 +15,7 @@ import type { StreamEvent } from "@/lib/api/types";
 import { emptyForm, type DeployForm } from "@/lib/deploy-form";
 import { classifyRedeploy, streamProxySync, type RedeployOutcome } from "@/lib/redeploy";
 
-const ENV_NOTE = "Environment values are not stored; enter all of them again.";
+const ENV_NOTE = "Environment values, ports, limits and the readiness check are not stored; enter all of them again.";
 
 // Inspect returns only the image: ports, limits, volumes and env must be
 // entered again (design-system.md, D3 "Redeploy"). No deploy defaults,

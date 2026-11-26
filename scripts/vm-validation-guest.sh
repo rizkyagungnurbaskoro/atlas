@@ -583,8 +583,8 @@ phase_post_reboot() {
 
 	load_token
 	cli list2 30 apps list || fail apps-list-after-reboot "atlas apps list failed"
-	grep -Eq "^$APP1[[:space:]].*[[:space:]]running[[:space:]]" "$OUT/list2.out" || fail apps-list-after-reboot "$APP1 is not listed as running"
-	grep -Eq "^$APP2[[:space:]].*[[:space:]]exited[[:space:]]" "$OUT/list2.out" || fail apps-list-after-reboot "$APP2 is not listed as exited"
+	grep -Eq "^${APP1}[[:space:]].*[[:space:]]running[[:space:]]" "$OUT/list2.out" || fail apps-list-after-reboot "$APP1 is not listed as running"
+	grep -Eq "^${APP2}[[:space:]].*[[:space:]]exited[[:space:]]" "$OUT/list2.out" || fail apps-list-after-reboot "$APP2 is not listed as exited"
 	pass apps-list-after-reboot "atlas apps list: $APP1 running, $APP2 exited"
 
 	step "proxy, app 1, marker, app 2"

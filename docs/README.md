@@ -32,6 +32,8 @@ the document is a bug.
   lifecycle and manual migration.
 - [Security](security.md): threat model, request checks, API token,
   loopback-only addresses, SSH tunnels, residual risks.
+- [Dashboard](dashboard.md): build, password hash, configuration,
+  systemd unit, SSH tunnel, browser support and troubleshooting.
 
 ## Development
 
@@ -58,6 +60,7 @@ Architecture decision records in [`adr/`](adr):
 | [0009](adr/0009-redeploy-rollback.md) | Redeploy by recreate-with-rollback, gated on readiness | Accepted |
 | [0010](adr/0010-packaging.md) | Version metadata, a reproducible build script and build-only CI artifacts | Proposed |
 | [0011](adr/0011-single-controller-lock.md) | One controller per host, enforced with a flock(2) lock file | Proposed |
+| [0012](adr/0012-web-dashboard.md) | Web dashboard as a server-side backend (BFF) for the loopback Controller | Proposed |
 
 The status is the one recorded in each ADR. "Proposed" ADRs are
 implemented on this branch but still await the owner's acceptance.

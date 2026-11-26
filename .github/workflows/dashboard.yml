@@ -1,0 +1,111 @@
+name: dashboard
+
+on:
+  pull_request:
+    paths:
+      - "dashboard/**"
+      - "api/openapi.json"
+      - ".github/workflows/dashboard.yml"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dashboard-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  dashboard:
+    name: api types, lint, typecheck, unit, build, e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: dashboard
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      # The dashboard never talks to Docker; make any accidental use fail.
+      DOCKER_HOST: unix:///tmp/atlas-ci-no-docker.sock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: dashboard/.nvmrc
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: node version
+        run: node --version && npm --version
+
+      - name: npm ci
+        run: npm ci
+
+      - name: OpenAPI types drift
+        # src/lib/api/schema.d.ts must match what openapi-typescript
+        # generates from api/openapi.json (ADR-0012, section 14).
+        run: |
+          if [ ! -f ../api/openapi.json ]; then
+            echo "::error file=api/openapi.json::api/openapi.json is missing; the dashboard's generated API types cannot be checked (the spec comes from the OpenAPI contract change)"
+            exit 1
+          fi
+          npm run check:api
+
+      - name: lint
+        run: npm run lint
+
+      - name: typecheck
+        run: npm run typecheck
+
+      - name: unit tests
+        run: npm test
+
+      - name: build
+        # A canary token in the build environment: the next step proves it
+        # never reaches the built assets (ADR-0012, threat model).
+        env:
+          ATLAS_API_TOKEN: atlas-ci-canary-token-5f0c2a9e1b7d4c3a8e6f
+        run: npm run build
+
+      - name: canary token is not in build output
+        env:
+          CANARY: atlas-ci-canary-token-5f0c2a9e1b7d4c3a8e6f
+        run: |
+          for d in .next/static .next/standalone; do
+            [ -d "$d" ] || { echo "::error::$d is missing after build"; exit 1; }
+          done
+          status=0
+          grep -rlF --exclude-dir=node_modules -- "$CANARY" .next/static .next/standalone || status=$?
+          case "$status" in
+            0) echo "::error::the build-time ATLAS_API_TOKEN canary was found in the files above"; exit 1 ;;
+            1) echo "Canary not found in .next/static or .next/standalone." ;;
+            *) echo "::error::grep failed with status $status"; exit 1 ;;
+          esac
+
+      - name: npm audit (informational)
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: install Playwright browsers
+        run: npx playwright install --with-deps chromium firefox
+
+      - name: e2e tests
+        env:
+          CI: "1"
+        run: npm run test:e2e
+
+      - name: upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: |
+            dashboard/playwright-report/
+            dashboard/test-results/
+          retention-days: 7
+          if-no-files-found: ignore

@@ -36,8 +36,10 @@ if (!addr) {
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
-// Works from the source tree (after npm run build) and from a packaged
-// standalone directory where this script sits next to server.js.
+// Works from the source tree (dashboard/scripts/start.mjs, after npm run
+// build) and from a packaged directory: the contents of .next/standalone
+// with this script copied to <dir>/scripts/start.mjs, so <dir>/server.js
+// is one level up (docs/dashboard.md, Packaging).
 const candidates = [join(here, "..", ".next", "standalone", "server.js"), join(here, "..", "server.js")];
 const server = candidates.find((p) => existsSync(p));
 if (!server) {

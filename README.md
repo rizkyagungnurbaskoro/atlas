@@ -79,6 +79,7 @@ The [documentation index](docs/README.md) lists everything. Most used:
 - [Proxy reconciliation](docs/reconciliation.md)
   ([ADR-0004](docs/adr/0004-proxy-reconciliation.md))
 - [Volume ownership](docs/volumes.md) and [Security](docs/security.md)
+- [Web dashboard](docs/dashboard.md) ([ADR-0012](docs/adr/0012-web-dashboard.md))
 - [Project overview](docs/00-project-overview.md) (original planning
   document, partly out of date)
 

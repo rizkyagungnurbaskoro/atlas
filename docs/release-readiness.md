@@ -1,37 +1,37 @@
 # Atlas release readiness (MVP)
 
-Status as of 2026-11-25. The release candidate is the tip of draft PR #19
-(`mvp/m12-release-hardening`), which is stacked on draft PRs #9–#18.
-Nothing is merged or published; both need owner approval.
+Status as of 2026-11-26. `main` is `0ff5e61` (M1–M12, PRs #9–#19,
+merged). The v0.1.0 candidate is `main` plus six stabilization draft
+PRs (#20–#25). Merged in that order (#20, #24, #23, #22, #21, #25) they
+apply cleanly, and the combined tree passes every check (draft PR #26,
+do-not-merge). The stabilization PRs need the owner's merge; nothing is
+published.
 
 Companion documents:
 [security-audit.md](security-audit.md),
 [architecture-audit.md](architecture-audit.md),
 [operational-readiness.md](operational-readiness.md),
-[mvp-progress.md](mvp-progress.md).
+[mvp-progress.md](mvp-progress.md),
+[proposals/license-and-distribution.md](proposals/license-and-distribution.md).
 
 ## Decision
 
 | Release tier | Verdict | Restrictions or blockers |
 |---|---|---|
-| Local technical alpha (the owner's own machine) | **GO** after the stack is merged | None beyond the trust model below |
-| Private invited beta (invitees run it on their own single-operator Linux hosts) | **CONDITIONAL GO** | See [Beta conditions](#beta-conditions) |
-| Public single-host self-hosted MVP | **NO-GO** | See [Public release blockers](#public-release-blockers) |
-| Commercial production hosting | **NO-GO** | Needs new architecture (multi-user auth, tenant isolation, TLS ingress, HA, backups, observability) |
+| Local technical alpha (the owner's own machine) | **GO** | None beyond the trust model below |
+| Private invited beta (invitees run it on their own single-operator Linux hosts) | **CONDITIONAL GO** | Merge #20–#25, then [Beta conditions](#beta-conditions): usage terms (R-15) and the trust model |
+| Public single-host self-hosted MVP (v0.1.0) | **CONDITIONAL GO: no engineering blocker remains; not publishable until the owner decisions are made** | [Public release conditions](#public-release-conditions): merge #20–#25, licence and `SECURITY.md`, publishing and signing, ADR acceptance, the release-candidate checklist on `main` |
+| Commercial production hosting | **NO-GO** | Needs new architecture (multi-user auth, tenant isolation, built-in TLS ingress, HA, backups, observability) |
 
-**FINAL ATLAS RELEASE VERDICT (first public self-hosted release): NO-GO.**
-Atlas is a **CONDITIONAL GO** for a private invited beta, and a GO for
-local technical alpha use.
+No P0 or P1 finding is open. Every P2 engineering item that blocked the
+public tier is fixed in a draft PR and verified on CI:
 
-No P0 or P1 finding is open. The public release is blocked by:
+- R-1, shutdown versus rollback: #23;
+- R-2, VM install and reboot: #21;
+- R-6, single controller: #22.
 
-- owner decisions that are still pending: merging, publishing and
-  signing a release, a licence and a security-disclosure policy;
-- verification that has not been done: a real-host reboot under
-  systemd;
-- one P2 code defect still open: the shutdown/rollback window (R-1);
-- documented limitations a public user would hit: loopback-only
-  serving with no TLS.
+What remains for v0.1.0 is owner decisions (R-3 confirmation, R-4,
+R-15, ADR acceptance) and the final checklist run on the merged `main`.
 
 ## Trust model (applies to every tier)
 
@@ -123,12 +123,12 @@ Fixed findings are listed with their tests in
 
 | ID | Sev | Finding | Impact | Recommended action | Owner | Blocks |
 |---|---|---|---|---|---|---|
-| R-1 | P2 | A controller shutdown during a redeploy can cut off the rollback (about 25s after the drain expires, `cmd/controller/shutdown.go`) | The app is left in D2–D6 until a manual `atlas apps rollback` | Wait for in-flight redeploy settlements before closing the Docker manager; for now, documented | go-engineer | Public |
-| R-2 | P2 | Host reboot and systemd recovery not verified on a real host (boot ordering, `Restart=` when Docker is not yet up, `ProtectSystem=strict` with the Docker socket, group membership of `atlas`) | Boot ordering, `Restart=` and sandbox directives unproven | Run the documented install on a disposable Linux VM and reboot it; record the result | platform-engineer | Public |
-| R-3 | P2 | Apps are served on loopback only and Atlas has no TLS | Public users must run their own TLS front proxy | Owner decision on the non-loopback opt-in (ADR-0007), plus front-proxy guide | owner + architect | Public |
+| R-1 | — | (Fixed in **#23**, pending merge: shutdown cancels uncommitted redeploys at drain start, so the rollback runs inside the drain with its full budget; new redeploys get 503. Verified on CI's real daemon: a SIGTERM during a 120s gate makes the controller exit 0 after 4s, with "Previous version restored." and the same container and volume marker. Remaining manual cases are in ADR-0005: hung Docker, a slow stop, a second signal or SIGKILL) | — | — | go-engineer | — |
+| R-2 | — | (Verified by **#21**, pending merge: a disposable Ubuntu 24.04 VM booted with QEMU and KVM inside a GitHub-hosted runner. It followed install.md and runtime.md as written, rebooted, and recovered. **All 10 phases PASS** on #21 (run 45739442566) and on the combined tree (run 45741414437): the unit started after Docker; the app, proxy and volume data came back; a deliberately stopped app stayed stopped; failed-redeploy rollback; SIGKILL then systemd restart then manual rollback; clean `systemctl stop`; the lock at `/run/atlas`. Docker Engine 29.10.1) | — | — | platform-engineer | — |
+| R-3 | P2 | Apps are served on loopback only and Atlas has no TLS | Public users must run their own TLS front proxy | **Recommended v0.1.0 model, documented in #21** (runtime.md, *Serving apps to other machines*): an operator-managed TLS proxy (Caddy or nginx examples) forwarding to `127.0.0.1:8080` with `Host` preserved; DNS per app or a wildcard; firewall open only on 80/443. Owner to confirm the model and record ADR-0007 decision (a) as "not in v0.1.0". Known limitation: `X-Forwarded-Proto` is always `http` (an architect-proposed one-line `map` fix is backlog); no WebSockets | owner | Public (decision only) |
 | R-4 | P2 | No published, signed release | Users must build from source; checksums prove integrity, not origin | Owner approval for release publishing and signing (ADR-0010) | owner | Public |
 | R-5 | P2 | Hardening problems that appear only after commit cannot be rolled back by Atlas | A redeploy that passes readiness but fails under load stays broken until redeployed with a fix | Documented, with a pre-upgrade check. Later: keep the previous container after the first hardened redeploy, or a per-app opt-out ADR | architect | Beta (documented) |
-| R-6 | P2 | Only one controller should run, but nothing enforces it | Two controllers lose the busy guarantee | Startup `flock`; documented for now | go-engineer | Public |
+| R-6 | — | (Fixed in **#22**, pending merge: a `flock(2)` lock taken before any Docker contact, ADR-0011. Verified on CI: a second controller on another port is refused with "another Atlas controller is running". In the VM journal the lock is held at `/run/atlas/controller.lock` after reboot and after a SIGKILL restart) | — | — | go-engineer | — |
 | R-7 | P2 | No isolation between apps, egress to cloud metadata, no disk quotas | One app can reach or starve another | Documented with `DOCKER-USER` example; per-app networks need an ADR | architect | Commercial |
 | R-8 | — | (Fixed in `3dc69da`: hex-only app names under 12 characters never resolve to another app; security-audit S-20) | — | — | — | — |
 | R-9 | P3 | Apps not redeployed since M12 run unhardened, with no warning | Operators may assume hardening | Add hardening gaps to `atlas apps inspect` | go-engineer | — |
@@ -138,53 +138,55 @@ Fixed findings are listed with their tests in
 | R-13 | P3 | `infra/nginx/*` is stale; `cmd/proxycheck` mutating flags; Docker types in `cmd/controller/reconcile.go`; one-shot startup scan | Maintainability | Backlog | architect | — |
 | R-14 | P3 | No Dependabot or Renovate, and govulncheck runs only on PRs and pushes | A vulnerability disclosed after a release goes unnoticed until the next PR | Owner decision on Dependabot (it opens PRs automatically); a scheduled govulncheck workflow | owner + platform-engineer | — |
 | R-15 | P2 | No licence (README: "To be determined") and no `SECURITY.md` disclosure policy. Found by the reviewer (F2) | A public release cannot legally be used or redistributed, and reporters have no channel | Owner chooses a licence and a disclosure contact | owner | Public; beta (give invitees usage terms) |
-| R-17 | P3 | Supported-environment claims are wider than tested: only linux/amd64, Docker 28.0.4 and cgroup v2 run on CI | arm64 runtime, Docker 29.x, cgroup v1 (PID and swap limits), rootless Docker and userns-remap are unproven | Narrow the documented claims, or add a CI matrix | platform-engineer | Public (narrow the claim) |
+| R-17 | P3 | Supported-environment claims are wider than tested. Runtime is tested on linux/amd64 and cgroup v2 only: Docker 28.0.4 (integration/e2e) and 29.10.1 (VM) | arm64 runtime, cgroup v1 (PID and swap limits), rootless Docker and userns-remap are unproven | Narrow the documented claims, or add a CI matrix | platform-engineer | Public (narrow the claim) |
 | R-18 | P3 | Deleting `<app>_previous` checks only "managed and stopped"; the D5-only rule lives in the startup hint and the docs | An operator who ignores the hint can discard the last working version in D3, D4 or D6 (containers only; volumes kept) | Refuse with 409 unless `<app>` is owned and running, plus an ADR-0009 note | go-engineer + architect | — |
 | R-19 | P3 | The reserved proxy port is hard-coded to 8080; the controller does not read `ATLAS_PROXY_ADDR` (`cmd/controller/security.go:77-93`) | With a custom proxy port that port is not reserved, and 8080 is reserved for nothing | Read the proxy port from `ATLAS_PROXY_ADDR` or from `atlas-proxy` | go-engineer | — |
 | R-20 | P3 | The CLI decodes NDJSON events with no per-event size cap (`cmd/atlas/stream.go:17`, `redeploy.go:143`) | A hostile listener squatting the port can make the CLI buffer an event of any size | Limit the line size | go-engineer | — |
 | R-21 | P3 | Deploy's existence check still resolves short hex names by ID prefix (`internal/docker/manager.go:376-389`) | A short hex app name can get a false 409 "already exists" (fails safe) | Apply the S-20 rule in deploy | go-engineer | — |
 | R-22 | P3 | `POST /deploy` timeout returns a generic 500; `DOCKER_HOST` accepts any scheme while contexts are limited to `unix://`; no server `ReadTimeout` (S-18); API over loopback TCP, not a 0600 Unix socket (S-17) | Clarity and defence in depth | 504 mapping, scheme check, read deadline, Unix socket (ADR) | go-engineer + architect | — |
+| R-23 | — | (Fixed in **#20**, pending merge: `TestAuthRejectionLog` failed CI run 45725010271 because `TestRunServerHandlerExitWaitIsBounded` leaked a blocked handler that logged later. The leak is fixed; assertions match only their own lines and still forbid the token anywhere) | — | — | go-engineer | — |
+| R-24 | — | (Fixed in **#24**, pending merge: the CI gating audit could pass with nothing checked if a `go list` failed; each `go list` now fails the step) | — | — | platform-engineer | — |
+| R-25 | P3 | Remaining reviewer P3s from the stabilization review: unsynchronised `captureLog` buffer in tests; `find` failure hidden in the audit loops; X-Forwarded-Proto `map` | Test robustness; HTTPS-redirecting apps behind a TLS proxy | Backlog | go-engineer + platform-engineer | — |
 | R-16 | P3 | OpenTelemetry contrib `otelhttp` v0.60.0 runs with otel v1.47.0 (indirect, pulled in by the Docker SDK). Found by the reviewer (F6) | Builds, tests and govulncheck pass; possible skew | Bump with the next Docker SDK update | go-engineer | — |
 
 ## Beta conditions
 
-1. The owner merges PRs #9–#19 in order, using merge commits (plan in
-   [mvp-progress.md](mvp-progress.md#integration-plan)), and CI on
-   `main` is green afterwards.
+1. The owner merges #20–#25 (in the order #20, #24, #23, #22, #21, #25;
+   all merge cleanly), and CI on `main` is green afterwards.
 2. Invitees run Atlas on hosts where they are the only operator, from a
-   source build of the merged `main` (no published binaries exist).
-3. Invitees receive usage terms from the owner (R-15), the trust model above and the residual risks in
-   [security-audit.md](security-audit.md) and
-   [operational-readiness.md](operational-readiness.md). Specifically:
-   - no TLS;
-   - loopback only;
+   source build of `main` (no published binaries exist yet).
+3. Invitees receive usage terms from the owner (R-15), the trust model
+   above, and the residual risks in [security-audit.md](security-audit.md)
+   and [operational-readiness.md](operational-readiness.md). In
+   particular:
+   - TLS only through their own front proxy (runtime.md);
    - no backups;
-   - rollback does not restore data;
-   - do not stop the controller during a redeploy;
-   - deleting `<app>_previous` is safe only in D5.
+   - rollback restores containers, not data;
+   - deleting `<app>_previous` is safe only in D5;
+   - a second signal or SIGKILL during a redeploy needs a manual
+     rollback.
 4. Invitees deploy only images they trust, and test them under the
    hardening policy first (runtime.md).
-5. **Required before inviting:** the R-2 run. Install exactly per
-   install.md on a disposable Linux VM, as the `atlas` service user under
-   systemd, then reboot. Apps, proxy and controller must come back, with
-   `/proxy/status` healthy. Invitees follow the systemd path exactly,
-   and a broken unit means no controller after a reboot. (Raised from
-   "recommended" by the platform engineer and the architect.)
+5. Done: the VM install, reboot and recovery run (R-2) passed every
+   phase on CI (#21, and the combined tree #26).
 
-## Public release blockers
+## Public release conditions
 
-To move the public tier to CONDITIONAL GO:
+Engineering is complete once #20–#25 are merged. Publication still
+requires:
 
-1. Owner approvals: merge the stack; decide publishing and signing (R-4),
-   the serving model (R-3), and a licence plus `SECURITY.md` (R-15).
-2. Close R-1 (shutdown versus rollback) in code, with a test.
-3. Close R-2: a recorded install, reboot and recovery run on a
-   disposable Linux VM, following install.md exactly.
-4. Close R-6, or state the single-controller limit prominently in the
-   README.
-5. ADR status: the owner marks the ADRs Accepted after the amendments
-   (see architecture-audit.md).
-6. A release-candidate run of the checklist below on the merged `main`.
+1. **Owner decisions**:
+   - a licence (R-15; options in
+     [proposals/license-and-distribution.md](proposals/license-and-distribution.md));
+   - a security contact, then activate `SECURITY.md` from the draft;
+   - publishing and signing (R-4);
+   - confirm the serving model (R-3);
+   - make the repository public;
+   - ADR acceptance ([architecture-audit.md](architecture-audit.md#adr-status-for-v010-stabilization-review-2026-11-26)).
+2. The release-candidate checklist below, run on the merged `main`
+   commit that would be tagged.
+3. Recommended, not blocking: narrow the supported-environment claims
+   (R-17), and fix the `X-Forwarded-Proto` limitation (R-3, R-25).
 
 ## Release candidate checklist
 
@@ -202,9 +204,9 @@ Run on the merged `main` commit that would be tagged.
       contains every pin ever shipped.
 - [ ] `scripts/build.sh` reproducible: two builds give identical
       `SHA256SUMS`.
-- [ ] Fresh-VM install following install.md exactly, as the `atlas`
-      service user under systemd; reboot; apps, proxy and controller
-      come back; `/proxy/status` healthy.
+- [ ] The `vm-validation` workflow (install, reboot, recovery) passes
+      every phase on that `main` commit (run it with `workflow_dispatch`
+      once it is on `main`).
 - [ ] Token required: the controller refuses to start without
       `ATLAS_API_TOKEN`.
 - [ ] Release notes state the trust model, the residual risks, the M12

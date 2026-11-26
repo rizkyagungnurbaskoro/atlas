@@ -78,7 +78,7 @@ Use merge commits (not squash), so the stacked branches keep their SHAs.
 | M11 Docs & end-to-end validation | **merged** 2026-11-26 as `d553b70` | `mvp/m11-docs-e2e` (base: M10 branch) | [#18](https://github.com/rizkyagungnurbaskoro/atlas/pull/18) | `0d896ac` `eaa8d1c` `2c73e91` `99eae98` `ee40f70` | CI build + ci + integration pass on `ee40f70` (27/27 shared, e2e PASS); reviewer: approve with minor changes (P3s applied in `ee40f70`) |
 | M12 Release hardening (final audit) | **merged** 2026-11-26 as `0ff5e61` | `mvp/m12-release-hardening` (base: M11 branch) | [#19](https://github.com/rizkyagungnurbaskoro/atlas/pull/19) | `71e79f7` `2b4c9bd` `2a70cde` interrupted-redeploy e2e, recovery tests, `b1881da` `271f03d` `3dc69da` `192ef17` | local suite pass on `192ef17`; CI build + ci + integration pass on `192ef17` (30/30 shared, e2e PASS incl. SIGKILL/SIGTERM-during-redeploy recovery); govulncheck clean on go1.27.4 |
 | Final release-readiness audit | decision recorded in [release-readiness.md](release-readiness.md) | — | — | — | — |
-| Release stabilization (R-1, R-6, flaky test, VM reboot validation, governance) | in progress | feature branches from `main` | draft PRs | see PRs | see [release-readiness.md](release-readiness.md) |
+| Release stabilization (R-1, R-6, flaky test, VM reboot validation, governance) | implemented, CI-green, independently reviewed; awaiting owner merge | feature branches from `main` | #20–#25 (+ #26 integration check) | see PRs | combined tree: CI green incl. full-VM validation (all 10 phases PASS) |
 
 ## Open blockers
 
@@ -126,7 +126,7 @@ No code blocker is open for the private beta. Public-release blockers
 - ADR status: ADRs 0001-0008 and 0010 are still "Proposed" although
   implemented; the owner decides whether to mark them Accepted. The
   release audit's per-ADR recommendation is in
-  [architecture-audit.md](architecture-audit.md#adr-recommendations);
+  [architecture-audit.md](architecture-audit.md#adr-status-for-v010-stabilization-review-2026-11-26);
   the amendments it asked for are done.
 - **M12 compatibility (please confirm in PR #19):** the controller
   refuses to start without `ATLAS_API_TOKEN` unless
@@ -151,11 +151,15 @@ checked for the commit count, parents (previous `main`, reviewed head)
 and resulting tree, and every head branch was kept. Final `main` is
 `0ff5e61`, and its tree `b34eee1d` is identical to the reviewed PR #19
 head. On `0ff5e61`, the ci, integration and build workflows passed
-(runs 45725142754, 45725142727 and the dispatched build 45725189763).
+(runs 45725142754, 45725142727 and the dispatched build 45725189763, as
+shown in the GitHub Actions UI).
 
 One ci run on an intermediate merge commit (`26373bd`, #15) failed in
-`TestAuthRejectionLog`. The cause is a test-isolation flake that depends
-on test order, not a product defect. It is tracked as R-23.
+`TestAuthRejectionLog` (run 45725010271, per the GitHub Actions UI). The
+cause, found in #20, is a test leak, not a product defect:
+`TestRunServerHandlerExitWaitIsBounded` left a stop handler blocked,
+and it logged into the next test that captured the log. Tracked as
+R-23, fixed in #20.
 
 The plan as prepared before the merge:
 
@@ -252,15 +256,17 @@ darwin/arm64, `DOCKER_HOST` set to a nonexistent socket):
 
 All four agree, independently of the lead: **no P0 or P1 is open, and
 the first public self-hosted release is NO-GO**, for the reasons in
-[release-readiness.md](release-readiness.md#public-release-blockers).
+[release-readiness.md](release-readiness.md#public-release-conditions).
 
 ## Next implementation task
 
-1. Done: the independent review findings were applied and re-reviewed,
-   and CI is green on `192ef17`.
-2. Owner: merge #9–#19 using the integration plan above, and decide the
-   approvals listed above and in [release-readiness.md](release-readiness.md).
-3. After the merge: run the release candidate checklist in
-   release-readiness.md on `main`. Then close R-1 (shutdown versus
-   rollback) and R-2 (VM reboot under systemd) before any public
-   release.
+1. Owner: merge the stabilization PRs in order: #20 (flaky test), #24
+   (gating audit), #23 (shutdown-safe redeploy), #22 (single controller),
+   #21 (VM validation and TLS docs), #25 (governance docs). Then close
+   #26 (do-not-merge integration check) without merging.
+2. Owner decisions for v0.1.0, listed in
+   [release-readiness.md](release-readiness.md#public-release-conditions):
+   licence, security contact, publishing and signing, serving model,
+   ADR acceptance, making the repository public.
+3. Run the release-candidate checklist on the merged `main`, including
+   `vm-validation` via `workflow_dispatch`.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isLoopbackHostHeader, parseControllerURL, parseListenAddr } from "@/lib/server/addr";
+import { classifyHost, dashboardHost, DEFAULT_DASHBOARD_HOST, parseControllerURL, parseListenAddr, validDashboardHost } from "@/lib/server/addr";
 
 describe("parseListenAddr", () => {
   it.each([
@@ -36,11 +36,24 @@ describe("parseControllerURL", () => {
   );
 });
 
-describe("isLoopbackHostHeader", () => {
-  it.each(["localhost", "localhost:3000", "127.0.0.1:8443", "[::1]", "[::1]:3000", "LocalHost:1"])("accepts %s", (h) => {
-    expect(isLoopbackHostHeader(h)).toBe(true);
+describe("dashboard host", () => {
+  it("accepts names with an underscore label under .localhost only", () => {
+    for (const ok of ["atlas_dashboard.localhost", "my_atlas.localhost", "_a.localhost"]) expect(validDashboardHost(ok), ok).toBe(true);
+    for (const bad of ["dashboard.localhost", "atlas-dashboard.localhost", "a_b.c.localhost", "atlas_dashboard.example.com", "Atlas_Dashboard.localhost", "atlas_dashboard.localhost.", "localhost", ""]) {
+      expect(validDashboardHost(bad), bad).toBe(false);
+    }
+    expect(dashboardHost({})).toBe(DEFAULT_DASHBOARD_HOST);
+    expect(() => dashboardHost({ ATLAS_DASHBOARD_HOST: "dashboard.localhost" })).toThrow();
   });
-  it.each([null, "", "evil.com", "localhost.evil.com", "127.0.0.1.nip.io", "127.0.0.1:0", "127.0.0.1:abc", "[::1]x", "[::1", "0.0.0.0:3000"])("rejects %s", (h) => {
-    expect(isLoopbackHostHeader(h)).toBe(false);
+
+  it("classifies Host headers", () => {
+    const h = DEFAULT_DASHBOARD_HOST;
+    expect(classifyHost(`${h}:3000`, h)).toBe("dashboard");
+    expect(classifyHost(h, h)).toBe("dashboard");
+    expect(classifyHost("ATLAS_DASHBOARD.LOCALHOST:8443", h)).toBe("dashboard");
+    for (const l of ["127.0.0.1:3000", "localhost:3000", "[::1]:3000", "localhost"]) expect(classifyHost(l, h), l).toBe("loopback");
+    for (const o of [null, "", "evil.example", `${h}.evil.example`, `x${h}`, `${h}:0`, `${h}:abc`, "127.0.0.1:99999", "[::1", "hello.localhost:8080"]) {
+      expect(classifyHost(o, h), String(o)).toBe("other");
+    }
   });
 });

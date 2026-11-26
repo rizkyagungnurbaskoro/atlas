@@ -20,7 +20,7 @@ test("unauthenticated pages redirect to login", async ({ page }) => {
 });
 
 test("unauthenticated API access is refused", async ({ request }) => {
-  const res = await request.get("/api/apps");
+  const res = await request.get(`${E2E.loopbackURL}/api/apps`, { headers: { Host: E2E.host } });
   expect(res.status()).toBe(401);
   expect(await res.json()).toEqual({ error: "session required" });
 });
@@ -92,11 +92,40 @@ test("cross-origin state-changing request is refused even with a session", async
   await page.goto("/apps");
   await expect(page.getByTestId("apps-table")).toBeVisible();
 
-  const res = await page.request.post("/api/auth/logout", { headers: { Origin: "http://127.0.0.1:8080" } });
+  const res = await page.request.post(`${E2E.loopbackURL}/api/auth/logout`, { headers: { Host: E2E.host, Origin: "http://127.0.0.1:8080" } });
   expect(res.status()).toBe(403);
 });
 
 test("non-loopback Host is refused", async ({ request }) => {
-  const res = await request.get("/login", { headers: { Host: "attacker.example:13100" } });
+  const res = await request.get(`${E2E.loopbackURL}/login`, { headers: { Host: "attacker.example:13100" } });
   expect(res.status()).toBe(403);
+});
+
+test.describe("session cookie isolation", () => {
+  test("bare loopback URLs redirect to the dashboard host; the API refuses them", async ({ page, request }) => {
+    await page.goto(`${E2E.loopbackURL}/apps`);
+    await expect(page).toHaveURL(`${E2E.baseURL}/login`);
+    const api = await request.get(`${E2E.loopbackURL}/api/health`, { maxRedirects: 0 });
+    expect(api.status()).toBe(403);
+    const redirect = await request.get(`${E2E.loopbackURL}/login?next=http://evil.example`, { maxRedirects: 0 });
+    expect(redirect.status()).toBe(308);
+    expect(redirect.headers()["location"]).toBe(`${E2E.baseURL}/login`);
+  });
+
+  test("an app on another loopback port never receives the session cookie", async ({ page, context }) => {
+    await login(page);
+    expect((await context.cookies()).find((c) => c.name === "__Host-atlas_session")?.domain).toBe("atlas_dashboard.localhost");
+    const app = `http://127.0.0.1:${E2E.controllerPort}`;
+
+    // The operator opens an app directly on its host port.
+    await page.goto(`${app}/__echo-cookie`);
+    expect(JSON.parse((await page.textContent("body"))!)).toEqual({ cookie: null });
+
+    // The app navigates the browser to the dashboard name on its own
+    // port: a cross-site navigation, so the Strict cookie is withheld.
+    await page.goto(`${app}/__attacker`);
+    await page.click("#go");
+    await expect(page).toHaveURL(/atlas_dashboard\.localhost:\d+\/__echo-cookie$/);
+    expect(JSON.parse((await page.textContent("body"))!)).toEqual({ cookie: null });
+  });
 });

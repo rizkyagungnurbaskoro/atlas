@@ -6,7 +6,7 @@ import { startFakeController } from "./fake-controller";
 
 const PASSWORD = "operator-password-2";
 const TOKEN = "d".repeat(64);
-const ORIGIN = "http://127.0.0.1:3000";
+const ORIGIN = "http://atlas_dashboard.localhost:3000";
 let fake: Awaited<ReturnType<typeof startFakeController>>;
 let streamClosed = false;
 
@@ -44,7 +44,7 @@ beforeAll(async () => {
 });
 afterAll(() => fake.close());
 
-const base = { host: "127.0.0.1:3000", origin: ORIGIN };
+const base = { host: "atlas_dashboard.localhost:3000", origin: ORIGIN };
 const params = (id: string) => ({ params: Promise.resolve({ id }) });
 
 async function session(): Promise<{ cookie: string; csrf: string }> {

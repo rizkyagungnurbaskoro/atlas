@@ -35,6 +35,15 @@ if (!addr) {
   process.exit(1);
 }
 
+// Same rule as src/lib/server/addr.ts validDashboardHost.
+const dashboardHost = process.env.ATLAS_DASHBOARD_HOST ?? "atlas_dashboard.localhost";
+if (!/^(?=[a-z0-9_-]{1,63}\.)[a-z0-9-]*_[a-z0-9_-]*\.localhost$/.test(dashboardHost)) {
+  console.error(
+    "atlas-dashboard: invalid ATLAS_DASHBOARD_HOST: must be one label containing _ followed by .localhost, for example atlas_dashboard.localhost",
+  );
+  process.exit(1);
+}
+
 // Presence checks before the server binds. The full validation (formats,
 // loopback controller URL) runs again in src/startup-check.ts.
 const missing = [];
@@ -61,4 +70,5 @@ process.env.HOSTNAME = addr.host;
 process.env.PORT = addr.port;
 process.env.NODE_ENV = "production";
 process.env.NEXT_TELEMETRY_DISABLED = "1";
+console.log(`atlas-dashboard: open http://${dashboardHost}:${addr.port}/ (Chromium or Firefox)`);
 await import(pathToFileURL(server).href);

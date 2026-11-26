@@ -98,6 +98,13 @@ function deployStream(req, res) {
 http
   .createServer((req, res) => {
     if (req.url === "/__last-stream") return send(res, 200, lastStream);
+    // Simulates an app on another loopback port: reports any cookie the
+    // browser sent to it.
+    if (req.url === "/__echo-cookie") return send(res, 200, { cookie: req.headers.cookie ?? null });
+    if (req.url?.startsWith("/__attacker")) {
+      res.writeHead(200, { "Content-Type": "text/html" });
+      return res.end(`<a id="go" href="http://${req.headers["x-target"] ?? "atlas_dashboard.localhost"}:${port}/__echo-cookie">go</a>`);
+    }
     if (req.url?.startsWith("/__mode")) {
       const q = new URL(req.url, "http://x").searchParams;
       failApps = q.get("down") === "1";

@@ -86,12 +86,31 @@ The browser talks only to the Next.js server.
   the password and the cookie would cross the network in clear text.
   Remote access is an SSH local forward only.
 
-### 4. Host allowlist
+### 4. Dashboard host name and Host allowlist (amended 2026-11-26)
 
-Every request is refused with `403` unless `Host` is exactly `localhost`,
-`127.0.0.1` or `[::1]`, with any valid port. Accepting any port, like the
-Controller's `isLocalHost`, lets tunnels on other local ports work. The
-allowlist defends against DNS rebinding.
+The dashboard is served only on its own host name,
+`ATLAS_DASHBOARD_HOST` (default `atlas_dashboard.localhost`), with any
+valid port. Chromium and Firefox resolve every `*.localhost` name to
+loopback, so the name needs no DNS or `/etc/hosts` entry.
+
+- **Allowed names.** The name must be one label containing `_`,
+  followed by `.localhost`.
+- **Why `_`.** App hostnames and base domains allow only `a-z`, `0-9`,
+  `-` and `.` (`internal/appaddr`). So no app can ever have the
+  dashboard's host, or share its site (`atlas_dashboard.localhost` is
+  its own registrable domain).
+- **Bare loopback names.** A page `GET`/`HEAD` sent to `127.0.0.1`,
+  `localhost` or `[::1]` is redirected (`308`, path only) to the
+  dashboard name on the same port. Every other request with those names
+  gets `403`, and so does any other Host. The check still defends
+  against DNS rebinding, and accepting any port keeps tunnels on other
+  local ports working.
+- **Why it matters.** The cookie is host-only on the dashboard name, so
+  the browser never sends it to `127.0.0.1:<host_port>` or
+  `<app>.<base domain>`. An app that navigates the browser to
+  `atlas_dashboard.localhost:<its port>` makes a cross-site navigation,
+  so the `SameSite=Strict` cookie is withheld. This is verified by E2E
+  in Chromium and Firefox.
 
 ### 5. Authentication (single operator)
 
@@ -263,13 +282,19 @@ is one operator, and the attacker does not know the password.
 | npm supply chain | Lockfile, `npm ci`, few and pinned dependencies | Inherent to Node |
 | Network exposure | The launcher enforces the loopback-only bind and the server re-checks it; the SSH tunnel is documented | Misusing the tunnel (`-g`) is the operator's responsibility |
 
-**R1 (accepted, documented).** Cookies ignore the port. The browser
-therefore sends the session cookie to any server on the same loopback
-host name, including an app's `host_port` on 127.0.0.1. An untrusted app
-image that the operator opens in the same browser profile can capture a
-live session. Mitigations are the short idle expiry and logout. Guidance:
-do not browse untrusted apps' `host_port`s in the browser profile you use
-for the dashboard (O3).
+**R1 (mitigated by section 4).** Cookies ignore the port. While the
+dashboard served on `127.0.0.1`, the browser sent its cookie to every
+app's `host_port` there. The dedicated host name removes that path.
+
+What remains:
+
+- The operator would have to type
+  `http://atlas_dashboard.localhost:<app port>` by hand. That is a
+  same-site request, so the cookie would go to the app.
+- A local process that can bind a port could do the same if the
+  operator opened that URL.
+
+Guidance: open the dashboard only at the port it was started on.
 
 ## BFF API contract (v0.2.0)
 
@@ -325,9 +350,25 @@ All routes need a session, except login. All non-GET routes need checks
 - The dashboard runs as a single process, with no horizontal scaling.
 - Environment values must be re-entered for every redeploy.
 - Closing the tab cancels a deploy or redeploy.
-- Risk R1 remains.
+- Risk R1 is reduced to an operator typing the dashboard name with an
+  app's port (section 4).
+- The dashboard name contains `_`. That is fine for `*.localhost`, but
+  a future TLS setup would need a real DNS name instead, because public
+  certificates do not allow `_`.
 
-## Owner decisions needed
+## Owner decisions
+
+Decided 2026-11-26:
+
+- **Password login stays (O1).**
+- **Supported browsers (O2).** Chromium and Firefox are supported.
+  Safari without TLS is unsupported.
+- **Loopback only (O4).** Management and dashboard access stay
+  loopback-only.
+- **Dedicated host name (O3).** The dashboard uses its own host name
+  (section 4), subject to the security review.
+
+The original options follow.
 
 - **O1.** Log in with a password hash (recommended), or with a one-time
   login URL (option E).

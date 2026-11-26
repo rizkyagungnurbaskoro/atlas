@@ -291,9 +291,13 @@ To use it from another machine, forward a local port over SSH:
 ssh -N -L 3000:127.0.0.1:3000 user@host
 ```
 
-Then open `http://127.0.0.1:3000` or `http://localhost:3000` in the
-browser on your machine. Another local port works too, for example
-`ssh -N -L 13000:127.0.0.1:3000 user@host` and `http://127.0.0.1:13000`.
+Then open `http://atlas_dashboard.localhost:3000` in Chromium or Firefox
+on your machine. These browsers resolve every `*.localhost` name to
+loopback without any DNS entry. Another local port works too, for
+example `ssh -N -L 13000:127.0.0.1:3000 user@host` and
+`http://atlas_dashboard.localhost:13000`. If you open
+`http://127.0.0.1:<port>` instead, the dashboard redirects you to its
+own name.
 
 - Open the dashboard as `localhost`, `127.0.0.1` or `[::1]`. Any other
   host name, including an `/etc/hosts` alias, is refused with `403`

@@ -58,32 +58,61 @@ export function parseControllerURL(value: string): HostPort & { origin: string }
   return { ...hp, origin };
 }
 
-/**
- * Reports whether a request Host header names loopback (any case, any
- * valid port, or none). Port-agnostic so SSH tunnels on other local
- * ports work; mirrors cmd/controller isLocalHost.
- */
-export function isLoopbackHostHeader(host: string | null): boolean {
-  if (!host) return false;
-  let name = host;
-  let port: string | null = null;
+// Dashboard hostname (cookie isolation). Cookies ignore the port, so a
+// session cookie set on 127.0.0.1 or localhost would also be sent to
+// every app port on that host. The dashboard therefore serves pages and
+// API only on its own name under .localhost, which Chromium and Firefox
+// resolve to loopback. The name must contain "_": app hostnames and
+// base domains use only a-z, 0-9, "-" and ".", so no app can ever share
+// the dashboard's host or site (internal/appaddr).
+
+export const DEFAULT_DASHBOARD_HOST = "atlas_dashboard.localhost";
+const DASHBOARD_HOST_PATTERN = /^(?=[a-z0-9_-]{1,63}\.)[a-z0-9-]*_[a-z0-9_-]*\.localhost$/;
+
+export function validDashboardHost(name: string): boolean {
+  return DASHBOARD_HOST_PATTERN.test(name);
+}
+
+/** The configured dashboard host name (no port). Throws AddrError if invalid. */
+export function dashboardHost(env: Record<string, string | undefined> = process.env): string {
+  const v = env.ATLAS_DASHBOARD_HOST ?? DEFAULT_DASHBOARD_HOST;
+  if (!validDashboardHost(v)) {
+    throw new AddrError("dashboard host must be one label containing _ followed by .localhost, for example atlas_dashboard.localhost");
+  }
+  return v;
+}
+
+/** Splits a Host header into name and optional port; null if malformed. */
+function splitHost(host: string): { name: string; port: string | null } | null {
   if (host.startsWith("[")) {
     const end = host.indexOf("]");
-    if (end < 0) return false;
-    name = host.slice(0, end + 1);
+    if (end < 0) return null;
     const rest = host.slice(end + 1);
-    if (rest !== "") {
-      if (rest[0] !== ":") return false;
-      port = rest.slice(1);
-    }
-  } else {
-    const i = host.indexOf(":");
-    if (i >= 0) {
-      name = host.slice(0, i);
-      port = host.slice(i + 1);
-    }
+    if (rest !== "" && rest[0] !== ":") return null;
+    return { name: host.slice(0, end + 1), port: rest === "" ? null : rest.slice(1) };
   }
-  if (port !== null && parsePort(port) === null) return false;
-  const lower = name.toLowerCase();
-  return lower === "localhost" || lower === "127.0.0.1" || lower === "[::1]";
+  const i = host.indexOf(":");
+  return i < 0 ? { name: host, port: null } : { name: host.slice(0, i), port: host.slice(i + 1) };
+}
+
+export type HostClass = "dashboard" | "loopback" | "other";
+
+/**
+ * Classifies a Host header: the dashboard's own name (any valid port),
+ * a bare loopback name (redirected to the dashboard name), or anything
+ * else (refused).
+ */
+export function classifyHost(host: string | null, expected: string): HostClass {
+  if (!host) return "other";
+  const parts = splitHost(host);
+  if (!parts) return "other";
+  if (parts.port !== null && parsePort(parts.port) === null) return "other";
+  const name = parts.name.toLowerCase();
+  if (name === expected) return "dashboard";
+  if (name === "localhost" || name === "127.0.0.1" || name === "[::1]") return "loopback";
+  return "other";
+}
+
+export function hostPort(host: string): string | null {
+  return splitHost(host)?.port ?? null;
 }

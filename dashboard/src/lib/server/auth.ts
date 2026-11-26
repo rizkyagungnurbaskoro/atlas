@@ -1,7 +1,7 @@
 import "server-only";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { isLoopbackHostHeader } from "./addr";
+import { classifyHost, dashboardHost } from "./addr";
 import { SESSION_COOKIE, sessions, type Session } from "./session";
 
 /**
@@ -10,7 +10,7 @@ import { SESSION_COOKIE, sessions, type Session } from "./session";
  */
 export async function currentSession(): Promise<Session | null> {
   const h = await headers();
-  if (!isLoopbackHostHeader(h.get("host"))) return null;
+  if (classifyHost(h.get("host"), dashboardHost()) !== "dashboard") return null;
   const c = await cookies();
   return sessions().touch(c.get(SESSION_COOKIE)?.value);
 }

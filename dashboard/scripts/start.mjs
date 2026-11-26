@@ -20,19 +20,37 @@ export function parseListenAddr(value) {
     host = value.slice(0, i);
     port = value.slice(i + 1);
   }
-  if (!/^[0-9]{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) return null;
+  if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) return null;
   const h = host.toLowerCase();
   if (h === "127.0.0.1" || h === "localhost") return { host: "127.0.0.1", port };
   if (h === "::1") return { host: "::1", port };
   return null;
 }
 
-const addr = parseListenAddr(process.env.ATLAS_DASHBOARD_ADDR ?? "127.0.0.1:3000");
+const addr = parseListenAddr(process.env.ATLAS_DASHBOARD_ADDR ?? "[::1]:3000");
 if (!addr) {
   console.error(
     "atlas-dashboard: invalid ATLAS_DASHBOARD_ADDR: must be a loopback host:port (127.0.0.1, [::1] or localhost)",
   );
   process.exit(1);
+}
+
+// Same rules as src/lib/server/addr.ts (ADR-0012 section 4). The
+// default [::1] keeps the session cookie on a host no app can serve.
+const dashboardHost = process.env.ATLAS_DASHBOARD_HOST ?? "[::1]";
+const nameHost = /^(?=[a-z0-9_-]{1,63}\.)[a-z0-9-]*_[a-z0-9_-]*\.localhost$/.test(dashboardHost);
+if (dashboardHost !== "[::1]" && !nameHost) {
+  console.error("atlas-dashboard: invalid ATLAS_DASHBOARD_HOST: must be [::1], or one label containing _ followed by .localhost");
+  process.exit(1);
+}
+if (dashboardHost === "[::1]" && addr.host !== "::1") {
+  console.error("atlas-dashboard: ATLAS_DASHBOARD_HOST=[::1] needs ATLAS_DASHBOARD_ADDR on [::1] (the default is [::1]:3000)");
+  process.exit(1);
+}
+if (nameHost) {
+  console.error(
+    `atlas-dashboard: WARNING: ATLAS_DASHBOARD_HOST=${dashboardHost} isolates the session cookie less well than [::1]: an app can navigate the browser to that name on its own port and read the cookie (docs/dashboard.md)`,
+  );
 }
 
 // Presence checks before the server binds. The full validation (formats,
@@ -61,4 +79,5 @@ process.env.HOSTNAME = addr.host;
 process.env.PORT = addr.port;
 process.env.NODE_ENV = "production";
 process.env.NEXT_TELEMETRY_DISABLED = "1";
+console.log(`atlas-dashboard: open http://${dashboardHost}:${addr.port}/ in Chromium or Firefox`);
 await import(pathToFileURL(server).href);

@@ -11,7 +11,8 @@ export interface HostPort {
 export class AddrError extends Error {}
 
 function parsePort(s: string): number | null {
-  if (!/^[0-9]{1,5}$/.test(s)) return null;
+  // Canonical decimal only (no leading zero), like internal/appaddr.
+  if (!/^[1-9][0-9]{0,4}$/.test(s)) return null;
   const n = Number(s);
   return n >= 1 && n <= 65535 ? n : null;
 }
@@ -58,32 +59,69 @@ export function parseControllerURL(value: string): HostPort & { origin: string }
   return { ...hp, origin };
 }
 
-/**
- * Reports whether a request Host header names loopback (any case, any
- * valid port, or none). Port-agnostic so SSH tunnels on other local
- * ports work; mirrors cmd/controller isLocalHost.
- */
-export function isLoopbackHostHeader(host: string | null): boolean {
-  if (!host) return false;
-  let name = host;
-  let port: string | null = null;
+// Dashboard host (cookie isolation, ADR-0012 section 4). Cookies ignore
+// the port, so a cookie set on 127.0.0.1 or localhost also reaches
+// every app's host_port there. Atlas publishes apps on 127.0.0.1 only
+// (internal/docker), never on ::1, so the default dashboard host is the
+// IPv6 loopback literal [::1]: no app can serve a page on that host, on
+// any port, so no app page can ever be same-site with the dashboard.
+//
+// Fallback for hosts without IPv6 loopback: a name under .localhost that
+// contains "_" (app hostnames cannot). Weaker: an app can navigate the
+// browser to <name>:<its host_port> and then read the cookie from a
+// same-site request (second hop), so it is opt-in and warned about.
+
+export const DEFAULT_DASHBOARD_HOST = "[::1]";
+const NAME_HOST_PATTERN = /^(?=[a-z0-9_-]{1,63}\.)[a-z0-9-]*_[a-z0-9_-]*\.localhost$/;
+
+export function validDashboardHost(name: string): boolean {
+  return name === "[::1]" || NAME_HOST_PATTERN.test(name);
+}
+
+export function isNameDashboardHost(name: string): boolean {
+  return name !== "[::1]";
+}
+
+/** The configured dashboard host (no port). Throws AddrError if invalid. */
+export function dashboardHost(env: Record<string, string | undefined> = process.env): string {
+  const v = env.ATLAS_DASHBOARD_HOST ?? DEFAULT_DASHBOARD_HOST;
+  if (!validDashboardHost(v)) {
+    throw new AddrError("dashboard host must be [::1], or one label containing _ followed by .localhost");
+  }
+  return v;
+}
+
+/** Splits a Host header into name and optional port; null if malformed. */
+function splitHost(host: string): { name: string; port: string | null } | null {
   if (host.startsWith("[")) {
     const end = host.indexOf("]");
-    if (end < 0) return false;
-    name = host.slice(0, end + 1);
+    if (end < 0) return null;
     const rest = host.slice(end + 1);
-    if (rest !== "") {
-      if (rest[0] !== ":") return false;
-      port = rest.slice(1);
-    }
-  } else {
-    const i = host.indexOf(":");
-    if (i >= 0) {
-      name = host.slice(0, i);
-      port = host.slice(i + 1);
-    }
+    if (rest !== "" && rest[0] !== ":") return null;
+    return { name: host.slice(0, end + 1), port: rest === "" ? null : rest.slice(1) };
   }
-  if (port !== null && parsePort(port) === null) return false;
-  const lower = name.toLowerCase();
-  return lower === "localhost" || lower === "127.0.0.1" || lower === "[::1]";
+  const i = host.indexOf(":");
+  return i < 0 ? { name: host, port: null } : { name: host.slice(0, i), port: host.slice(i + 1) };
+}
+
+export type HostClass = "dashboard" | "loopback" | "other";
+
+/**
+ * Classifies a Host header: the dashboard's own name (any valid port),
+ * a bare loopback name (redirected to the dashboard name), or anything
+ * else (refused).
+ */
+export function classifyHost(host: string | null, expected: string): HostClass {
+  if (!host) return "other";
+  const parts = splitHost(host);
+  if (!parts) return "other";
+  if (parts.port !== null && parsePort(parts.port) === null) return "other";
+  const name = parts.name.toLowerCase();
+  if (name === expected) return "dashboard";
+  if (name === "localhost" || name === "127.0.0.1" || name === "[::1]") return "loopback";
+  return "other";
+}
+
+export function hostPort(host: string): string | null {
+  return splitHost(host)?.port ?? null;
 }

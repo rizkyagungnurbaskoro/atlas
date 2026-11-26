@@ -20,7 +20,7 @@ test("unauthenticated pages redirect to login", async ({ page }) => {
 });
 
 test("unauthenticated API access is refused", async ({ request }) => {
-  const res = await request.get("/api/apps");
+  const res = await request.get(`${E2E.loopbackURL}/api/apps`, { headers: { Host: E2E.host } });
   expect(res.status()).toBe(401);
   expect(await res.json()).toEqual({ error: "session required" });
 });
@@ -92,11 +92,52 @@ test("cross-origin state-changing request is refused even with a session", async
   await page.goto("/apps");
   await expect(page.getByTestId("apps-table")).toBeVisible();
 
-  const res = await page.request.post("/api/auth/logout", { headers: { Origin: "http://127.0.0.1:8080" } });
+  const res = await page.request.post(`${E2E.loopbackURL}/api/auth/logout`, { headers: { Host: E2E.host, Origin: "http://127.0.0.1:8080" } });
   expect(res.status()).toBe(403);
 });
 
 test("non-loopback Host is refused", async ({ request }) => {
-  const res = await request.get("/login", { headers: { Host: "attacker.example:13100" } });
+  const res = await request.get(`${E2E.loopbackURL}/login`, { headers: { Host: "attacker.example:13100" } });
   expect(res.status()).toBe(403);
+});
+
+test.describe("session cookie isolation", () => {
+  test("bare loopback names get a link to [::1]; the API refuses them", async ({ request, page }) => {
+    const wrong = await request.get(`${E2E.baseURL}/apps`, { headers: { Host: "localhost:13100" }, maxRedirects: 0 });
+    expect(wrong.status()).toBe(421);
+    expect(await wrong.text()).toContain(`<a href="${E2E.baseURL}/apps">`);
+    const q = await request.get(`${E2E.baseURL}/login?next=http://evil.example"><script>`, { headers: { Host: "127.0.0.1:13100" } });
+    const html = await q.text();
+    expect(html).toContain(`<a href="${E2E.baseURL}/login">`);
+    expect(html).not.toContain("evil.example");
+
+    // In a browser, localhost resolves to the [::1] listener.
+    await page.goto("http://localhost:13100/apps");
+    await page.getByRole("link", { name: `${E2E.baseURL}/apps` }).click();
+    await expect(page).toHaveURL(`${E2E.baseURL}/login`);
+    const api = await request.get(`${E2E.baseURL}/api/health`, { headers: { Host: "localhost:13100" }, maxRedirects: 0 });
+    expect(api.status()).toBe(403);
+    const named = await request.get(`${E2E.baseURL}/login`, { headers: { Host: "atlas_dashboard.localhost:13100" } });
+    expect(named.status()).toBe(403);
+  });
+
+  test("an app on a loopback port never receives the session cookie, directly or by a second hop", async ({ page, context }) => {
+    await login(page);
+    expect((await context.cookies()).find((c) => c.name === "__Host-atlas_session")?.domain).toBe("[::1]");
+    const app = `http://127.0.0.1:${E2E.controllerPort}`;
+
+    // The operator opens an app directly on its host port.
+    await page.goto(`${app}/__echo-cookie`);
+    expect(JSON.parse((await page.textContent("body"))!)).toEqual({ cookie: null });
+
+    // The app sends the browser to the dashboard host on its own port,
+    // hoping to serve a same-site page there. Apps listen on 127.0.0.1
+    // only, so nothing answers on [::1]:<app port>.
+    await page.goto(`${app}/__attacker`);
+    const failed = await Promise.all([
+      page.waitForEvent("requestfailed", { predicate: (r) => r.url().startsWith(`http://[::1]:${E2E.controllerPort}/`) }).then(() => true),
+      page.click("#go"),
+    ]);
+    expect(failed[0]).toBe(true);
+  });
 });

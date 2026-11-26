@@ -74,7 +74,7 @@ The browser talks only to the Next.js server.
 ### 3. Bind
 
 - The launcher `dashboard/scripts/start.mjs` validates
-  `ATLAS_DASHBOARD_ADDR` (default `127.0.0.1:3000`) with the ADR-0006
+  `ATLAS_DASHBOARD_ADDR` (default `[::1]:3000`) with the ADR-0006
   listen rules. It then sets `HOSTNAME` and `PORT` and loads the
   standalone server.
 - `next start` is not supported, because it binds every interface by
@@ -86,12 +86,46 @@ The browser talks only to the Next.js server.
   the password and the cookie would cross the network in clear text.
   Remote access is an SSH local forward only.
 
-### 4. Host allowlist
+### 4. Dashboard host and Host allowlist (amended 2026-11-26)
 
-Every request is refused with `403` unless `Host` is exactly `localhost`,
-`127.0.0.1` or `[::1]`, with any valid port. Accepting any port, like the
-Controller's `isLocalHost`, lets tunnels on other local ports work. The
-allowlist defends against DNS rebinding.
+**Default host.** The dashboard binds `[::1]:3000` and answers only on
+the host `[::1]` (`ATLAS_DASHBOARD_HOST`, default `[::1]`), on any
+port.
+
+- **Why `[::1]`.** Cookies ignore the port, and Atlas publishes every
+  app `host_port` on `127.0.0.1` only (`internal/docker`), never on
+  `::1`. So no app can serve a page on the dashboard's host on any port,
+  and no app page can be same-site with the dashboard.
+- **Second hop (architect review).** An app page can navigate the
+  browser to `http://[::1]:<its host_port>`. That fails to connect,
+  because nothing listens there. With a `.localhost` name, the same
+  navigation reached the app: its page was then same-site, and its own
+  `fetch` carried the cookie. This is verified in Chromium and Firefox.
+- **Proxy.** If the proxy is moved to `[::1]:8080`, a request with
+  `Host: [::1]` hits Nginx's default server (`404`), never an app.
+
+**Fallback name.** `ATLAS_DASHBOARD_HOST` may instead name a host under
+`.localhost` with one label containing `_`, for example
+`atlas_dashboard.localhost`, bound on `127.0.0.1`. Use it only on hosts
+without IPv6 loopback.
+
+- No app shares that host name, because app names and base domains
+  cannot contain `_`.
+- It is weaker: the second hop above works against it.
+- The launcher prints a warning when it is used.
+
+**Other hosts.**
+
+- A page `GET`/`HEAD` on another loopback name (`127.0.0.1`,
+  `localhost`, and `[::1]` in name mode) gets a `421` HTML page that
+  links to the dashboard URL.
+  - It is a page, not a redirect: Next.js rewrites a same-origin
+    `Location` to a relative one, which would loop.
+  - The link keeps the path, drops the query and is HTML-escaped, and
+    the page runs no script.
+- All other requests on those names, and any other Host, get `403`.
+  This is still the DNS rebinding defense.
+- Ports must be canonical (no leading zero).
 
 ### 5. Authentication (single operator)
 
@@ -263,13 +297,28 @@ is one operator, and the attacker does not know the password.
 | npm supply chain | Lockfile, `npm ci`, few and pinned dependencies | Inherent to Node |
 | Network exposure | The launcher enforces the loopback-only bind and the server re-checks it; the SSH tunnel is documented | Misusing the tunnel (`-g`) is the operator's responsibility |
 
-**R1 (accepted, documented).** Cookies ignore the port. The browser
-therefore sends the session cookie to any server on the same loopback
-host name, including an app's `host_port` on 127.0.0.1. An untrusted app
-image that the operator opens in the same browser profile can capture a
-live session. Mitigations are the short idle expiry and logout. Guidance:
-do not browse untrusted apps' `host_port`s in the browser profile you use
-for the dashboard (O3).
+**R1 (closed for apps reached directly on the server, section 4).** Cookies ignore the port. While
+the dashboard served on `127.0.0.1`, the browser sent its cookie to
+every app's `host_port`. On `[::1]`, no Atlas app can receive it,
+directly or through a second hop.
+
+What remains:
+
+- **App ports forwarded over SSH without a bind address.** With remote
+  access, `[::1]` is the operator's own machine. `ssh -L 5000:…`
+  listens on `[::1]:5000` as well, so an app page could navigate the
+  browser to `http://[::1]:5000/` and its requests there would carry
+  the cookie. The documented rule is to forward app ports with an
+  explicit `127.0.0.1:` local bind (docs/dashboard.md). Forwarding the
+  proxy port is safe, because `Host: [::1]` reaches Nginx's default
+  `404` server.
+- **Local processes.** A process on the operator's machine that listens
+  on `[::1]` or `[::]` (some dev servers bind all IPv6 addresses) would
+  get the cookie if the operator opened it in the same browser.
+- **Replaying a cookie.** Any local process holding a session cookie
+  can replay it with a forged `Host`.
+
+Mitigations are the short idle expiry and logout.
 
 ## BFF API contract (v0.2.0)
 
@@ -325,9 +374,24 @@ All routes need a session, except login. All non-GET routes need checks
 - The dashboard runs as a single process, with no horizontal scaling.
 - Environment values must be re-entered for every redeploy.
 - Closing the tab cancels a deploy or redeploy.
-- Risk R1 remains.
+- Risk R1 is closed for apps (section 4). Local processes on `[::1]`
+  remain.
+- The dashboard needs IPv6 loopback; the `_` name fallback is weaker.
 
-## Owner decisions needed
+## Owner decisions
+
+Decided 2026-11-26:
+
+- **Password login stays (O1).**
+- **Supported browsers (O2).** Chromium and Firefox are supported.
+  Safari without TLS is unsupported.
+- **Loopback only (O4).** Management and dashboard access stay
+  loopback-only.
+- **Distinct host (O3).** The dashboard uses a distinct host, subject to
+  the security review. After the architect's review the default is the
+  `[::1]` literal (section 4), and the `_` name is only a fallback.
+
+The original options follow.
 
 - **O1.** Log in with a password hash (recommended), or with a one-time
   login URL (option E).

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isLoopbackHostHeader, parseControllerURL, parseListenAddr } from "@/lib/server/addr";
+import { classifyHost, dashboardHost, DEFAULT_DASHBOARD_HOST, isNameDashboardHost, parseControllerURL, parseListenAddr, validDashboardHost } from "@/lib/server/addr";
 
 describe("parseListenAddr", () => {
   it.each([
@@ -36,11 +36,37 @@ describe("parseControllerURL", () => {
   );
 });
 
-describe("isLoopbackHostHeader", () => {
-  it.each(["localhost", "localhost:3000", "127.0.0.1:8443", "[::1]", "[::1]:3000", "LocalHost:1"])("accepts %s", (h) => {
-    expect(isLoopbackHostHeader(h)).toBe(true);
+describe("dashboard host", () => {
+  it("defaults to [::1]; accepts an underscore .localhost name as the fallback", () => {
+    expect(dashboardHost({})).toBe("[::1]");
+    expect(DEFAULT_DASHBOARD_HOST).toBe("[::1]");
+    for (const ok of ["[::1]", "atlas_dashboard.localhost", "my_atlas.localhost"]) expect(validDashboardHost(ok), ok).toBe(true);
+    for (const bad of ["127.0.0.1", "localhost", "[::]", "dashboard.localhost", "atlas-dashboard.localhost", "a_b.c.localhost", "atlas_dashboard.example.com", "Atlas_Dashboard.localhost", ""]) {
+      expect(validDashboardHost(bad), bad).toBe(false);
+    }
+    expect(isNameDashboardHost("[::1]")).toBe(false);
+    expect(isNameDashboardHost("atlas_dashboard.localhost")).toBe(true);
+    expect(() => dashboardHost({ ATLAS_DASHBOARD_HOST: "127.0.0.1" })).toThrow();
   });
-  it.each([null, "", "evil.com", "localhost.evil.com", "127.0.0.1.nip.io", "127.0.0.1:0", "127.0.0.1:abc", "[::1]x", "[::1", "0.0.0.0:3000"])("rejects %s", (h) => {
-    expect(isLoopbackHostHeader(h)).toBe(false);
+
+  it("classifies Host headers against [::1]", () => {
+    const h = "[::1]";
+    expect(classifyHost("[::1]:3000", h)).toBe("dashboard");
+    expect(classifyHost("[::1]", h)).toBe("dashboard");
+    for (const l of ["127.0.0.1:3000", "localhost:3000", "LOCALHOST"]) expect(classifyHost(l, h), l).toBe("loopback");
+    for (const o of [null, "", "evil.example", "[::1]:0", "[::1]:03000", "[::1]:abc", "[::1]x", "[::1", "[::2]:3000", "atlas_dashboard.localhost:3000", "hello.localhost:8080"]) {
+      expect(classifyHost(o, h), String(o)).toBe("other");
+    }
+  });
+
+  it("classifies Host headers against a name", () => {
+    const h = "atlas_dashboard.localhost";
+    expect(classifyHost("ATLAS_DASHBOARD.LOCALHOST:8443", h)).toBe("dashboard");
+    expect(classifyHost("[::1]:3000", h)).toBe("loopback");
+    expect(classifyHost(`${h}.evil.example`, h)).toBe("other");
+  });
+
+  it("rejects non-canonical ports", () => {
+    expect(() => parseListenAddr("127.0.0.1:03000")).toThrow();
   });
 });

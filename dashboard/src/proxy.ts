@@ -1,9 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { isLoopbackHostHeader } from "@/lib/server/addr";
+import { classifyHost, dashboardHost, hostPort } from "@/lib/server/addr";
 
 // Adds security headers and a per-request CSP nonce, and refuses
 // non-loopback Host headers (DNS rebinding). Authentication is NOT done
 // here: every route handler and page checks the session itself.
+
+function escapeHTML(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
 
 export function buildCSP(nonce: string, dev: boolean): string {
   return [
@@ -22,7 +26,30 @@ export function buildCSP(nonce: string, dev: boolean): string {
 }
 
 export function proxy(request: NextRequest) {
-  if (!isLoopbackHostHeader(request.headers.get("host"))) {
+  const host = request.headers.get("host");
+  const expected = dashboardHost();
+  const kind = classifyHost(host, expected);
+  if (kind === "loopback" && (request.method === "GET" || request.method === "HEAD") && !request.nextUrl.pathname.startsWith("/api/")) {
+    // Bare 127.0.0.1/localhost: point the browser to the dashboard host,
+    // where the session cookie is isolated from app ports. A page with a
+    // link, not a redirect: Next.js rewrites a Location on its own
+    // origin to a relative path, which would loop on the wrong host.
+    // Path only, never the query, and HTML-escaped.
+    const port = hostPort(host ?? "");
+    const target = escapeHTML(`http://${expected}${port ? `:${port}` : ""}${request.nextUrl.pathname}`);
+    const body = `<!doctype html><meta charset="utf-8"><title>Atlas</title><p>The Atlas dashboard is served at <a href="${target}">${target}</a>.</p>`;
+    return new NextResponse(body, {
+      status: 421,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+      },
+    });
+  }
+  if (kind !== "dashboard") {
     return new NextResponse(JSON.stringify({ error: "forbidden" }), {
       status: 403,
       headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },

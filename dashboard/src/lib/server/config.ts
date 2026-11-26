@@ -1,5 +1,5 @@
 import "server-only";
-import { AddrError, parseControllerURL } from "./addr";
+import { AddrError, dashboardHost, parseControllerURL } from "./addr";
 import { parsePasswordHash, type PasswordHash } from "./password";
 
 export interface DashboardConfig {
@@ -9,6 +9,7 @@ export interface DashboardConfig {
   /** null only when the controller runs with ATLAS_API_AUTH=disabled. */
   apiToken: string | null;
   passwordHash: PasswordHash;
+  dashboardHost: string;
 }
 
 export class ConfigError extends Error {}
@@ -44,6 +45,13 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     apiToken = token;
   }
 
+  let host: string;
+  try {
+    host = dashboardHost(env);
+  } catch (e) {
+    throw new ConfigError(`invalid ATLAS_DASHBOARD_HOST: ${e instanceof AddrError ? e.message : "unparseable"}`);
+  }
+
   const rawHash = env.ATLAS_DASHBOARD_PASSWORD_HASH;
   if (!rawHash) {
     throw new ConfigError("ATLAS_DASHBOARD_PASSWORD_HASH is not set; generate one with: npm run hash-password");
@@ -57,6 +65,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     controllerPort: controller.port,
     apiToken,
     passwordHash,
+    dashboardHost: host,
   };
 }
 

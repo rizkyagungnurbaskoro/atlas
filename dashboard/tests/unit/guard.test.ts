@@ -3,14 +3,16 @@ import { checkOrigin, guard, readCookie } from "@/lib/server/guard";
 import { SESSION_COOKIE, SessionStore } from "@/lib/server/session";
 
 function req(method: string, headers: Record<string, string>, body?: string): Request {
-  return new Request("http://127.0.0.1:3000/api/x", { method, headers, body });
+  return new Request("http://[::1]:3000/api/x", { method, headers, body });
 }
 
-const same = { host: "127.0.0.1:3000", origin: "http://127.0.0.1:3000", "content-type": "application/json" };
+const same = { host: "[::1]:3000", origin: "http://[::1]:3000", "content-type": "application/json" };
 
 describe("checkOrigin", () => {
   it("allows safe methods from loopback hosts only", () => {
-    expect(checkOrigin(req("GET", { host: "localhost:3000" }))).toBe(true);
+    expect(checkOrigin(req("GET", { host: "[::1]:3000" }))).toBe(true);
+    expect(checkOrigin(req("GET", { host: "127.0.0.1:3000" }))).toBe(false);
+    expect(checkOrigin(req("GET", { host: "localhost:3000" }))).toBe(false);
     expect(checkOrigin(req("GET", { host: "attacker.example" }))).toBe(false);
   });
 
@@ -18,6 +20,9 @@ describe("checkOrigin", () => {
     expect(checkOrigin(req("POST", same, "{}"))).toBe(true);
     expect(checkOrigin(req("POST", { ...same, origin: "http://127.0.0.1:8080" }, "{}"))).toBe(false);
     expect(checkOrigin(req("POST", { ...same, origin: "http://localhost:3000" }, "{}"))).toBe(false);
+    // App ports and bare loopback names are never the dashboard origin.
+    expect(checkOrigin(req("POST", { ...same, origin: "http://127.0.0.1:3000" }, "{}"))).toBe(false);
+    expect(checkOrigin(req("POST", { ...same, host: "127.0.0.1:3000", origin: "http://127.0.0.1:3000" }, "{}"))).toBe(false);
     expect(checkOrigin(req("POST", { ...same, origin: "null" }, "{}"))).toBe(false);
     const { origin: _omit, ...noOrigin } = same;
     expect(checkOrigin(req("POST", noOrigin, "{}"))).toBe(false);
@@ -44,11 +49,11 @@ describe("guard", () => {
     const { id, session } = store.create();
     const cookie = `${SESSION_COOKIE}=${id}`;
 
-    const noSession = guard(req("GET", { host: "127.0.0.1:3000" }), { store });
+    const noSession = guard(req("GET", { host: "[::1]:3000" }), { store });
     expect(noSession.ok).toBe(false);
     if (!noSession.ok) expect(noSession.response.status).toBe(401);
 
-    expect(guard(req("GET", { host: "127.0.0.1:3000", cookie }), { store }).ok).toBe(true);
+    expect(guard(req("GET", { host: "[::1]:3000", cookie }), { store }).ok).toBe(true);
 
     const noToken = guard(req("POST", { ...same, cookie }), { store });
     expect(noToken.ok).toBe(false);

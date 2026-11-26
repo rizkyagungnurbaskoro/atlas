@@ -1,4 +1,4 @@
-import { isLoopbackHostHeader } from "./addr";
+import { classifyHost, dashboardHost } from "./addr";
 import { csrfTokenMatches, SESSION_COOKIE, sessions, type Session, type SessionStore } from "./session";
 
 // Request checks for /api/* route handlers (ADR-0012, sections 4 and 7).
@@ -30,9 +30,9 @@ export function readCookie(req: Request, name: string): string | null {
 }
 
 /** Host allowlist plus, for unsafe methods, same-origin and JSON checks. */
-export function checkOrigin(req: Request): boolean {
+export function checkOrigin(req: Request, expectedHost: string = dashboardHost()): boolean {
   const host = req.headers.get("host");
-  if (!isLoopbackHostHeader(host)) return false;
+  if (classifyHost(host, expectedHost) !== "dashboard") return false;
   if (SAFE_METHODS.has(req.method)) return true;
 
   const origin = req.headers.get("origin");

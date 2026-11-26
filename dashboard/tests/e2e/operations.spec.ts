@@ -34,7 +34,7 @@ test("deploy streams live progress to success", async ({ page }) => {
   await expect(page.getByLabel("Variable 1 value")).toHaveValue("");
 
   await page.getByRole("link", { name: "Open shop" }).click();
-  await expect(page.getByTestId("app-detail")).toContainText("running");
+  await expect(page.getByTestId("app-state")).toHaveText("running");
 });
 
 test("deploy client-side validation", async ({ page }) => {
@@ -42,7 +42,10 @@ test("deploy client-side validation", async ({ page }) => {
   await page.goto("/deploy");
   await page.getByLabel("Name").fill("Bad Name");
   await page.getByRole("button", { name: "Deploy", exact: true }).click();
-  await expect(page.getByText("1-40 lowercase letters")).toBeVisible();
+  // Shown at the field and in the focused summary; nothing is sent.
+  await expect(page.locator("#name-error")).toContainText("1-40 lowercase letters");
+  await expect(page.getByTestId("error-summary")).toBeFocused();
+  await expect(page.getByTestId("error-summary")).toContainText("Name: 1-40 lowercase letters");
   await expect(page.getByTestId("stream-progress")).toHaveCount(0);
 });
 
@@ -81,26 +84,72 @@ test("stop needs the typed name; restart reports readiness; delete a stopped app
   await page.goto("/apps/hello");
   const actions = page.getByTestId("app-actions");
 
-  await actions.getByRole("button", { name: "Restart" }).click();
-  await expect(page.getByTestId("action-result")).toContainText("Readiness: not_ready (http_status)");
+  // Restart: inline confirmation (a second click).
+  await actions.getByRole("button", { name: "Restart", exact: true }).click();
+  await page.getByTestId("confirm-inline").getByRole("button", { name: "Restart hello" }).click();
+  await expect(page.getByTestId("action-result")).toContainText("Restarted hello");
+  await expect(page.getByTestId("action-result")).toContainText("not ready: http_status");
 
-  await actions.getByRole("button", { name: "Stop" }).click();
-  const confirm = page.getByTestId("confirm-panel");
-  const go = confirm.getByRole("button", { name: "Stop" });
+  // Stop: typed name in a modal dialog.
+  await actions.getByRole("button", { name: "Stop", exact: true }).click();
+  const confirm = page.getByRole("dialog", { name: "Stop hello?" });
+  const go = confirm.getByRole("button", { name: "Stop hello" });
   await expect(go).toBeDisabled();
-  await confirm.getByLabel("Confirm application name").fill("hell");
+  await confirm.getByLabel("Type hello to confirm").fill("hell");
   await expect(go).toBeDisabled();
-  await confirm.getByLabel("Confirm application name").fill("hello");
+  await confirm.getByLabel("Type hello to confirm").fill("hello");
   await go.click();
-  await expect(page.getByTestId("action-result")).toContainText("Stopped");
-  await expect(page.getByTestId("app-detail")).toContainText("exited");
+  await expect(page.getByRole("status").filter({ hasText: "Stopped hello" })).toBeVisible();
+  await expect(page.getByTestId("app-state")).toHaveText("stopped");
 
-  await actions.getByRole("button", { name: "Delete" }).click();
-  await page.getByTestId("confirm-panel").getByLabel("Confirm application name").fill("hello");
-  await page.getByTestId("confirm-panel").getByRole("button", { name: "Delete" }).click();
-  await expect(page).toHaveURL(/\/apps$/);
-  await expect(page.getByTestId("apps-table")).not.toContainText(/^hello$/);
+  await actions.getByRole("button", { name: "Delete", exact: true }).click();
+  const del = page.getByRole("dialog", { name: "Delete hello?" });
+  await expect(del).toContainText("volumes are kept");
+  await del.getByLabel("Type hello to confirm").fill("hello");
+  await del.getByRole("button", { name: "Delete hello" }).click();
+  await expect(page).toHaveURL(/\/apps\?deleted=hello$/);
+  await expect(page.getByRole("status").filter({ hasText: "Deleted hello. Volumes were kept." })).toBeVisible();
   await expect(page.getByTestId("apps-table").getByRole("link", { name: "hello", exact: true })).toHaveCount(0);
+});
+
+test("a previous version offers no Start and warns that delete removes the rollback target", async ({ page }) => {
+  await login(page);
+  await page.goto("/apps/hello_previous");
+  await expect(page.getByTestId("previous-banner")).toContainText("Previous version of hello, kept by an incomplete redeploy.");
+  const actions = page.getByTestId("app-actions");
+  await expect(actions.getByRole("button", { name: "Start" })).toHaveCount(0);
+  await actions.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Delete hello_previous?" })).toContainText(
+    "Delete the previous version of hello. You can no longer roll back to it. Volumes are kept.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(actions.getByRole("button", { name: "Delete", exact: true })).toBeFocused();
+
+  // A stopped app that is not a previous version still offers Start.
+  await page.goto("/apps/worker");
+  await expect(page.getByTestId("app-actions").getByRole("button", { name: "Start" })).toBeVisible();
+});
+
+test("a lifecycle action with no answer reports an unknown outcome and refreshes", async ({ page }) => {
+  await login(page);
+  await page.goto("/apps/hello");
+  await page.route("**/api/apps/hello/restart", (route) => route.abort("connectionreset"));
+  await page.route("**/api/apps/hello/stop", (route) => route.fulfill({ status: 504, contentType: "application/json", body: JSON.stringify({ error: "controller timed out" }) }));
+  const actions = page.getByTestId("app-actions");
+
+  await actions.getByRole("button", { name: "Restart", exact: true }).click();
+  await page.getByRole("button", { name: "Restart hello" }).click();
+  const result = page.getByTestId("action-result");
+  await expect(result).toHaveAttribute("data-outcome", "unknown");
+  await expect(result).toContainText("The result of Restart is unknown. Current state:");
+  await expect(result.locator('[data-status]').last()).toHaveText("running");
+  await expect(result).not.toContainText(/failed|unreachable/i);
+
+  await actions.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.getByLabel("Type hello to confirm").fill("hello");
+  await page.keyboard.press("Enter");
+  await expect(result).toContainText("The result of Stop is unknown.");
+  await expect(result).not.toContainText(/failed/i);
 });
 
 test("state-changing API calls without the CSRF token are refused", async ({ page }) => {

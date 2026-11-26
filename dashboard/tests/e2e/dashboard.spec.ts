@@ -43,7 +43,7 @@ test("login, overview, list, detail and logout", async ({ page, context }) => {
   const cookie = (await context.cookies()).find((c) => c.name === "__Host-atlas_session");
   expect(cookie).toMatchObject({ httpOnly: true, secure: true, sameSite: "Strict", path: "/" });
 
-  await expect(page.getByTestId("controller-status")).toHaveText("controller online");
+  await expect(page.getByTestId("controller-status")).toHaveText("Controller online");
   await expect(page.getByTestId("app-count")).toHaveText("2");
   await expect(page.getByTestId("running-count")).toHaveText("1");
   await expect(page.getByTestId("previous-warning")).toContainText("1 incomplete redeploy");

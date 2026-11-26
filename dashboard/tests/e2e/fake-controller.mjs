@@ -1,12 +1,14 @@
 // Deterministic stand-in for atlas-controller used by the browser E2E
 // tests. It enforces the controller's own rules that matter to the BFF:
 // bearer token, loopback Host, and no Origin / Sec-Fetch-Site headers.
-// GET /__mode?down=1 makes it answer 500 for /apps (error-state tests).
+// GET /__mode?down=1 makes it answer 500 for /apps (error-state tests);
+// delay=<ms> delays the /apps answer (loading-state tests).
 import http from "node:http";
 
 const token = process.env.ATLAS_API_TOKEN;
 const port = Number(process.env.FAKE_CONTROLLER_PORT ?? 19100);
 let failApps = false;
+let appsDelayMs = 0;
 // The last deploy stream: whether the client closed it before the end.
 let lastStream = { name: null, completed: false, closedEarly: false };
 const initialApps = () => [
@@ -114,6 +116,7 @@ http
     if (req.url?.startsWith("/__mode")) {
       const q = new URL(req.url, "http://x").searchParams;
       failApps = q.get("down") === "1";
+      appsDelayMs = Math.min(Number(q.get("delay") ?? 0) || 0, 10_000);
       if (q.get("reset") === "1") apps = initialApps();
       return send(res, 200, { failApps });
     }
@@ -147,7 +150,10 @@ http
       apps = apps.filter((x) => x !== a);
       return send(res, 200, { status: "deleted", container_id: del[1], proxy_sync: "synced" });
     }
-    if (url === "/apps") return failApps ? send(res, 500, { error: "failed to list applications" }) : send(res, 200, apps);
+    if (url === "/apps") {
+      const answer = () => (failApps ? send(res, 500, { error: "failed to list applications" }) : send(res, 200, apps));
+      return appsDelayMs > 0 ? void setTimeout(answer, appsDelayMs) : answer();
+    }
     const m = /^\/apps\/([^/]+)$/.exec(url);
     if (m && req.method === "GET") {
       const a = apps.find((x) => x.name === `/${m[1]}`);

@@ -270,8 +270,12 @@ func TestLifecycleLogQuotesManagerError(t *testing.T) {
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("status = %d %q, want 404", rec.Code, rec.Body.String())
 			}
-			if out := logs.String(); strings.Count(out, "\n") != 1 {
-				t.Errorf("log = %q, want exactly one line", out)
+			// The reference appears in the message and in the manager's
+			// error; an unquoted newline in either would put "forged" on a
+			// second line.
+			out := logs.String()
+			if got := logLinesContaining(out, "forged"); len(got) != 1 || strings.Count(got[0], `\nforged entry`) != 2 {
+				t.Errorf("log lines with the reference = %q, want exactly one with both references quoted; full log %q", got, out)
 			}
 		})
 	}

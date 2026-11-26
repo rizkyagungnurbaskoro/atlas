@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -550,14 +549,7 @@ func TestSecurityServerIsHardenedAndLoopback(t *testing.T) {
 // exactly one line and does not let attacker-controlled values inject
 // lines or grow without bound.
 func TestSecurityRejectionLogIsBoundedAndQuoted(t *testing.T) {
-	var buf bytes.Buffer
-	prevOut, prevFlags := log.Writer(), log.Flags()
-	log.SetOutput(&buf)
-	log.SetFlags(0)
-	t.Cleanup(func() {
-		log.SetOutput(prevOut)
-		log.SetFlags(prevFlags)
-	})
+	logs := captureLog(t)
 
 	m := &recordingManager{}
 	req := newLocalRequest(http.MethodGet, "/apps", "")
@@ -568,19 +560,26 @@ func TestSecurityRejectionLogIsBoundedAndQuoted(t *testing.T) {
 	newHandler(m, authDisabled()).ServeHTTP(rec, req)
 	assertRejected(t, rec, m, http.StatusForbidden, forbiddenBody)
 
-	out := buf.String()
-	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if len(lines) != 1 {
-		t.Fatalf("log lines = %d, want 1: %q", len(lines), out)
+	// Select this request's entries instead of the whole buffer, which a
+	// line logged by another test's goroutine would break. Every line
+	// holding the attacker's host must be the single rejection line.
+	out := logs.String()
+	rejections := logLinesContaining(out, "rejected request:")
+	if len(rejections) != 1 {
+		t.Fatalf("rejection log lines = %d, want 1: %q", len(rejections), out)
 	}
-	if !strings.HasPrefix(lines[0], "rejected request: reason=") {
-		t.Errorf("unexpected log line %q", lines[0])
+	line := rejections[0]
+	if !strings.HasPrefix(line, "rejected request: reason=") {
+		t.Errorf("unexpected log line %q", line)
+	}
+	if got := logLinesContaining(out, "aaaaaaaa"); len(got) != 1 || got[0] != line {
+		t.Errorf("log lines with the attacker host = %q, want only the rejection line", got)
 	}
 	if strings.Contains(out, "forged line") || strings.Contains(out, "evil.example") {
 		t.Errorf("log contains untruncated or unexpected attacker data: %q", out)
 	}
-	if len(out) > 600 {
-		t.Errorf("log line length = %d, want bounded", len(out))
+	if len(line)+1 > 600 {
+		t.Errorf("log line length = %d, want bounded", len(line)+1)
 	}
 }
 

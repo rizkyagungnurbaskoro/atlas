@@ -49,6 +49,13 @@ jobs:
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
+    # An explicit `shell: bash` runs steps as
+    # `bash --noprofile --norc -eo pipefail {0}`. The implicit default is
+    # `bash -e {0}` without pipefail, which made a piped step report
+    # the status of `tee` (a false green on run 45738056198).
+    defaults:
+      run:
+        shell: bash
     steps:
       # Refuse to run anywhere but an ephemeral GitHub-hosted runner,
       # before anything else (including checkout) happens.
@@ -118,9 +125,12 @@ jobs:
           # script; scripts/vm-validation.sh validates the characters.
           DOCKER_APT_VERSION: ${{ inputs.docker_version }}
         run: |
+          set -o pipefail # belt and braces: the step status must be the script's, not tee's
           mkdir -p "$RUNNER_TEMP/vm-validation/artifacts"
           scripts/vm-validation.sh run 2>&1 | tee "$RUNNER_TEMP/vm-validation/artifacts/transcript.log"
 
+      # Fails the job on its own unless Overall is PASS (exit 1 FAIL,
+      # 3 BLOCKED, 4 token leak), so a lost pipefail cannot hide a failure.
       - name: Summary (token scrubbed from artifacts)
         if: always()
         run: scripts/vm-validation.sh report

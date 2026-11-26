@@ -666,7 +666,7 @@ phase_failure_recovery() {
 	wait_http 200 "$APP1.localhost" "$(t 30)" failed-redeploy
 	pass failed-redeploy "exit 1, 'Previous version restored.', same container, marker intact, 200"
 
-	step "SIGKILL the controller (systemctl kill) during a redeploy readiness gate"
+	step "SIGKILL the controller main process during a redeploy readiness gate"
 	write_spec "$OUT/spec4.json" "$APP1" "$PORT1" 81 "$VOL1" 60 4
 	(timeout --kill-after=10 660 /usr/local/bin/atlas apps redeploy --file "$OUT/spec4.json") \
 		>"$OUT/redeploy4.out" 2>&1 </dev/null &
@@ -675,7 +675,24 @@ phase_failure_recovery() {
 	pid0=$(unit_prop "$UNIT" MainPID)
 	nr0=$(unit_prop "$UNIT" NRestarts)
 	kill_epoch=$(date +%s)
-	root systemctl kill -s KILL atlas-controller || fail sigkill-redeploy "systemctl kill -s KILL failed"
+	# Kill only the main process: that is the scenario (the controller
+	# dies, Restart=on-failure brings it back). Plain `systemctl kill -s
+	# KILL` (whom=all) fails on Ubuntu 24.04's systemd 255 with "Failed to
+	# send signal SIGKILL to auxiliary processes: Invalid argument".
+	# --kill-whom= is the systemd >= 252 name of --kill-who=; fall back to
+	# kill(1) on MainPID if this systemd rejects it.
+	[ -n "$pid0" ] && [ "$pid0" != 0 ] || fail sigkill-redeploy "$UNIT has no MainPID before the kill"
+	if root systemctl kill --kill-whom=main --signal=SIGKILL "$UNIT" 2>"$OUT/kill.err"; then
+		info sigkill-method "systemctl kill --kill-whom=main --signal=SIGKILL $UNIT"
+	else
+		log "systemctl kill --kill-whom=main failed: $(cat "$OUT/kill.err"); falling back to kill -KILL MainPID"
+		# The rejected call may still have killed the main process; only
+		# a process that is still alive and cannot be killed is an error.
+		if ! root kill -KILL "$pid0" 2>/dev/null && root kill -0 "$pid0" 2>/dev/null; then
+			fail sigkill-redeploy "kill -KILL $pid0 failed"
+		fi
+		info sigkill-method "kill -KILL MainPID ($pid0); systemctl kill --kill-whom=main was rejected: $(cat "$OUT/kill.err")"
+	fi
 	i=0
 	while kill -0 "$bg" 2>/dev/null && [ "$i" -lt 60 ]; do
 		sleep 1

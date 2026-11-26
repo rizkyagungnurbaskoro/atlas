@@ -292,8 +292,9 @@ the two documents, the workflow or its scripts, and on
   new `boot_id`), `post-reboot` (Docker and the unit active, the unit
   started after Docker, app 1 serves 200 with its marker, app 2 still
   stopped, `/proxy/status` healthy), `failure-recovery` (a redeploy
-  that never becomes ready exits 1 and restores; `systemctl kill -s
-  KILL` during a redeploy gate is restarted by `Restart=on-failure`,
+  that never becomes ready exits 1 and restores; `systemctl kill
+  --kill-whom=main --signal=SIGKILL` (fallback `kill -KILL` on
+  `MainPID`, recorded as `sigkill-method`) during a redeploy gate is restarted by `Restart=on-failure`,
   logs the incomplete-redeploy hint, and `atlas apps rollback --yes`
   restores; `systemctl stop` is clean within `TimeoutStopSec`; logs),
   `cleanup` (delete keeps volumes).

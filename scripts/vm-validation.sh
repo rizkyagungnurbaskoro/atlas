@@ -11,7 +11,8 @@
 # Usage:
 #   scripts/vm-validation.sh run      boot, provision, reboot, verify
 #   scripts/vm-validation.sh report   scrub the token from the artifacts,
-#                                     print the PASS/FAIL summary
+#                                     print the PASS/FAIL summary; exits
+#                                     0 only when Overall is PASS
 #
 # It REFUSES to run anywhere but a GitHub-hosted runner
 # (GITHUB_ACTIONS=true, RUNNER_ENVIRONMENT=github-hosted): it installs
@@ -38,7 +39,9 @@
 #
 # Exit codes (run): 0 every phase passed, 1 a check failed, 2 usage or
 # prerequisite, 3 the VM could not be booted (report Phase 2 BLOCKED,
-# not passed). The API token is generated here, masked in the GitHub
+# not passed). Exit codes (report): 0 Overall PASS, 1 FAIL (a phase
+# failed, was interrupted or did not run), 3 BLOCKED, 4 the token was
+# found in the artifacts after scrubbing (artifacts removed). The API token is generated here, masked in the GitHub
 # log, never printed, and scrubbed from the artifacts by `report`.
 set -euo pipefail
 export LC_ALL=C
@@ -88,7 +91,7 @@ readonly PHASE_FILE="$WORK/phases.txt"
 
 # ==== report ==========================================================================
 report() {
-	local f leaked overall phase status kind id detail md first_bad=''
+	local f leaked overall phase status kind id detail md first_bad='' rc
 	md=$(mktemp)
 	# 1. Scrub the token from every artifact (it should never be there),
 	# then prove it is gone. The token is read from a file (grep -f,
@@ -102,7 +105,7 @@ report() {
 		if [ -n "$leaked" ]; then
 			rm -rf "${ART:?}"/*
 			echo "token scrub failed; artifacts removed" >"$ART/REMOVED.txt"
-			die 1 "the API token was still present after scrubbing; artifacts removed"
+			die 4 "the API token was still present after scrubbing; artifacts removed"
 		fi
 	fi
 
@@ -134,9 +137,12 @@ report() {
 		fi
 		echo
 	} >"$md"
+	rc=0
+	[ "$overall" = PASS ] || rc=1
 	case $first_bad in
 	host-prereqs | cloud-image | vm-boot)
 		overall="BLOCKED (failed at $first_bad: the VM could not be booted; Phase 2 is not passed)"
+		rc=3
 		;;
 	esac
 	echo "**Overall: $overall**" >>"$md"
@@ -148,14 +154,18 @@ report() {
 	fi
 	cat "$md"
 	rm -f "$md"
-	# The run step's exit code already fails the job on FAIL; report
-	# only fails on a token leak (above).
-	return 0
+	# Fail the job on anything but PASS, independently of the run
+	# step's exit status (which a pipe without pipefail can hide).
+	if [ "$rc" -ne 0 ]; then
+		echo "::error::VM validation overall result: $overall"
+	fi
+	return "$rc"
 }
 
 if [ "$MODE" = report ]; then
-	report
-	exit 0
+	report_rc=0
+	report || report_rc=$?
+	exit "$report_rc"
 fi
 
 # ==== run =============================================================================

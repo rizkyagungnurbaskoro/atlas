@@ -78,7 +78,7 @@ Use merge commits (not squash), so the stacked branches keep their SHAs.
 | M11 Docs & end-to-end validation | **merged** 2026-11-26 as `d553b70` | `mvp/m11-docs-e2e` (base: M10 branch) | [#18](https://github.com/rizkyagungnurbaskoro/atlas/pull/18) | `0d896ac` `eaa8d1c` `2c73e91` `99eae98` `ee40f70` | CI build + ci + integration pass on `ee40f70` (27/27 shared, e2e PASS); reviewer: approve with minor changes (P3s applied in `ee40f70`) |
 | M12 Release hardening (final audit) | **merged** 2026-11-26 as `0ff5e61` | `mvp/m12-release-hardening` (base: M11 branch) | [#19](https://github.com/rizkyagungnurbaskoro/atlas/pull/19) | `71e79f7` `2b4c9bd` `2a70cde` interrupted-redeploy e2e, recovery tests, `b1881da` `271f03d` `3dc69da` `192ef17` | local suite pass on `192ef17`; CI build + ci + integration pass on `192ef17` (30/30 shared, e2e PASS incl. SIGKILL/SIGTERM-during-redeploy recovery); govulncheck clean on go1.27.4 |
 | Final release-readiness audit | decision recorded in [release-readiness.md](release-readiness.md) | — | — | — | — |
-| Release stabilization (R-1, R-6, flaky test, VM reboot validation, governance) | implemented, CI-green, independently reviewed; awaiting owner merge | feature branches from `main` | #20–#25 (+ #26 integration check) | see PRs | combined tree: CI green incl. full-VM validation (all 10 phases PASS) |
+| Release stabilization (R-1, R-6, flaky test, VM reboot validation, governance) | **merged** 2026-11-26; `main` = `4582762` | feature branches from `main` | #20–#25 merged; #26 (integration check) closed unmerged | see PRs | on `4582762`: ci, integration, build and vm-validation (run 45799030416) pass |
 
 ## Open blockers
 
@@ -258,12 +258,53 @@ All four agree, independently of the lead: **no P0 or P1 is open, and
 the first public self-hosted release is NO-GO**, for the reasons in
 [release-readiness.md](release-readiness.md#public-release-conditions).
 
+## v0.1.0 baseline
+
+Verified 2026-11-26 for the v0.2.0 kickoff:
+
+- `main` = `4582762` (merge of #25). All stabilization PRs (#20–#25)
+  are merged; #26 was closed without merging, and its contents are the
+  combined #20–#25 tree, now on `main`.
+- Workflows green on `4582762`: ci (45798994130), integration
+  (45798994067), build (45799025007, `workflow_dispatch`), vm-validation
+  (45799030416, `workflow_dispatch`).
+- Internal baseline: `4582762` is the v0.1.0 baseline commit. A local
+  annotated tag may be created with
+  `git tag -a v0.1.0 4582762 -m "Atlas v0.1.0 baseline"`. **Pushing the
+  tag or publishing a release needs owner approval** (M10, R-15).
+- The v0.2.0 dashboard program does not change the Go controller's
+  API, CLI or Docker behavior except for additive, reviewed changes
+  listed in its PRs.
+
+## v0.2.0 dashboard program
+
+Design: [ADR-0012](adr/0012-web-dashboard.md) (added with D1). A
+Next.js dashboard in `dashboard/` acts as a server-side backend for
+the browser: it holds `ATLAS_API_TOKEN`, keeps its own operator
+sessions, and calls the loopback controller. The browser never talks
+to the controller or Docker.
+
+The PRs are stacked: #28 → #29 → #30 → #32 → #33 → #34 (#31 is independent). Merge them in that order with
+merge commits, retargeting each to `main` after the one below it is
+merged.
+
+| Milestone | Scope | Branch | PR | Status |
+|---|---|---|---|---|
+| P0 Baseline | This record | `docs/v0.2.0-kickoff` | [#27](https://github.com/rizkyagungnurbaskoro/atlas/pull/27) | draft PR, CI green |
+| API contract | `api/openapi.json` and route drift test | `feat/openapi-contract` | [#28](https://github.com/rizkyagungnurbaskoro/atlas/pull/28) | draft PR, CI green; reviewed: approve |
+| D1 Foundation | Scaffold, auth, sessions, CSRF, read-only BFF: overview, apps, app detail, proxy status; CI job | `feat/dashboard-d1` (base: #28) | [#29](https://github.com/rizkyagungnurbaskoro/atlas/pull/29) | draft PR, CI green; reviewed (approve with minor changes; F2-F5, F7, F9, F10, F12-F14 fixed) |
+| D2 Operations | Deploy with live progress, logs, start/stop/restart/delete | `feat/dashboard-d2` (base: D1) | [#30](https://github.com/rizkyagungnurbaskoro/atlas/pull/30) | draft PR, CI green; reviewed (approve with minor changes; F1, F6, F8, F11-F13 fixed) |
+| Design agents | `product-designer`, `frontend-design-engineer` | `chore/design-agents` | [#31](https://github.com/rizkyagungnurbaskoro/atlas/pull/31) | draft PR |
+| Cookie isolation | Dashboard on the `[::1]` host (R1), architect and reviewer findings fixed | `feat/dashboard-host-isolation` (base: #30) | [#32](https://github.com/rizkyagungnurbaskoro/atlas/pull/32) | draft PR, CI green; reviewed (approve with minor changes, fixed) |
+| UX pass | UX audit, design system, accessibility (axe clean, keyboard, 360px) | `feat/dashboard-ux` (base: #32) | [#33](https://github.com/rizkyagungnurbaskoro/atlas/pull/33) | draft PR, CI green; reviewed (approve with minor changes, fixed) |
+| D3 Release flows | Redeploy, rollback, readiness and proxy states; real-controller Playwright on the disposable CI daemon | `feat/dashboard-d3` (base: #33) | [#34](https://github.com/rizkyagungnurbaskoro/atlas/pull/34) | draft PR; reviewed (changes requested → fixed) |
+
 ## Next implementation task
 
-1. Owner: merge the stabilization PRs in order: #20 (flaky test), #24
-   (gating audit), #23 (shutdown-safe redeploy), #22 (single controller),
-   #21 (VM validation and TLS docs), #25 (governance docs). Then close
-   #26 (do-not-merge integration check) without merging.
+1. Dashboard program: owner review and merge of #28 → #34 in order.
+   Owner decisions (2026-11-26): password login; Chromium and Firefox;
+   Safari without TLS unsupported; loopback-only; a distinct dashboard
+   host, which after security review is `[::1]` (ADR-0012 section 4).
 2. Owner decisions for v0.1.0, listed in
    [release-readiness.md](release-readiness.md#public-release-conditions):
    licence, security contact, publishing and signing, serving model,

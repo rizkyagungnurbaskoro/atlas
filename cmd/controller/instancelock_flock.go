@@ -39,7 +39,7 @@ func acquireInstanceLock(target lockTarget) (*instanceLock, error) {
 		// Without create the target is the service's lock file (rule 2),
 		// which may exist whether or not the service is running.
 		if !target.create && errors.Is(err, fs.ErrPermission) {
-			return nil, fmt.Errorf("cannot open controller lock %s: permission denied; it belongs to the Atlas service user; run the controller as that user, or stop the service (systemctl stop atlas-controller) first", target.path)
+			return nil, fmt.Errorf("cannot open controller lock %s: permission denied; it belongs to the Atlas service user; run the controller as that user, or as root after systemctl stop atlas-controller; other users cannot run a controller on this host until reboot while the service's lock file exists", target.path)
 		}
 		return nil, fmt.Errorf("open controller lock: %w", err)
 	}

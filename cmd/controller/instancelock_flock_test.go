@@ -237,7 +237,7 @@ func TestInstanceLockServiceFilePermissionDenied(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := acquireInstanceLock(lockTarget{path: path})
-	want := "cannot open controller lock " + path + ": permission denied; it belongs to the Atlas service user; run the controller as that user, or stop the service (systemctl stop atlas-controller) first"
+	want := "cannot open controller lock " + path + ": permission denied; it belongs to the Atlas service user; run the controller as that user, or as root after systemctl stop atlas-controller; other users cannot run a controller on this host until reboot while the service's lock file exists"
 	if err == nil || err.Error() != want {
 		t.Fatalf("acquireInstanceLock() = %v, want %q", err, want)
 	}

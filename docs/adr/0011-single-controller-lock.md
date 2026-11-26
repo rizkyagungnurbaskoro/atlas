@@ -99,8 +99,9 @@ fatal (no silent fallback to another path):
    then locks the same file as the service; a user who cannot open it
    gets `cannot open controller lock /run/atlas/controller.lock:
    permission denied; it belongs to the Atlas service user; run the
-   controller as that user, or stop the service (systemctl stop
-   atlas-controller) first`. Never creating it avoids a root-owned file
+   controller as that user, or as root after systemctl stop
+   atlas-controller; other users cannot run a controller on this host
+   until reboot while the service's lock file exists`. Never creating it avoids a root-owned file
    the service could not open.
 3. `XDG_RUNTIME_DIR` absolute: `$XDG_RUNTIME_DIR/atlas/controller.lock`.
 4. `<os.TempDir()>/atlas-<euid>/controller.lock`.
@@ -158,6 +159,14 @@ controller`. The controller is supported on Linux only.
     until the manual run stops. This is intended: one controller wins.
   - `/run/atlas` stays (empty apart from the lock file) after the
     service is stopped or disabled, until reboot.
+  - Once the service has started since boot, a non-root user other
+    than the service user cannot run a controller on the host until
+    reboot, even with the service stopped: the preserved lock file is
+    0600 and owned by the service user, so rule 2 refuses with the
+    permission error. Accepted: the supported deployment is the service,
+    and silently falling back to a per-user lock would allow two
+    controllers. Run as the service user, or as root with the service
+    stopped.
   - Ad-hoc runs leave a small `controller.lock` in the user's runtime
     or temporary directory; it is harmless and never needs deleting.
 
@@ -172,6 +181,11 @@ controller`. The controller is supported on Linux only.
 - e2e (`scripts/e2e-test.sh`, CI): a second controller on
   `127.0.0.1:9001` exits 1 with `another Atlas controller is running`,
   never listens, and the first controller keeps serving.
+- CI VM validation (run 45741414437, combined tree): the journal shows
+  `controller lock: holding /run/atlas/controller.lock` at first start,
+  after a reboot, after `SIGKILL` and a systemd restart (pid 1273 to
+  2497), and after stop/start; the e2e on the real daemon refused a
+  second controller on `127.0.0.1:9001` with the expected message.
 
 ## Rollback plan
 

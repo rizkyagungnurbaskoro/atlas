@@ -137,7 +137,7 @@ Remote management is not supported over the network; use an SSH tunnel to the lo
 ## Security
 
 The Controller listens on loopback only (`127.0.0.1:9000` by default), and `atlas-proxy` publishes apps on loopback only (`127.0.0.1:8080` by default). Neither can be bound to a LAN or public address. The Controller rejects requests with non-local `Host` headers, browser `Origin`/`Sec-Fetch-Site` headers, or non-JSON request bodies to block CSRF and DNS rebinding.
-These checks are not authentication.
+These checks are not authentication. To serve apps to other machines, run your own TLS-terminating reverse proxy on the host in front of `127.0.0.1:8080` and open only ports 80 and 443 ([Serving apps to other machines](docs/runtime.md#serving-apps-to-other-machines-first-release)).
 
 API authentication is required: set the same `ATLAS_API_TOKEN` (32-512 characters, for example `openssl rand -hex 32`) for the Controller and the `atlas` CLI. Every request must send `Authorization: Bearer <token>`, otherwise the Controller answers `401`. Without a token the Controller refuses to start, unless `ATLAS_API_AUTH=disabled` is set explicitly; it then runs without authentication and logs a warning at startup. Never use that opt-out on a machine with other users or untrusted containers. Access to the Docker socket is equivalent to root; never expose it. See [docs/security.md](docs/security.md) for the threat model and residual risks.
 

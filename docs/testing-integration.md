@@ -259,6 +259,61 @@ To run it outside CI, use only a disposable environment such as the
 Linux VM in [(a)](#a-recommended-a-disposable-linux-vm):
 `ATLAS_TEST_DOCKER_HOST=unix:///var/run/docker.sock scripts/e2e-test.sh`.
 
+## Full-VM validation (install, reboot, recovery)
+
+`.github/workflows/vm-validation.yml` closes the gap that the runner
+cannot reboot itself (release-readiness R-2). On a standard
+`ubuntu-24.04` GitHub-hosted runner it boots a disposable Ubuntu 24.04
+VM with QEMU (KVM when `/dev/kvm` is usable, otherwise TCG, recorded as
+`accelerator` in the summary), follows [install.md](install.md) and
+[runtime.md](runtime.md) inside it, reboots the whole VM and checks
+recovery. The VM is destroyed with the runner. It runs on pull requests
+that touch `cmd/**`, `internal/**`, `go.mod`/`go.sum`, `scripts/build.sh`,
+the two documents, the workflow or its scripts, and on
+`workflow_dispatch` (optional `docker_version` input for a specific
+`docker-ce` apt version).
+
+- `scripts/vm-validation.sh run` (host driver) refuses to run outside a
+  GitHub-hosted runner. It downloads the dated cloud image
+  (`release-20261017`), checks the OpenPGP signature of that
+  directory's `SHA256SUMS` against the hard-coded Ubuntu cloud image
+  signing key fingerprint and the image against a pinned SHA-256,
+  creates a cloud-init seed with a per-run SSH key, and forwards only
+  `127.0.0.1:2222` to the guest's SSH.
+- `scripts/vm-validation-guest.sh` (guest phases) extracts the commands
+  from fenced blocks in install.md and runtime.md (fixed anchor lines)
+  and runs them as written: Docker from Docker's apt repository, binary
+  install and checksums, the `atlas` user, `controller.env` with a
+  random token, the systemd unit verbatim, `atlas init`,
+  `systemctl enable --now`. A renamed anchor or a block that no longer
+  runs fails the job, so the documents cannot drift from what works.
+- Phases: `install`, `pre-reboot` (two apps with named volumes, a
+  marker, the second app stopped), `reboot` (`sudo systemctl reboot`,
+  new `boot_id`), `post-reboot` (Docker and the unit active, the unit
+  started after Docker, app 1 serves 200 with its marker, app 2 still
+  stopped, `/proxy/status` healthy), `failure-recovery` (a redeploy
+  that never becomes ready exits 1 and restores; `systemctl kill
+  --kill-whom=main --signal=SIGKILL` (fallback `kill -KILL` on
+  `MainPID`, recorded as `sigkill-method`) during a redeploy gate is restarted by `Restart=on-failure`,
+  logs the incomplete-redeploy hint, and `atlas apps rollback --yes`
+  restores; `systemctl stop` is clean within `TimeoutStopSec`; logs),
+  `cleanup` (delete keeps volumes).
+- `scripts/vm-validation.sh report` removes the token from the
+  artifacts (it should never be there), and writes the PASS/FAIL table
+  to the job summary. The `vm-validation-<run>` artifact (7 days) holds
+  the transcript, the guest serial console, journald for `docker` and
+  `atlas-controller` across both boots, `docker ps -a`, listeners and
+  iptables rules.
+
+If the summary says **BLOCKED**, the VM could not be booted (for
+example no KVM and TCG too slow for the 45-minute step bound, or the
+image download failed). That is not a pass. Ubuntu prunes old release
+directories eventually; when the pinned one disappears, update
+`CLOUD_RELEASE` and `CLOUD_IMAGE_SHA256` in `scripts/vm-validation.sh`
+from the new directory's signed `SHA256SUMS`.
+
+Never run either script on a development machine or a real server.
+
 ## Running locally
 
 Never mark Docker Desktop. The guard refuses it anyway, so marking it

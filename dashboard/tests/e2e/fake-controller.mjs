@@ -103,7 +103,13 @@ http
     if (req.url === "/__echo-cookie") return send(res, 200, { cookie: req.headers.cookie ?? null });
     if (req.url?.startsWith("/__attacker")) {
       res.writeHead(200, { "Content-Type": "text/html" });
-      return res.end(`<a id="go" href="http://${req.headers["x-target"] ?? "atlas_dashboard.localhost"}:${port}/__echo-cookie">go</a>`);
+      // Navigates to the dashboard host on this app's own port, then the
+      // page there (if it loads) fetches same-site: the second hop.
+      return res.end(`<a id="go" href="http://[::1]:${port}/__hop">go</a>`);
+    }
+    if (req.url === "/__hop") {
+      res.writeHead(200, { "Content-Type": "text/html" });
+      return res.end(`<pre id="r"></pre><script>fetch("/__echo-cookie").then((r) => r.text()).then((t) => (document.getElementById("r").textContent = t));</script>`);
     }
     if (req.url?.startsWith("/__mode")) {
       const q = new URL(req.url, "http://x").searchParams;

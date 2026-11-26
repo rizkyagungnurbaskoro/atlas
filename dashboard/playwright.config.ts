@@ -23,9 +23,9 @@ export default defineConfig({
     },
     {
       command: "node scripts/start.mjs",
-      port: E2E.dashboardPort,
+      url: `${E2E.baseURL}/login`,
       env: {
-        ATLAS_DASHBOARD_ADDR: `127.0.0.1:${E2E.dashboardPort}`,
+        ATLAS_DASHBOARD_ADDR: `[::1]:${E2E.dashboardPort}`,
         ATLAS_CONTROLLER_URL: `http://127.0.0.1:${E2E.controllerPort}`,
         ATLAS_API_TOKEN: E2E.token,
         ATLAS_DASHBOARD_PASSWORD_HASH: E2E.passwordHash,

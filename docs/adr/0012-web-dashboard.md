@@ -74,7 +74,7 @@ The browser talks only to the Next.js server.
 ### 3. Bind
 
 - The launcher `dashboard/scripts/start.mjs` validates
-  `ATLAS_DASHBOARD_ADDR` (default `127.0.0.1:3000`) with the ADR-0006
+  `ATLAS_DASHBOARD_ADDR` (default `[::1]:3000`) with the ADR-0006
   listen rules. It then sets `HOSTNAME` and `PORT` and loads the
   standalone server.
 - `next start` is not supported, because it binds every interface by
@@ -86,31 +86,46 @@ The browser talks only to the Next.js server.
   the password and the cookie would cross the network in clear text.
   Remote access is an SSH local forward only.
 
-### 4. Dashboard host name and Host allowlist (amended 2026-11-26)
+### 4. Dashboard host and Host allowlist (amended 2026-11-26)
 
-The dashboard is served only on its own host name,
-`ATLAS_DASHBOARD_HOST` (default `atlas_dashboard.localhost`), with any
-valid port. Chromium and Firefox resolve every `*.localhost` name to
-loopback, so the name needs no DNS or `/etc/hosts` entry.
+**Default host.** The dashboard binds `[::1]:3000` and answers only on
+the host `[::1]` (`ATLAS_DASHBOARD_HOST`, default `[::1]`), on any
+port.
 
-- **Allowed names.** The name must be one label containing `_`,
-  followed by `.localhost`.
-- **Why `_`.** App hostnames and base domains allow only `a-z`, `0-9`,
-  `-` and `.` (`internal/appaddr`). So no app can ever have the
-  dashboard's host, or share its site (`atlas_dashboard.localhost` is
-  its own registrable domain).
-- **Bare loopback names.** A page `GET`/`HEAD` sent to `127.0.0.1`,
-  `localhost` or `[::1]` is redirected (`308`, path only) to the
-  dashboard name on the same port. Every other request with those names
-  gets `403`, and so does any other Host. The check still defends
-  against DNS rebinding, and accepting any port keeps tunnels on other
-  local ports working.
-- **Why it matters.** The cookie is host-only on the dashboard name, so
-  the browser never sends it to `127.0.0.1:<host_port>` or
-  `<app>.<base domain>`. An app that navigates the browser to
-  `atlas_dashboard.localhost:<its port>` makes a cross-site navigation,
-  so the `SameSite=Strict` cookie is withheld. This is verified by E2E
-  in Chromium and Firefox.
+- **Why `[::1]`.** Cookies ignore the port, and Atlas publishes every
+  app `host_port` on `127.0.0.1` only (`internal/docker`), never on
+  `::1`. So no app can serve a page on the dashboard's host on any port,
+  and no app page can be same-site with the dashboard.
+- **Second hop (architect review).** An app page can navigate the
+  browser to `http://[::1]:<its host_port>`. That fails to connect,
+  because nothing listens there. With a `.localhost` name, the same
+  navigation reached the app: its page was then same-site, and its own
+  `fetch` carried the cookie. This is verified in Chromium and Firefox.
+- **Proxy.** If the proxy is moved to `[::1]:8080`, a request with
+  `Host: [::1]` hits Nginx's default server (`404`), never an app.
+
+**Fallback name.** `ATLAS_DASHBOARD_HOST` may instead name a host under
+`.localhost` with one label containing `_`, for example
+`atlas_dashboard.localhost`, bound on `127.0.0.1`. Use it only on hosts
+without IPv6 loopback.
+
+- No app shares that host name, because app names and base domains
+  cannot contain `_`.
+- It is weaker: the second hop above works against it.
+- The launcher prints a warning when it is used.
+
+**Other hosts.**
+
+- A page `GET`/`HEAD` on another loopback name (`127.0.0.1`,
+  `localhost`, and `[::1]` in name mode) gets a `421` HTML page that
+  links to the dashboard URL.
+  - It is a page, not a redirect: Next.js rewrites a same-origin
+    `Location` to a relative one, which would loop.
+  - The link keeps the path, drops the query and is HTML-escaped, and
+    the page runs no script.
+- All other requests on those names, and any other Host, get `403`.
+  This is still the DNS rebinding defense.
+- Ports must be canonical (no leading zero).
 
 ### 5. Authentication (single operator)
 
@@ -282,19 +297,20 @@ is one operator, and the attacker does not know the password.
 | npm supply chain | Lockfile, `npm ci`, few and pinned dependencies | Inherent to Node |
 | Network exposure | The launcher enforces the loopback-only bind and the server re-checks it; the SSH tunnel is documented | Misusing the tunnel (`-g`) is the operator's responsibility |
 
-**R1 (mitigated by section 4).** Cookies ignore the port. While the
-dashboard served on `127.0.0.1`, the browser sent its cookie to every
-app's `host_port` there. The dedicated host name removes that path.
+**R1 (closed for apps by section 4).** Cookies ignore the port. While
+the dashboard served on `127.0.0.1`, the browser sent its cookie to
+every app's `host_port`. On `[::1]`, no Atlas app can receive it,
+directly or through a second hop.
 
 What remains:
 
-- The operator would have to type
-  `http://atlas_dashboard.localhost:<app port>` by hand. That is a
-  same-site request, so the cookie would go to the app.
-- A local process that can bind a port could do the same if the
-  operator opened that URL.
+- **Local processes.** A process on the operator's machine that listens
+  on `[::1]` or `[::]` (some dev servers bind all IPv6 addresses) would
+  get the cookie if the operator opened it in the same browser.
+- **Replaying a cookie.** Any local process holding a session cookie
+  can replay it with a forged `Host`.
 
-Guidance: open the dashboard only at the port it was started on.
+Mitigations are the short idle expiry and logout.
 
 ## BFF API contract (v0.2.0)
 
@@ -350,11 +366,9 @@ All routes need a session, except login. All non-GET routes need checks
 - The dashboard runs as a single process, with no horizontal scaling.
 - Environment values must be re-entered for every redeploy.
 - Closing the tab cancels a deploy or redeploy.
-- Risk R1 is reduced to an operator typing the dashboard name with an
-  app's port (section 4).
-- The dashboard name contains `_`. That is fine for `*.localhost`, but
-  a future TLS setup would need a real DNS name instead, because public
-  certificates do not allow `_`.
+- Risk R1 is closed for apps (section 4). Local processes on `[::1]`
+  remain.
+- The dashboard needs IPv6 loopback; the `_` name fallback is weaker.
 
 ## Owner decisions
 
@@ -365,8 +379,9 @@ Decided 2026-11-26:
   Safari without TLS is unsupported.
 - **Loopback only (O4).** Management and dashboard access stay
   loopback-only.
-- **Dedicated host name (O3).** The dashboard uses its own host name
-  (section 4), subject to the security review.
+- **Distinct host (O3).** The dashboard uses a distinct host, subject to
+  the security review. After the architect's review the default is the
+  `[::1]` literal (section 4), and the `_` name is only a fallback.
 
 The original options follow.
 

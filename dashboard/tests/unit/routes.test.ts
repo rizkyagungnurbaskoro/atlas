@@ -7,7 +7,7 @@ import { startFakeController } from "./fake-controller";
 
 const PASSWORD = "operator-password-1";
 const TOKEN = "k".repeat(64);
-const ORIGIN = "http://atlas_dashboard.localhost:3000";
+const ORIGIN = "http://[::1]:3000";
 let fake: Awaited<ReturnType<typeof startFakeController>>;
 
 beforeAll(async () => {
@@ -33,12 +33,12 @@ afterAll(() => fake.close());
 function post(path: string, body: unknown, headers: Record<string, string> = {}) {
   return new Request(`${ORIGIN}${path}`, {
     method: "POST",
-    headers: { host: "atlas_dashboard.localhost:3000", origin: ORIGIN, "content-type": "application/json", ...headers },
+    headers: { host: "[::1]:3000", origin: ORIGIN, "content-type": "application/json", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
 function get(path: string, headers: Record<string, string> = {}) {
-  return new Request(`${ORIGIN}${path}`, { headers: { host: "atlas_dashboard.localhost:3000", ...headers } });
+  return new Request(`${ORIGIN}${path}`, { headers: { host: "[::1]:3000", ...headers } });
 }
 const params = (id: string) => ({ params: Promise.resolve({ id }) });
 

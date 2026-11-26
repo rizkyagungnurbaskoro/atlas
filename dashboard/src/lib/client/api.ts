@@ -10,7 +10,11 @@ let csrfToken: string | null = null;
 async function loadCsrfToken(): Promise<string> {
   const res = await fetch("/api/session", { credentials: "same-origin", cache: "no-store" });
   if (res.status === 401) {
-    window.location.assign(expiredLoginURL(window.location.pathname));
+    // Navigate on the next task, after callers have handled the error
+    // (and a stream has left its in-flight state), so no beforeunload
+    // prompt interrupts the sign-in redirect.
+    const target = expiredLoginURL(window.location.pathname);
+    window.setTimeout(() => window.location.assign(target), 0);
     throw new SessionExpired();
   }
   if (!res.ok) throw new Error("session check failed");

@@ -37,7 +37,10 @@ export function safeNextPath(raw: string | null | undefined): string | null {
   if (url.origin !== base) return null;
   if (url.pathname === "/login" || url.pathname.startsWith("/login/")) return null;
   if (url.pathname === "/api" || url.pathname.startsWith("/api/")) return null;
-  return raw;
+  // The normalized path (dot segments resolved), never the raw input,
+  // and checked again after normalization.
+  if (url.pathname.startsWith("//")) return null;
+  return url.pathname;
 }
 
 /** The login URL to send the browser to when its session has ended. */

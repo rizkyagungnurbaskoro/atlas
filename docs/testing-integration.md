@@ -259,6 +259,59 @@ To run it outside CI, use only a disposable environment such as the
 Linux VM in [(a)](#a-recommended-a-disposable-linux-vm):
 `ATLAS_TEST_DOCKER_HOST=unix:///var/run/docker.sock scripts/e2e-test.sh`.
 
+## Dashboard end-to-end test
+
+`scripts/dashboard-e2e-test.sh` drives the dashboard in Chromium
+(Playwright) against the real `atlas-controller` and Docker (milestone
+D3). It runs in its own job, `dashboard-e2e` in
+`.github/workflows/integration.yml`, on its own GitHub-hosted runner and
+therefore its own throwaway daemon, with the same steps as the
+integration job: the `RUNNER_ENVIRONMENT` check, a guard self-test (the
+script must exit 3 with `refusing` on the unmarked daemon), then the
+`daemon.json` marker. Actions are pinned by SHA; Node comes from
+`dashboard/.nvmrc`.
+
+- **Guard and cleanup** are copied from `scripts/e2e-test.sh`: unix
+  socket only, isolated environment, one read-only `docker info` for the
+  marker and the Desktop denylist, a clean-daemon preflight, free
+  `127.0.0.1:8080`, `127.0.0.1:9000` and `[::1]:3000`, a pre-run
+  snapshot. On every exit (including SIGINT/SIGTERM) it stops the
+  running child, the dashboard, then the controller, re-verifies the
+  daemon ID and marker, and removes by ID only the containers `<app>`
+  and `<app>_previous` (labels `atlas.managed=true`, `atlas.app=<app>`),
+  the `atlas-proxy` created by its `atlas init`, and `atlas-network`,
+  each only if absent from the snapshot. The app has no volumes; any
+  other new resource is a leak (exit 4). Exit codes as for
+  `e2e-test.sh`.
+- **Setup:** `go build` of `./cmd/atlas` and `./cmd/controller` into the
+  private state dir (`dist/` is not touched), `npm run build`,
+  `atlas init` with a private `ATLAS_HOME`, the controller on its
+  default `127.0.0.1:9000` with a token generated into a 0600 file
+  (masked, never on a command line), and the dashboard with
+  `scripts/start.mjs` on its defaults (`[::1]:3000`, host `[::1]`). The
+  login password is random per run; its hash comes from
+  `npm run hash-password` reading stdin. Playwright runs with
+  `dashboard/playwright.real.config.ts` (`tests/e2e-real/`), never sees
+  the token, and is bounded at 10 minutes.
+- **Specs** (serial, one app `atlas-e2e-<hex>` with the pinned
+  `nginx:1.30-alpine@sha256:…` of `e2e-test.sh`): login; deploy through
+  the form, `stream-success`, `200` through the proxy with
+  `Host: <app>.localhost`; an access-log line in the detail page logs;
+  restart through the UI; redeploy of the same image through
+  `/api/redeploy/stream` (from the page, with the CSRF token from
+  `/api/session`) ends in `success`; a redeploy whose readiness path
+  answers 404 ends in `error` with `rollback: restored`, and the app
+  still runs and serves `200`; `POST /api/apps/<app>/rollback` answers
+  `404 {"error":"No previous version to roll back to"}`; stop (then
+  `404` through the proxy) and delete with typed confirmation; logout.
+  After the suite the script checks that no `<app>` or
+  `<app>_previous` container remains.
+- **On failure** it prints the controller and dashboard log tails and
+  read-only `docker ps`/`volume ls`/proxy logs, and the job uploads the
+  Playwright report and traces (`playwright-report-real`, 7 days).
+
+Like the other scripts it must never run against a development daemon.
+
 ## Full-VM validation (install, reboot, recovery)
 
 `.github/workflows/vm-validation.yml` closes the gap that the runner

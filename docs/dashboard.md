@@ -137,6 +137,7 @@ invalid value stops it with an error that does not echo the value.
 | Variable | Default | Meaning |
 |---|---|---|
 | `ATLAS_DASHBOARD_ADDR` | `127.0.0.1:3000` | Listen address. Loopback only: host `127.0.0.1`, `[::1]` or `localhost` (bound as `127.0.0.1`), with a port. Any other host is refused; there is no opt-in for a network bind |
+| `ATLAS_DASHBOARD_HOST` | `atlas_dashboard.localhost` | The host name the dashboard answers on (cookie isolation). One label containing `_`, followed by `.localhost` |
 | `ATLAS_CONTROLLER_URL` | `http://127.0.0.1:9000` | The Controller, same rules as for the CLI: `http://` with a loopback host and an explicit port, nothing else ([ADR-0006](adr/0006-configuration.md)) |
 | `ATLAS_API_TOKEN` | none | The Controller's API token, the same value as in the Controller's environment. Required unless `ATLAS_API_AUTH=disabled` |
 | `ATLAS_API_AUTH` | unset | Set to `disabled` only when the Controller itself runs with `ATLAS_API_AUTH=disabled`. Then `ATLAS_API_TOKEN` must not be set. Any other value is an error |
@@ -299,9 +300,13 @@ example `ssh -N -L 13000:127.0.0.1:3000 user@host` and
 `http://127.0.0.1:<port>` instead, the dashboard redirects you to its
 own name.
 
-- Open the dashboard as `localhost`, `127.0.0.1` or `[::1]`. Any other
-  host name, including an `/etc/hosts` alias, is refused with `403`
-  (the Host check against DNS rebinding).
+- The dashboard answers only on its own host name,
+  `ATLAS_DASHBOARD_HOST` (default `atlas_dashboard.localhost`), on any
+  port.
+  - Page requests to `127.0.0.1`, `localhost` or `[::1]` are redirected
+    there.
+  - API requests to those names, and any other host name, are refused
+    with `403` (the Host check against DNS rebinding).
 - Never use `-g`, `GatewayPorts`, `0.0.0.0` or `*` for the local end:
   that exposes the dashboard, in clear text, to your network. Write
   `-L 127.0.0.1:3000:127.0.0.1:3000` to make the local bind explicit.
@@ -344,14 +349,14 @@ over plain HTTP (decision O2 in ADR-0012). To check again, run
   further logins are delayed, up to 60 seconds (`429` with
   `Retry-After`). The limit is global, because every client comes from
   loopback.
-- **Risk R1 (accepted).** Browsers send cookies regardless of the port.
-  The session cookie is therefore also sent to any other server on the
-  same loopback host name, including an app's `host_port` on
-  `127.0.0.1`. A malicious app that you open in the same browser
-  profile can capture a live session and act as you in the dashboard.
-  Do not open untrusted apps' `host_port`s in the browser profile you
-  use for the dashboard: use a separate profile for the dashboard, and
-  sign out when you are done.
+- **Cookie isolation (risk R1).** Browsers send a cookie to every port
+  of the host it was set on. The session cookie belongs to the
+  dashboard's own name, so apps on `127.0.0.1:<host_port>` or
+  `<app>.localhost:8080` never receive it.
+  - App names cannot contain `_`, so no app can share that name.
+  - The one remaining path is typing
+    `http://atlas_dashboard.localhost:<an app's port>` by hand. Open the
+    dashboard only on the port it runs on.
 - **Logs.** The dashboard writes no request log, only startup
   messages. It never logs request bodies, headers or the token
   (ADR-0012 allows at most `method route status duration` per request).

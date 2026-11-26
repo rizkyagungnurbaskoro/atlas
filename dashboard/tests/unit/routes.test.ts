@@ -59,6 +59,12 @@ describe("BFF routes", () => {
     expect(res.headers.get("set-cookie")).toBeNull();
   });
 
+  it("rejects oversized and non-object login bodies", async () => {
+    const { POST } = await import("@/app/api/auth/login/route");
+    expect((await POST(post("/api/auth/login", { password: "x".repeat(5000) }))).status).toBe(400);
+    expect((await POST(post("/api/auth/login", [PASSWORD]))).status).toBe(400);
+  });
+
   it("rejects a cross-origin login", async () => {
     const { POST } = await import("@/app/api/auth/login/route");
     const res = await POST(post("/api/auth/login", { password: PASSWORD }, { origin: "http://127.0.0.1:8080" }));
@@ -92,6 +98,8 @@ describe("BFF routes", () => {
       expect(res.status, id).toBe(400);
     }
     expect(fake.captured.length).toBe(before);
+    const prev = await GET(get("/api/apps/x", { cookie }), params("deadbeefcafe_previous"));
+    expect(prev.status).not.toBe(400);
     const missing = await GET(get("/api/apps/missing", { cookie }), params("missing"));
     expect(missing.status).toBe(404);
   });
@@ -114,5 +122,17 @@ describe("BFF routes", () => {
     const { GET } = await import("@/app/api/session/route");
     const res = await GET(get("/api/session", { cookie: `${SESSION_COOKIE}=${"A".repeat(43)}` }));
     expect(res.status).toBe(401);
+  });
+});
+
+describe("login backoff", () => {
+  it("answers 429 with Retry-After after repeated failures", async () => {
+    const { POST } = await import("@/app/api/auth/login/route");
+    let last: Response | null = null;
+    for (let i = 0; i < 7; i++) last = await POST(post("/api/auth/login", { password: `wrong-${i}` }));
+    expect(last!.status).toBe(429);
+    expect(Number(last!.headers.get("retry-after"))).toBeGreaterThan(0);
+    // Even the right password waits during the backoff.
+    expect((await POST(post("/api/auth/login", { password: PASSWORD }))).status).toBe(429);
   });
 });

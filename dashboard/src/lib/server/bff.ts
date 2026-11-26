@@ -7,18 +7,23 @@ import { json } from "./guard";
 export const APP_ID_PATTERN = /^[a-z][a-z0-9-]{0,39}(_previous)?$/;
 
 /**
- * App names and <name>_previous only. A hex-only name of 12 or more
- * characters is refused: the controller treats it as a container ID
- * prefix (docs/api.md, Conventions), so it could address another app.
+ * App names and <name>_previous only. A plain hex-only name of 12 or
+ * more characters is refused: the controller treats it as a container
+ * ID prefix (docs/api.md, Conventions), so it could address another
+ * app. `<name>_previous` contains "_" and is never an ID prefix.
  */
 export function validAppId(id: string): boolean {
   if (!APP_ID_PATTERN.test(id)) return false;
-  const base = id.endsWith("_previous") ? id.slice(0, -"_previous".length) : id;
-  return !(base.length >= 12 && /^[0-9a-f]+$/.test(base));
+  return id.endsWith("_previous") || !isAmbiguousHexName(id);
+}
+
+export function isAmbiguousHexName(name: string): boolean {
+  return name.length >= 12 && /^[0-9a-f]+$/.test(name);
 }
 
 export function unavailableResponse(e: ControllerUnavailable): Response {
   if (e.kind === "timeout") return json(504, { error: "controller timed out" });
+  if (e.kind === "too_large") return json(502, { error: "controller response too large" });
   return json(502, { error: "controller unreachable" });
 }
 
@@ -67,7 +72,8 @@ export async function readJSON<T>(path: string, timeoutMs: number): Promise<T> {
     res = await controllerRequest({ method: "GET", path, timeoutMs });
   } catch (e) {
     if (e instanceof ControllerUnavailable) {
-      throw new ControllerError(e.kind === "timeout" ? 504 : 502, e.kind === "timeout" ? "controller timed out" : "controller unreachable");
+      const r = unavailableResponse(e);
+      throw new ControllerError(r.status, ((await r.json()) as { error: string }).error);
     }
     throw e;
   }
@@ -78,4 +84,40 @@ export async function readJSON<T>(path: string, timeoutMs: number): Promise<T> {
     throw new ControllerError(mapped.status, msg);
   }
   return body as T;
+}
+
+export const MAX_BODY_BYTES = 1024 * 1024;
+
+export type BodyResult = { ok: true; raw: string } | { ok: false; response: Response };
+
+/** Reads a bounded request body that must be exactly one JSON object. */
+export async function readJSONObjectBody(req: Request, max = MAX_BODY_BYTES): Promise<BodyResult> {
+  const bad = (msg: string, status = 400): BodyResult => ({ ok: false, response: json(status, { error: msg }) });
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (declared > max) return bad("request body too large", 413);
+  if (!req.body) return bad("request must contain one JSON object");
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return bad("request body too large", 413);
+    }
+    chunks.push(value);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return bad("invalid JSON request");
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return bad("request must contain one JSON object");
+  }
+  return { ok: true, raw };
 }

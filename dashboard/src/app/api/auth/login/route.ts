@@ -1,3 +1,4 @@
+import { readJSONObjectBody } from "@/lib/server/bff";
 import { config } from "@/lib/server/config";
 import { guard, json, sessionCookie } from "@/lib/server/guard";
 import { verifyPassword } from "@/lib/server/password";
@@ -12,14 +13,9 @@ export async function POST(req: Request): Promise<Response> {
   const g = guard(req, { requireSession: false });
   if (!g.ok) return g.response;
 
-  const text = await req.text();
-  if (text.length > MAX_BODY) return json(400, { error: "invalid request" });
-  let password: unknown;
-  try {
-    password = (JSON.parse(text) as { password?: unknown }).password;
-  } catch {
-    return json(400, { error: "invalid request" });
-  }
+  const body = await readJSONObjectBody(req, MAX_BODY);
+  if (!body.ok) return json(400, { error: "invalid request" });
+  const password = (JSON.parse(body.raw) as { password?: unknown }).password;
   if (typeof password !== "string" || password.length === 0 || password.length > 1024) {
     return json(400, { error: "invalid request" });
   }

@@ -9,6 +9,8 @@ const token = process.env.ATLAS_API_TOKEN;
 const port = Number(process.env.FAKE_CONTROLLER_PORT ?? 19100);
 let failApps = false;
 let appsDelayMs = 0;
+// "", "conflict" or "missing": the answer of the next rollbacks.
+let rollbackMode = "";
 // The last deploy stream: whether the client closed it before the end.
 let lastStream = { name: null, completed: false, closedEarly: false };
 const initialApps = () => [
@@ -97,6 +99,126 @@ function deployStream(req, res) {
   });
 }
 
+// POST /redeploy/stream (docs/api.md, "Redeploy stream"). The scenario
+// is selected by the image: kept:* (success, previous version kept),
+// missing:* (error before the current version was touched: nothing
+// changed), unready:* (rollback restored), broken:* (rollback failed:
+// leaves <name>_previous), slow:* (slow success; closing the stream early
+// cancels it and the app is unchanged), shutdown:* (503 before the
+// stream); any other image succeeds.
+function redeployStream(req, res) {
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => {
+    if (req.headers["content-type"] !== "application/json") return send(res, 415, { error: "content type must be application/json" });
+    const spec = JSON.parse(body);
+    const scenario = String(spec.image ?? "").split(":")[0];
+    if (scenario === "shutdown") return send(res, 503, { error: "Controller is shutting down; retry after it restarts" });
+    const current = find(spec.name);
+    if (!current) return send(res, 404, { error: "Not Found" });
+    if (find(`${spec.name}_previous`)) {
+      return send(res, 409, { error: "Application has a previous version from an incomplete redeploy; roll it back or delete it first" });
+    }
+    res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-cache" });
+    const n = spec.name;
+    const p = (stage, message) => ({ type: "progress", stage, message });
+    const head = [p("redeploy", `Redeploying application: ${n}`), p("image", `Checking image: ${spec.image}`), p("image", `Using cached image: ${spec.image}`)];
+    const swap = [p("redeploy", `Keeping current version as ${n}_previous`), p("redeploy", `Stopping current version: ${n}`), p("container", `Creating container: ${n}`), p("container", `Starting container: ${n}`)];
+    const newId = "f".repeat(64);
+    let events;
+    let apply = () => {};
+    if (scenario === "missing") {
+      events = [...head.slice(0, 2), { type: "error", stage: "redeploy", message: "Docker image not found in registry" }];
+    } else if (scenario === "unready") {
+      events = [
+        ...head,
+        ...swap,
+        p("readiness", "Application not ready: HTTP status 503"),
+        p("rollback", "New version did not pass the readiness check; rolling back"),
+        p("rollback", `Removing new version: ${n}`),
+        p("rollback", `Starting previous version: ${n}`),
+        p("rollback", `Restoring container name: ${n}`),
+        p("rollback", `Previous version restored: ${n}`),
+        p("readiness", "Previous version: Application is ready"),
+        p("proxy", "Proxy routes already up to date"),
+        { type: "error", stage: "rollback", message: "Redeploy failed; the previous version was restored", container_id: current.id.padEnd(64, "0"), readiness: "ready", rollback: "restored" },
+      ];
+    } else if (scenario === "broken") {
+      events = [
+        ...head,
+        ...swap,
+        p("readiness", "Application not ready: HTTP status 503"),
+        p("rollback", "New version did not pass the readiness check; rolling back"),
+        p("rollback", `Removing new version: ${n}`),
+        { type: "error", stage: "rollback", message: `Redeploy failed and the previous version was not restored; run: atlas apps rollback ${n} --yes`, rollback: "failed" },
+      ];
+      apply = () => {
+        current.name = `/${n}_previous`;
+        current.state = "exited";
+        current.status = "Exited (0) just now";
+        apps.push({ id: "9".repeat(24), name: `/${n}`, image: spec.image, state: "exited", status: "Exited (1) just now" });
+      };
+    } else {
+      const kept = scenario === "kept";
+      events = [
+        ...head,
+        ...swap,
+        p("readiness", "Application is ready"),
+        p("redeploy", kept ? `Warning: previous version kept; remove it with: atlas apps delete ${n}_previous --yes` : "Previous version removed"),
+        p("proxy", "Proxy routes synchronized"),
+        { type: "success", stage: "redeploy", message: "Application redeployed successfully", container_id: newId, previous_container_id: current.id.padEnd(64, "0"), readiness: "ready" },
+      ];
+      apply = () => {
+        if (kept) apps.push({ ...current, name: `/${n}_previous`, state: "exited", status: "Exited (0) just now" });
+        current.id = newId.slice(0, 24);
+        current.image = spec.image;
+        current.state = "running";
+        current.status = "Up 1 second";
+      };
+    }
+    const slow = scenario === "slow";
+    const stream = { name: n, completed: false, closedEarly: false };
+    lastStream = stream;
+    res.on("close", () => {
+      // A canceled redeploy rolls back: the app stays as it was.
+      if (!stream.completed) stream.closedEarly = true;
+    });
+    let i = 0;
+    const tick = () => {
+      if (res.destroyed) return;
+      if (i >= events.length) {
+        apply();
+        stream.completed = true;
+        return res.end();
+      }
+      res.write(JSON.stringify(events[i++]) + "\n");
+      setTimeout(tick, slow ? 700 : 40);
+    };
+    tick();
+  });
+}
+
+// POST /apps/{name}/rollback (docs/api.md). /__mode?rollback=conflict
+// answers the 409 "resolve it manually" case, rollback=missing the 404.
+function rollback(res, name) {
+  if (rollbackMode === "conflict") return send(res, 409, { error: "Both versions exist and the previous one is running; nothing changed; resolve it manually" });
+  const previous = name.endsWith("_previous") ? undefined : find(`${name}_previous`);
+  if (rollbackMode === "missing" || !previous) return send(res, 404, { error: "No previous version to roll back to" });
+  const current = find(name);
+  apps = apps.filter((x) => x !== current);
+  previous.name = `/${name}`;
+  previous.state = "running";
+  previous.status = "Up 1 second";
+  return send(res, 200, {
+    status: "rolled_back",
+    container_id: previous.id.padEnd(64, "0"),
+    removed_container_id: current ? current.id.padEnd(64, "0") : "",
+    proxy_sync: "synced",
+    readiness: "not_ready",
+    readiness_reason: "timeout",
+  });
+}
+
 http
   .createServer((req, res) => {
     if (req.url === "/__last-stream") return send(res, 200, lastStream);
@@ -117,6 +239,7 @@ http
       const q = new URL(req.url, "http://x").searchParams;
       failApps = q.get("down") === "1";
       appsDelayMs = Math.min(Number(q.get("delay") ?? 0) || 0, 10_000);
+      rollbackMode = q.get("rollback") ?? "";
       if (q.get("reset") === "1") apps = initialApps();
       return send(res, 200, { failApps });
     }
@@ -140,6 +263,9 @@ http
       });
     }
     if (url === "/deploy/stream" && req.method === "POST") return deployStream(req, res);
+    if (url === "/redeploy/stream" && req.method === "POST") return redeployStream(req, res);
+    const rb = /^\/apps\/([a-z][a-z0-9_-]*)\/rollback$/.exec(url);
+    if (rb && req.method === "POST") return rollback(res, rb[1]);
     const action = /^\/apps\/([a-z][a-z0-9_-]*)\/(stop|start|restart|logs)$/.exec(url);
     if (action) return lifecycle(res, action[1], action[2]);
     const del = /^\/apps\/([a-z][a-z0-9_-]*)$/.exec(url);

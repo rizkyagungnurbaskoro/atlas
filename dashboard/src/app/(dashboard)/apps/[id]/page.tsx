@@ -8,7 +8,7 @@ import { KeyValueList } from "@/components/dashboard/key-value-list";
 import { LogViewer } from "@/components/dashboard/log-viewer";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { StatusIndicator } from "@/components/dashboard/status-indicator";
-import { Alert } from "@/components/ui/alert";
+import { RollbackPanel } from "@/components/dashboard/rollback-panel";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { appName, baseAppName, isPreviousVersion, renderTime } from "@/lib/format";
 import { requireSession } from "@/lib/server/auth";
@@ -31,10 +31,13 @@ export default async function AppDetailPage({ params }: Props) {
   const previous = isPreviousVersion(id);
   const base = baseAppName(id);
   // A previous version needs to know whether its app exists (Start is
-  // refused while both versions exist).
-  const [app, list] = await Promise.all([getApp(id), previous ? listApps() : Promise.resolve(null)]);
+  // refused while both versions exist); an app whether it has a previous
+  // version (manual rollback, design-system.md D3).
+  const [app, list] = await Promise.all([getApp(id), listApps()]);
   const renderedAt = renderTime();
-  const baseExists = list?.ok ? list.data.some((a) => appName(a.name) === base) : previous;
+  const names = list.ok ? list.data.map((a) => appName(a.name)) : null;
+  const baseExists = names ? names.includes(base) : previous;
+  const rollbackAvailable = previous ? app.ok : names !== null && names.includes(`${base}_previous`);
 
   return (
     <>
@@ -68,17 +71,41 @@ export default async function AppDetailPage({ params }: Props) {
         updated={<AutoRefresh renderedAt={renderedAt} />}
       />
 
-      {previous && (
-        <Alert variant="warning" data-testid="previous-banner">
-          <p className="font-medium">
-            Previous version of{" "}
-            <Link href={`/apps/${encodeURIComponent(base)}`} className="underline underline-offset-4">
-              {base}
-            </Link>
-            , kept by an incomplete redeploy.
-          </p>
-          <p className="mt-1 text-muted-foreground">Deleting it removes the version you could roll back to.</p>
-        </Alert>
+      {previous ? (
+        <RollbackPanel
+          name={base}
+          available={rollbackAvailable}
+          bannerTestId="previous-banner"
+          banner={
+            <>
+              <p className="font-medium">
+                Previous version of{" "}
+                <Link href={`/apps/${encodeURIComponent(base)}`} className="underline underline-offset-4">
+                  {base}
+                </Link>
+                , kept by an incomplete redeploy.
+              </p>
+              <p className="mt-1 text-muted-foreground">Roll back to restore it as {base}. Deleting it removes the version you could roll back to.</p>
+            </>
+          }
+        />
+      ) : (
+        <RollbackPanel
+          name={base}
+          available={rollbackAvailable}
+          banner={
+            <>
+              <p className="font-medium">Incomplete redeploy.</p>
+              <p className="mt-1 text-muted-foreground">
+                The previous version{" "}
+                <Link href={`/apps/${encodeURIComponent(`${base}_previous`)}`} className="font-mono underline underline-offset-4">
+                  {base}_previous
+                </Link>{" "}
+                is kept. Roll back to restore it, or delete it to keep the current version.
+              </p>
+            </>
+          }
+        />
       )}
 
       {!app.ok ? (

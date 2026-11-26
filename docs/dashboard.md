@@ -401,6 +401,17 @@ unit tests, the build with a canary `ATLAS_API_TOKEN` and a search of
 tests in Chromium and Firefox against a fake Controller. On failure it
 uploads the Playwright report for 7 days.
 
+A second suite, `tests/e2e-real/` with `playwright.real.config.ts`,
+runs the dashboard against the real Controller and Docker in the
+`dashboard-e2e` job of `.github/workflows/integration.yml`, through
+`scripts/dashboard-e2e-test.sh` on the runner's disposable daemon
+(Chromium only; login, deploy, logs, restart, redeploy success and
+rollback, manual rollback 404, stop, delete, logout). It is not part of
+`npm run test:e2e` and must not be run on a development machine; see
+[testing-integration.md](testing-integration.md#dashboard-end-to-end-test).
+Locally, only `npx playwright test -c playwright.real.config.ts --list`
+is safe.
+
 To run the same checks locally:
 
 ```bash

@@ -12,6 +12,16 @@ let streamClosed = false;
 
 beforeAll(async () => {
   fake = await startFakeController((c, res) => {
+    if (c.url === "/redeploy/stream" && c.body.includes('"busy"')) {
+      res.writeHead(409, { "Content-Type": "application/json" });
+      res.end('{"error":"Application has a previous version from an incomplete redeploy; roll it back or delete it first"}');
+      return;
+    }
+    if (c.url === "/redeploy/stream") {
+      res.writeHead(200, { "Content-Type": "application/x-ndjson" });
+      res.end('{"type":"error","stage":"rollback","message":"Redeploy failed; the previous version was restored","container_id":"abc","readiness":"ready","rollback":"restored"}\n');
+      return;
+    }
     if (c.url === "/deploy/stream") {
       if (c.body.includes('"exists"')) {
         res.writeHead(409, { "Content-Type": "application/json" });
@@ -29,6 +39,7 @@ beforeAll(async () => {
     }
     res.setHeader("Content-Type", "application/json");
     if (c.url === "/apps/hello/stop") return res.end('{"status":"stopped","container_id":"hello","proxy_sync":"synced"}');
+    if (c.url === "/apps/hello/rollback") return res.end('{"status":"rolled_back","container_id":"abc","removed_container_id":"","proxy_sync":"synced","readiness":"ready","readiness_reason":""}');
     if (c.url === "/apps/hello/logs") return res.end('{"app":"hello","logs":"line\\n"}');
     if (c.method === "DELETE" && c.url === "/apps/hello") {
       res.statusCode = 409;
@@ -146,5 +157,45 @@ describe("D2 routes", () => {
     await reader.read();
     ac.abort();
     await expect.poll(() => streamClosed, { timeout: 2000 }).toBe(true);
+  });
+});
+
+describe("D3 routes", () => {
+  it("rollback needs CSRF, refuses _previous, forwards a body-less POST", async () => {
+    const { cookie, csrf } = await session();
+    const { POST } = await import("@/app/api/apps/[id]/rollback/route");
+    const url = `${ORIGIN}/api/apps/hello/rollback`;
+    expect((await POST(new Request(url, { method: "POST", headers: { ...base, cookie } }), params("hello"))).status).toBe(403);
+    const prev = await POST(new Request(url, { method: "POST", headers: { ...base, cookie, "x-csrf-token": csrf } }), params("hello_previous"));
+    expect(prev.status).toBe(400);
+    const ok = await POST(new Request(url, { method: "POST", headers: { ...base, cookie, "x-csrf-token": csrf } }), params("hello"));
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { status: string }).status).toBe("rolled_back");
+    const up = fake.captured.find((c) => c.url === "/apps/hello/rollback")!;
+    expect(up.body).toBe("");
+    expect(up.headers["content-type"]).toBeUndefined();
+  });
+
+  it("redeploy stream passes NDJSON through, including rollback outcomes", async () => {
+    const { cookie, csrf } = await session();
+    const { POST } = await import("@/app/api/redeploy/stream/route");
+    const res = await POST(
+      new Request(`${ORIGIN}/api/redeploy/stream`, { method: "POST", headers: { ...base, cookie, "x-csrf-token": csrf, "content-type": "application/json" }, body: '{"name":"hello"}' }),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('"rollback":"restored"');
+  });
+});
+
+describe("D3 redeploy route checks", () => {
+  it("needs the CSRF token and passes a pre-stream 409 through as JSON", async () => {
+    const { cookie, csrf } = await session();
+    const { POST } = await import("@/app/api/redeploy/stream/route");
+    const url = `${ORIGIN}/api/redeploy/stream`;
+    const h = { ...base, cookie, "content-type": "application/json" };
+    expect((await POST(new Request(url, { method: "POST", headers: h, body: '{"name":"hello"}' }))).status).toBe(403);
+    const busy = await POST(new Request(url, { method: "POST", headers: { ...h, "x-csrf-token": csrf }, body: '{"name":"busy"}' }));
+    expect(busy.status).toBe(409);
+    expect(((await busy.json()) as { error: string }).error).toMatch(/incomplete redeploy/);
   });
 });

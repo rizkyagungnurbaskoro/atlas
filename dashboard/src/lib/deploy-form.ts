@@ -6,6 +6,8 @@ import type { DeploySpec } from "@/lib/api/types";
 export interface EnvRow {
   key: string;
   value: string;
+  /** The value was cleared after a submit; it must be entered again. */
+  cleared?: boolean;
 }
 export interface VolumeRow {
   name: string;
@@ -72,6 +74,7 @@ export function buildSpec(f: DeployForm): BuildResult {
     if (row.key === "" && row.value === "") return;
     if (!ENV_KEY.test(row.key)) errors[`env.${i}`] = "Letters, digits and _, not starting with a digit";
     else if (Object.hasOwn(env, row.key)) errors[`env.${i}`] = "Duplicate variable";
+    else if (row.cleared && row.value === "") errors[`env.${i}`] = "Enter the value again or remove the variable";
     else if (row.value.includes("\u0000")) errors[`env.${i}`] = "Value contains a NUL byte";
     else env[row.key] = row.value;
   });

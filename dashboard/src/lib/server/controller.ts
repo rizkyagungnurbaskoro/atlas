@@ -32,7 +32,12 @@ export interface ControllerResponse {
 }
 
 export class ControllerUnavailable extends Error {
-  constructor(readonly kind: "unreachable" | "timeout" | "aborted" | "too_large") {
+  /**
+   * unreachable: the connection was never made, so nothing was sent.
+   * no_answer: connected (the request may have been received) but the
+   * connection failed before a response; the outcome is unknown.
+   */
+  constructor(readonly kind: "unreachable" | "no_answer" | "timeout" | "aborted" | "too_large") {
     super(`controller ${kind}`);
   }
 }
@@ -78,6 +83,11 @@ function open(t: ControllerTarget, req: ControllerRequest): Promise<Opened> {
       setHost: true,
       agent: false,
     });
+    let connected = false;
+    r.once("socket", (s) => {
+      if (!s.connecting) connected = true;
+      else s.once("connect", () => (connected = true));
+    });
     let settled = false;
     let endedBy: ControllerUnavailable["kind"] | null = null;
     const fail = (e: ControllerUnavailable) => {
@@ -106,7 +116,7 @@ function open(t: ControllerTarget, req: ControllerRequest): Promise<Opened> {
       req.signal?.removeEventListener("abort", onAbort);
       if (!settled) {
         settled = true;
-        reject(new ControllerUnavailable(req.signal?.aborted ? "aborted" : "unreachable"));
+        reject(new ControllerUnavailable(req.signal?.aborted ? "aborted" : connected ? "no_answer" : "unreachable"));
       }
     });
     r.end(req.body);

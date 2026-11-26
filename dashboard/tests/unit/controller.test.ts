@@ -91,6 +91,18 @@ describe("controller client", () => {
   });
 });
 
+describe("no answer after connecting", () => {
+  it("a connection closed before any response is no_answer (504), not unreachable", async () => {
+    const fake = await startFakeController((_c, res) => res.socket?.destroy());
+    close = fake.close;
+    await expect(controllerRequest({ method: "POST", path: "/redeploy/stream", body: "{}", timeoutMs: 2000 }, { host: "127.0.0.1", port: fake.port, token: null })).rejects.toMatchObject({
+      kind: "no_answer",
+    });
+    const r = await forward({ method: "POST", path: "/x", body: "{}", timeoutMs: 2000 }, { host: "127.0.0.1", port: fake.port, token: null });
+    expect(r.status).toBe(504);
+  });
+});
+
 describe("error mapping", () => {
   it("maps a controller 401 to 502 so it does not look like session expiry", async () => {
     const r = mapControllerResponse(401, "application/json", '{"error":"unauthorized"}');

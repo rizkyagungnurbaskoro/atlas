@@ -49,6 +49,20 @@ export function lifecycleHandler(action: keyof typeof LIFECYCLE_TIMEOUT_MS) {
   };
 }
 
+/**
+ * Manual rollback after an incomplete redeploy. The controller accepts
+ * only the plain app name here (docs/api.md), so `<name>_previous` is
+ * refused before calling it. Not tied to req.signal: once started it
+ * should finish (controller budget 90 s).
+ */
+export async function rollbackApp(req: Request, ctx: IdContext): Promise<Response> {
+  const g = guard(req);
+  if (!g.ok) return g.response;
+  const id = await appId(ctx);
+  if (!id || id.endsWith("_previous")) return invalidId();
+  return forward({ method: "POST", path: `/apps/${id}/rollback`, timeoutMs: 95_000 });
+}
+
 export async function deleteApp(req: Request, ctx: IdContext): Promise<Response> {
   const g = guard(req);
   if (!g.ok) return g.response;

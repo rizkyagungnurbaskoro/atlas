@@ -301,6 +301,14 @@ Another local port works too, for example
     `http://127.0.0.1:<port>` shows a link to the right URL (`421`).
   - API requests on other names, and any other host name, are refused
     with `403` (the Host check against DNS rebinding).
+- **Forward app ports with an explicit IPv4 bind.** Write
+  `ssh -L 127.0.0.1:5000:127.0.0.1:5000 user@host`, never
+  `ssh -L 5000:…`. Without a bind address, OpenSSH also listens on your
+  machine's `[::1]:5000`. An app page could then send your browser to
+  `http://[::1]:5000/`, which is the dashboard's host, so its own
+  requests would carry the session cookie (ADR-0012, R1). Forwarding
+  the proxy port (8080) is safe either way: requests with
+  `Host: [::1]` reach only Nginx's default `404` server.
 - Never use `-g`, `GatewayPorts`, `0.0.0.0` or `*` for the local end:
   that exposes the dashboard, in clear text, to your network. Write
   `-L '[::1]:3000:[::1]:3000'` to make the local bind explicit.
@@ -316,8 +324,8 @@ Another local port works too, for example
 | Safari and other WebKit browsers | No | See below |
 
 The session cookie is `__Host-atlas_session` with `Secure`. Chromium
-and Firefox treat `http://localhost` and `http://127.0.0.1` as a secure
-context and keep the cookie. WebKit drops a `Secure` cookie set over
+and Firefox treat `http://[::1]` (and the other loopback names) as a
+secure context and keep the cookie. WebKit drops a `Secure` cookie set over
 plain HTTP, even on loopback, so in Safari no session is kept and the
 dashboard keeps returning to the login page. This was verified with
 Playwright's WebKit; the owner decided to declare Safari unsupported
@@ -371,7 +379,8 @@ and in [security.md](security.md).
 | `502 {"error":"dashboard is not authorized by the controller"}` | The Controller answered `401`: `ATLAS_API_TOKEN` differs from the Controller's, or the dashboard has `ATLAS_API_AUTH=disabled` while the Controller requires a token. Copy the token again (see above) and restart the dashboard. Signing in again does not help |
 | `502 {"error":"controller does not support this operation"}` | The Controller is older than the dashboard. Upgrade the Controller |
 | `504` | The Controller did not answer in time. Check the Controller's log |
-| `403 {"error":"forbidden"}` on every page | The browser used a host name other than `localhost`, `127.0.0.1` or `[::1]`, or a reverse proxy in front of the dashboard changed `Host` or `Origin`. Use the SSH tunnel and a loopback URL |
+| A page saying "The Atlas dashboard is served at …" (`421`) | You opened `localhost` or `127.0.0.1`. Follow the link to `http://[::1]:<port>` |
+| `403 {"error":"forbidden"}` | The request used a host other than `[::1]` (or your fallback name), or a reverse proxy changed `Host` or `Origin`. Use the SSH tunnel and `http://[::1]:<port>` |
 | The correct password is accepted, but the login page appears again | Safari or another WebKit browser (see [Browser support](#browser-support)). Use Chromium or Firefox |
 | Signed out unexpectedly | The session expired (30 minutes idle, 12 hours total) or the dashboard restarted |
 | `429` on login | Too many failed logins in a row. Wait for the time in `Retry-After` |

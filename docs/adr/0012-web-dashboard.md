@@ -297,13 +297,21 @@ is one operator, and the attacker does not know the password.
 | npm supply chain | Lockfile, `npm ci`, few and pinned dependencies | Inherent to Node |
 | Network exposure | The launcher enforces the loopback-only bind and the server re-checks it; the SSH tunnel is documented | Misusing the tunnel (`-g`) is the operator's responsibility |
 
-**R1 (closed for apps by section 4).** Cookies ignore the port. While
+**R1 (closed for apps reached directly on the server, section 4).** Cookies ignore the port. While
 the dashboard served on `127.0.0.1`, the browser sent its cookie to
 every app's `host_port`. On `[::1]`, no Atlas app can receive it,
 directly or through a second hop.
 
 What remains:
 
+- **App ports forwarded over SSH without a bind address.** With remote
+  access, `[::1]` is the operator's own machine. `ssh -L 5000:…`
+  listens on `[::1]:5000` as well, so an app page could navigate the
+  browser to `http://[::1]:5000/` and its requests there would carry
+  the cookie. The documented rule is to forward app ports with an
+  explicit `127.0.0.1:` local bind (docs/dashboard.md). Forwarding the
+  proxy port is safe, because `Host: [::1]` reaches Nginx's default
+  `404` server.
 - **Local processes.** A process on the operator's machine that listens
   on `[::1]` or `[::]` (some dev servers bind all IPv6 addresses) would
   get the cookie if the operator opened it in the same browser.

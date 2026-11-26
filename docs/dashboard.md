@@ -136,8 +136,8 @@ invalid value stops it with an error that does not echo the value.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ATLAS_DASHBOARD_ADDR` | `127.0.0.1:3000` | Listen address. Loopback only: host `127.0.0.1`, `[::1]` or `localhost` (bound as `127.0.0.1`), with a port. Any other host is refused; there is no opt-in for a network bind |
-| `ATLAS_DASHBOARD_HOST` | `atlas_dashboard.localhost` | The host name the dashboard answers on (cookie isolation). One label containing `_`, followed by `.localhost` |
+| `ATLAS_DASHBOARD_ADDR` | `[::1]:3000` | Listen address. Loopback only: host `[::1]`, `127.0.0.1` or `localhost` (bound as `127.0.0.1`), with a port. Must be `[::1]` unless `ATLAS_DASHBOARD_HOST` is a fallback name. Any other host is refused; there is no opt-in for a network bind |
+| `ATLAS_DASHBOARD_HOST` | `[::1]` | The host the dashboard answers on (cookie isolation). Keep `[::1]`. Only on hosts without IPv6 loopback, set a name with one label containing `_` followed by `.localhost` (for example `atlas_dashboard.localhost`) and bind `127.0.0.1`; this isolates the cookie less well (see Security) |
 | `ATLAS_CONTROLLER_URL` | `http://127.0.0.1:9000` | The Controller, same rules as for the CLI: `http://` with a loopback host and an explicit port, nothing else ([ADR-0006](adr/0006-configuration.md)) |
 | `ATLAS_API_TOKEN` | none | The Controller's API token, the same value as in the Controller's environment. Required unless `ATLAS_API_AUTH=disabled` |
 | `ATLAS_API_AUTH` | unset | Set to `disabled` only when the Controller itself runs with `ATLAS_API_AUTH=disabled`. Then `ATLAS_API_TOKEN` must not be set. Any other value is an error |
@@ -173,8 +173,8 @@ A good start prints:
 
 ```text
 ▲ Next.js 16.4.6
-- Local:         http://127.0.0.1:3000
-- Network:       http://127.0.0.1:3000
+- Local:         http://[::1]:3000
+- Network:       http://[::1]:3000
 ✓ Ready in 0ms
 ```
 
@@ -209,8 +209,8 @@ sudo test -e /etc/atlas/dashboard.env ||
 `/etc/atlas/dashboard.env` (mode `0600`, owner `atlas-dashboard`):
 
 ```ini
-# Loopback only. Omit for 127.0.0.1:3000.
-ATLAS_DASHBOARD_ADDR=127.0.0.1:3000
+# Loopback only. Omit for [::1]:3000.
+ATLAS_DASHBOARD_ADDR=[::1]:3000
 # The Controller's address. Omit for http://127.0.0.1:9000.
 ATLAS_CONTROLLER_URL=http://127.0.0.1:9000
 # The same value as ATLAS_API_TOKEN in /etc/atlas/controller.env.
@@ -289,27 +289,21 @@ The dashboard never listens on a network interface, and there is no TLS.
 To use it from another machine, forward a local port over SSH:
 
 ```bash
-ssh -N -L 3000:127.0.0.1:3000 user@host
+ssh -N -L 3000:[::1]:3000 user@host
 ```
 
-Then open `http://atlas_dashboard.localhost:3000` in Chromium or Firefox
-on your machine. These browsers resolve every `*.localhost` name to
-loopback without any DNS entry. Another local port works too, for
-example `ssh -N -L 13000:127.0.0.1:3000 user@host` and
-`http://atlas_dashboard.localhost:13000`. If you open
-`http://127.0.0.1:<port>` instead, the dashboard redirects you to its
-own name.
+Then open `http://[::1]:3000` in Chromium or Firefox on your machine.
+Another local port works too, for example
+`ssh -N -L 13000:[::1]:3000 user@host` and `http://[::1]:13000`.
 
-- The dashboard answers only on its own host name,
-  `ATLAS_DASHBOARD_HOST` (default `atlas_dashboard.localhost`), on any
-  port.
-  - Page requests to `127.0.0.1`, `localhost` or `[::1]` are redirected
-    there.
-  - API requests to those names, and any other host name, are refused
+- The dashboard answers only on its host, `[::1]`, on any port.
+  - A page opened as `http://localhost:<port>` or
+    `http://127.0.0.1:<port>` shows a link to the right URL (`421`).
+  - API requests on other names, and any other host name, are refused
     with `403` (the Host check against DNS rebinding).
 - Never use `-g`, `GatewayPorts`, `0.0.0.0` or `*` for the local end:
   that exposes the dashboard, in clear text, to your network. Write
-  `-L 127.0.0.1:3000:127.0.0.1:3000` to make the local bind explicit.
+  `-L '[::1]:3000:[::1]:3000'` to make the local bind explicit.
 - The same rules apply as for the Controller tunnel in
   [Remote management via SSH tunnel](security.md#remote-management-via-ssh-tunnel).
 
@@ -350,13 +344,15 @@ over plain HTTP (decision O2 in ADR-0012). To check again, run
   `Retry-After`). The limit is global, because every client comes from
   loopback.
 - **Cookie isolation (risk R1).** Browsers send a cookie to every port
-  of the host it was set on. The session cookie belongs to the
-  dashboard's own name, so apps on `127.0.0.1:<host_port>` or
-  `<app>.localhost:8080` never receive it.
-  - App names cannot contain `_`, so no app can share that name.
-  - The one remaining path is typing
-    `http://atlas_dashboard.localhost:<an app's port>` by hand. Open the
-    dashboard only on the port it runs on.
+  of the host it was set on. Atlas publishes apps only on `127.0.0.1`,
+  and the session cookie belongs to `[::1]`. So no app ever receives
+  it, not even an app that navigates your browser to `[::1]` on its own
+  port: nothing answers there.
+  - Remaining risk: another program on your machine that listens on
+    `[::1]` or `[::]`, opened in the same browser. Sign out when you are
+    done.
+  - With a fallback `_` name the isolation is weaker. An app can send
+    the browser to that name on its own port and read the cookie there.
 - **Logs.** The dashboard writes no request log, only startup
   messages. It never logs request bodies, headers or the token
   (ADR-0012 allows at most `method route status duration` per request).

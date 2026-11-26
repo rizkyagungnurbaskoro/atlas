@@ -11,7 +11,8 @@ export interface HostPort {
 export class AddrError extends Error {}
 
 function parsePort(s: string): number | null {
-  if (!/^[0-9]{1,5}$/.test(s)) return null;
+  // Canonical decimal only (no leading zero), like internal/appaddr.
+  if (!/^[1-9][0-9]{0,4}$/.test(s)) return null;
   const n = Number(s);
   return n >= 1 && n <= 65535 ? n : null;
 }
@@ -58,26 +59,34 @@ export function parseControllerURL(value: string): HostPort & { origin: string }
   return { ...hp, origin };
 }
 
-// Dashboard hostname (cookie isolation). Cookies ignore the port, so a
-// session cookie set on 127.0.0.1 or localhost would also be sent to
-// every app port on that host. The dashboard therefore serves pages and
-// API only on its own name under .localhost, which Chromium and Firefox
-// resolve to loopback. The name must contain "_": app hostnames and
-// base domains use only a-z, 0-9, "-" and ".", so no app can ever share
-// the dashboard's host or site (internal/appaddr).
+// Dashboard host (cookie isolation, ADR-0012 section 4). Cookies ignore
+// the port, so a cookie set on 127.0.0.1 or localhost also reaches
+// every app's host_port there. Atlas publishes apps on 127.0.0.1 only
+// (internal/docker), never on ::1, so the default dashboard host is the
+// IPv6 loopback literal [::1]: no app can serve a page on that host, on
+// any port, so no app page can ever be same-site with the dashboard.
+//
+// Fallback for hosts without IPv6 loopback: a name under .localhost that
+// contains "_" (app hostnames cannot). Weaker: an app can navigate the
+// browser to <name>:<its host_port> and then read the cookie from a
+// same-site request (second hop), so it is opt-in and warned about.
 
-export const DEFAULT_DASHBOARD_HOST = "atlas_dashboard.localhost";
-const DASHBOARD_HOST_PATTERN = /^(?=[a-z0-9_-]{1,63}\.)[a-z0-9-]*_[a-z0-9_-]*\.localhost$/;
+export const DEFAULT_DASHBOARD_HOST = "[::1]";
+const NAME_HOST_PATTERN = /^(?=[a-z0-9_-]{1,63}\.)[a-z0-9-]*_[a-z0-9_-]*\.localhost$/;
 
 export function validDashboardHost(name: string): boolean {
-  return DASHBOARD_HOST_PATTERN.test(name);
+  return name === "[::1]" || NAME_HOST_PATTERN.test(name);
 }
 
-/** The configured dashboard host name (no port). Throws AddrError if invalid. */
+export function isNameDashboardHost(name: string): boolean {
+  return name !== "[::1]";
+}
+
+/** The configured dashboard host (no port). Throws AddrError if invalid. */
 export function dashboardHost(env: Record<string, string | undefined> = process.env): string {
   const v = env.ATLAS_DASHBOARD_HOST ?? DEFAULT_DASHBOARD_HOST;
   if (!validDashboardHost(v)) {
-    throw new AddrError("dashboard host must be one label containing _ followed by .localhost, for example atlas_dashboard.localhost");
+    throw new AddrError("dashboard host must be [::1], or one label containing _ followed by .localhost");
   }
   return v;
 }

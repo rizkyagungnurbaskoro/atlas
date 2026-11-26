@@ -10,3 +10,5 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   if (!validAppId(id)) return json(400, { error: "invalid application name" });
   return forward({ method: "GET", path: `/apps/${id}`, timeoutMs: 15_000, signal: req.signal });
 }
+
+export { deleteApp as DELETE } from "@/lib/server/routes";

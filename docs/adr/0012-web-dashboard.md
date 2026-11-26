@@ -184,7 +184,9 @@ is one operator, and the attacker does not know the password.
   for byte, as `application/x-ndjson`, with `Cache-Control: no-store`
   and `X-Accel-Buffering: no`.
 - **Cancellation.** `request.signal` is wired to the upstream request,
-  so closing the tab cancels the operation, like Ctrl-C in the CLI.
+  so closing or reloading the tab cancels the operation, like Ctrl-C in
+  the CLI. A client-side navigation inside the dashboard keeps the
+  document alive and does not cancel it (verified by E2E).
 - **Guard.** While a stream is open, the UI warns on `beforeunload`,
   because a canceled redeploy rolls back.
 - **Parsing.** The client parses line by line, with a 64 KiB cap per

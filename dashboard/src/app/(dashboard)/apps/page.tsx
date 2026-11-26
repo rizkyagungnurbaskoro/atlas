@@ -22,7 +22,7 @@ export default async function AppsPage() {
         <ControllerErrorAlert status={apps.status} error={apps.error} />
       ) : apps.data.length === 0 ? (
         <p className="text-sm text-muted-foreground" data-testid="apps-empty">
-          No applications yet. Deploy one with <code className="font-mono">atlas deploy</code>.
+          No applications yet. <Link href="/deploy" className="underline underline-offset-4">Deploy one</Link>.
         </p>
       ) : (
         <Table data-testid="apps-table">

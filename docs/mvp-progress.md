@@ -66,18 +66,19 @@ Use merge commits (not squash), so the stacked branches keep their SHAs.
 
 | Milestone | Status | Branch | PR | Commits | Verification |
 |---|---|---|---|---|---|
-| M1 Reboot-safe runtime | review fixes applied; awaiting owner merge | `mvp/m1-reboot-safe-runtime` | [#9](https://github.com/rizkyagungnurbaskoro/atlas/pull/9) | `aa2f769` `b4ae8bb` `6eb4dc9` `6d23cf5` `7b7e831` + review fixes | local suite pass; CI standard + integration pass (15/15 shared); reviewer: approve with minor changes, P2 fixed |
-| M7 Deployment identity & concurrency | review fixes applied; awaiting owner merge (after #9) | `mvp/m7-deployment-identity` (base: M1 branch) | [#10](https://github.com/rizkyagungnurbaskoro/atlas/pull/10) | `b661fdc` `6c4b599` `c93d17a` `8529087` + review fixes | local suite pass; CI standard + integration pass (16/16 shared); reviewer: approve with minor changes, P2s fixed. Note: intermediate commit `b661fdc` does not build alone (tip does) |
-| M3 Proxy reconciliation | review fixes applied; awaiting owner merge (after #9, #10) | `mvp/m3-proxy-reconciliation` (base: M7 branch) | [#11](https://github.com/rizkyagungnurbaskoro/atlas/pull/11) | `384936b` `ea09267` `9152ff4` `81b6298` `6f1f3e2` + review fixes | local suite pass; CI standard + integration pass (18/18 shared); reviewer: approve with minor changes, P2 (hung exec) fixed |
-| M4 Graceful shutdown | review fixes applied; awaiting owner merge (after #9, #10, #11) | `mvp/m4-graceful-shutdown` (base: M3 branch) | [#12](https://github.com/rizkyagungnurbaskoro/atlas/pull/12) | `98c3ba3` `3c31db6` + review fixes | local suite pass; CI standard + integration pass (18/18 shared); reviewer: approve (P3 only; F1, F3, F4, F5 applied) |
-| M5b Controller/CLI configuration | review fixes applied; awaiting owner merge (after #9-#12) and owner decision on ADR-0006 deviations | `mvp/m5b-configuration` (base: M4 branch) | [#13](https://github.com/rizkyagungnurbaskoro/atlas/pull/13) | `77ad146` `df2ae2c` `834b2c0` `cb3bd8f` + review fixes | local suite pass; CI standard + integration pass (18/18 shared); reviewer: approve with minor changes (P3 only; all four applied) |
-| M6 Application reachability (loopback-only scope) | review fixes applied; awaiting owner merge (after #9-#13) and owner decisions (non-loopback opt-in blocked) | `mvp/m6-app-reachability` (base: M5b branch) | [#14](https://github.com/rizkyagungnurbaskoro/atlas/pull/14) | `7adbb35` `4391fb1` `cebe970` `b081dbe` `054397c` `0310699` + review fixes | local suite pass; CI standard + integration pass (19/19 shared); reviewer: approve with minor changes (P3-1..P3-5 applied) |
-| M8 Readiness | review fixes applied; awaiting owner merge (after #9-#14) | `mvp/m8-readiness` (base: M6 branch) | [#15](https://github.com/rizkyagungnurbaskoro/atlas/pull/15) | `2e7d855` `4565f63` `9045cd2` `13bb7db` `5b80f34` + review fixes | local suite pass; CI standard + integration pass (22/22 shared, incl. 3 readiness tests on a real daemon); reviewer: approve with minor changes (P2-1 streaming-body false negative fixed; P3-1..P3-6 applied) |
-| M9 Redeploy & rollback | review fixes applied; awaiting owner merge (after #9-#15) (owner decisions 1-4 approved 2026-11-21) | `mvp/m9-redeploy-rollback` (base: M8 branch) | [#16](https://github.com/rizkyagungnurbaskoro/atlas/pull/16) | `d06cd7e`..`2712379` + review fixes | local suite pass; CI standard + integration pass (27/27 shared); review: changes requested (P1-1, P2-1, P2-2) → fixed; re-review: approve with minor changes (P3-a, P3-b applied) |
-| M10 Packaging & install | review fixes applied; awaiting owner merge (after #9-#16); publishing blocked pending approval | `mvp/m10-packaging` (base: M9 branch) | [#17](https://github.com/rizkyagungnurbaskoro/atlas/pull/17) | `7ef1afc` `7b175df` `5187465` `ea66981` + review fixes | local suite pass; reproducible build; CI build + ci + integration pass (27/27); reviewer: approve with minor changes (install.md P2s and P3s applied) |
-| M11 Docs & end-to-end validation | review fixes applied; awaiting owner merge (after #9-#17) | `mvp/m11-docs-e2e` (base: M10 branch) | [#18](https://github.com/rizkyagungnurbaskoro/atlas/pull/18) | `0d896ac` `eaa8d1c` `2c73e91` `99eae98` `ee40f70` | CI build + ci + integration pass on `ee40f70` (27/27 shared, e2e PASS); reviewer: approve with minor changes (P3s applied in `ee40f70`) |
-| M12 Release hardening (final audit) | done: CI-green on `192ef17`, independently reviewed; awaiting owner merge (after #9-#18) | `mvp/m12-release-hardening` (base: M11 branch) | [#19](https://github.com/rizkyagungnurbaskoro/atlas/pull/19) | `71e79f7` `2b4c9bd` `2a70cde` interrupted-redeploy e2e, recovery tests, `b1881da` `271f03d` `3dc69da` `192ef17` | local suite pass on `192ef17`; CI build + ci + integration pass on `192ef17` (30/30 shared, e2e PASS incl. SIGKILL/SIGTERM-during-redeploy recovery); govulncheck clean on go1.27.4 |
-| Final release-readiness audit | decision drafted; see [release-readiness.md](release-readiness.md) | — | — | — | — |
+| M1 Reboot-safe runtime | **merged** 2026-11-26 as `2302f4a` | `mvp/m1-reboot-safe-runtime` | [#9](https://github.com/rizkyagungnurbaskoro/atlas/pull/9) | `aa2f769` `b4ae8bb` `6eb4dc9` `6d23cf5` `7b7e831` + review fixes | local suite pass; CI standard + integration pass (15/15 shared); reviewer: approve with minor changes, P2 fixed |
+| M7 Deployment identity & concurrency | **merged** 2026-11-26 as `4ae4748` | `mvp/m7-deployment-identity` (base: M1 branch) | [#10](https://github.com/rizkyagungnurbaskoro/atlas/pull/10) | `b661fdc` `6c4b599` `c93d17a` `8529087` + review fixes | local suite pass; CI standard + integration pass (16/16 shared); reviewer: approve with minor changes, P2s fixed. Note: intermediate commit `b661fdc` does not build alone (tip does) |
+| M3 Proxy reconciliation | **merged** 2026-11-26 as `dd65c9b` | `mvp/m3-proxy-reconciliation` (base: M7 branch) | [#11](https://github.com/rizkyagungnurbaskoro/atlas/pull/11) | `384936b` `ea09267` `9152ff4` `81b6298` `6f1f3e2` + review fixes | local suite pass; CI standard + integration pass (18/18 shared); reviewer: approve with minor changes, P2 (hung exec) fixed |
+| M4 Graceful shutdown | **merged** 2026-11-26 as `5d19bad` | `mvp/m4-graceful-shutdown` (base: M3 branch) | [#12](https://github.com/rizkyagungnurbaskoro/atlas/pull/12) | `98c3ba3` `3c31db6` + review fixes | local suite pass; CI standard + integration pass (18/18 shared); reviewer: approve (P3 only; F1, F3, F4, F5 applied) |
+| M5b Controller/CLI configuration | **merged** 2026-11-26 as `adcbd21` | `mvp/m5b-configuration` (base: M4 branch) | [#13](https://github.com/rizkyagungnurbaskoro/atlas/pull/13) | `77ad146` `df2ae2c` `834b2c0` `cb3bd8f` + review fixes | local suite pass; CI standard + integration pass (18/18 shared); reviewer: approve with minor changes (P3 only; all four applied) |
+| M6 Application reachability (loopback-only scope) | **merged** 2026-11-26 as `792e0f2` | `mvp/m6-app-reachability` (base: M5b branch) | [#14](https://github.com/rizkyagungnurbaskoro/atlas/pull/14) | `7adbb35` `4391fb1` `cebe970` `b081dbe` `054397c` `0310699` + review fixes | local suite pass; CI standard + integration pass (19/19 shared); reviewer: approve with minor changes (P3-1..P3-5 applied) |
+| M8 Readiness | **merged** 2026-11-26 as `26373bd` | `mvp/m8-readiness` (base: M6 branch) | [#15](https://github.com/rizkyagungnurbaskoro/atlas/pull/15) | `2e7d855` `4565f63` `9045cd2` `13bb7db` `5b80f34` + review fixes | local suite pass; CI standard + integration pass (22/22 shared, incl. 3 readiness tests on a real daemon); reviewer: approve with minor changes (P2-1 streaming-body false negative fixed; P3-1..P3-6 applied) |
+| M9 Redeploy & rollback | **merged** 2026-11-26 as `0b0e042` | `mvp/m9-redeploy-rollback` (base: M8 branch) | [#16](https://github.com/rizkyagungnurbaskoro/atlas/pull/16) | `d06cd7e`..`2712379` + review fixes | local suite pass; CI standard + integration pass (27/27 shared); review: changes requested (P1-1, P2-1, P2-2) → fixed; re-review: approve with minor changes (P3-a, P3-b applied) |
+| M10 Packaging & install | **merged** 2026-11-26 as `04bef8b` | `mvp/m10-packaging` (base: M9 branch) | [#17](https://github.com/rizkyagungnurbaskoro/atlas/pull/17) | `7ef1afc` `7b175df` `5187465` `ea66981` + review fixes | local suite pass; reproducible build; CI build + ci + integration pass (27/27); reviewer: approve with minor changes (install.md P2s and P3s applied) |
+| M11 Docs & end-to-end validation | **merged** 2026-11-26 as `d553b70` | `mvp/m11-docs-e2e` (base: M10 branch) | [#18](https://github.com/rizkyagungnurbaskoro/atlas/pull/18) | `0d896ac` `eaa8d1c` `2c73e91` `99eae98` `ee40f70` | CI build + ci + integration pass on `ee40f70` (27/27 shared, e2e PASS); reviewer: approve with minor changes (P3s applied in `ee40f70`) |
+| M12 Release hardening (final audit) | **merged** 2026-11-26 as `0ff5e61` | `mvp/m12-release-hardening` (base: M11 branch) | [#19](https://github.com/rizkyagungnurbaskoro/atlas/pull/19) | `71e79f7` `2b4c9bd` `2a70cde` interrupted-redeploy e2e, recovery tests, `b1881da` `271f03d` `3dc69da` `192ef17` | local suite pass on `192ef17`; CI build + ci + integration pass on `192ef17` (30/30 shared, e2e PASS incl. SIGKILL/SIGTERM-during-redeploy recovery); govulncheck clean on go1.27.4 |
+| Final release-readiness audit | decision recorded in [release-readiness.md](release-readiness.md) | — | — | — | — |
+| Release stabilization (R-1, R-6, flaky test, VM reboot validation, governance) | implemented, CI-green, independently reviewed; awaiting owner merge | feature branches from `main` | #20–#25 (+ #26 integration check) | see PRs | combined tree: CI green incl. full-VM validation (all 10 phases PASS) |
 
 ## Open blockers
 
@@ -125,7 +126,7 @@ No code blocker is open for the private beta. Public-release blockers
 - ADR status: ADRs 0001-0008 and 0010 are still "Proposed" although
   implemented; the owner decides whether to mark them Accepted. The
   release audit's per-ADR recommendation is in
-  [architecture-audit.md](architecture-audit.md#adr-recommendations);
+  [architecture-audit.md](architecture-audit.md#adr-status-for-v010-stabilization-review-2026-11-26);
   the amendments it asked for are done.
 - **M12 compatibility (please confirm in PR #19):** the controller
   refuses to start without `ATLAS_API_TOKEN` unless
@@ -142,6 +143,25 @@ No code blocker is open for the private beta. Public-release blockers
   `atlas-persist-test-data` (see `docs/volumes.md`).
 
 ## Integration plan
+
+**Executed 2026-11-26 by the lead with the owner's written authorization.**
+#9 → #19 were merged in order with merge commits, each pinned to its
+reviewed head (`gh pr merge --merge --match-head-commit`). Each merge was
+checked for the commit count, parents (previous `main`, reviewed head)
+and resulting tree, and every head branch was kept. Final `main` is
+`0ff5e61`, and its tree `b34eee1d` is identical to the reviewed PR #19
+head. On `0ff5e61`, the ci, integration and build workflows passed
+(runs 45725142754, 45725142727 and the dispatched build 45725189763, as
+shown in the GitHub Actions UI).
+
+One ci run on an intermediate merge commit (`26373bd`, #15) failed in
+`TestAuthRejectionLog` (run 45725010271, per the GitHub Actions UI). The
+cause, found in #20, is a test leak, not a product defect:
+`TestRunServerHandlerExitWaitIsBounded` left a stop handler blocked,
+and it logged into the next test that captured the log. Tracked as
+R-23, fixed in #20.
+
+The plan as prepared before the merge:
 
 Verified 2026-11-25. All PRs are drafts, `MERGEABLE`/`CLEAN`
 (#19: green on `271f03d`). All 78+ commits between `main` and the M12
@@ -236,15 +256,17 @@ darwin/arm64, `DOCKER_HOST` set to a nonexistent socket):
 
 All four agree, independently of the lead: **no P0 or P1 is open, and
 the first public self-hosted release is NO-GO**, for the reasons in
-[release-readiness.md](release-readiness.md#public-release-blockers).
+[release-readiness.md](release-readiness.md#public-release-conditions).
 
 ## Next implementation task
 
-1. Done: the independent review findings were applied and re-reviewed,
-   and CI is green on `192ef17`.
-2. Owner: merge #9–#19 using the integration plan above, and decide the
-   approvals listed above and in [release-readiness.md](release-readiness.md).
-3. After the merge: run the release candidate checklist in
-   release-readiness.md on `main`. Then close R-1 (shutdown versus
-   rollback) and R-2 (VM reboot under systemd) before any public
-   release.
+1. Owner: merge the stabilization PRs in order: #20 (flaky test), #24
+   (gating audit), #23 (shutdown-safe redeploy), #22 (single controller),
+   #21 (VM validation and TLS docs), #25 (governance docs). Then close
+   #26 (do-not-merge integration check) without merging.
+2. Owner decisions for v0.1.0, listed in
+   [release-readiness.md](release-readiness.md#public-release-conditions):
+   licence, security contact, publishing and signing, serving model,
+   ADR acceptance, making the repository public.
+3. Run the release-candidate checklist on the merged `main`, including
+   `vm-validation` via `workflow_dispatch`.

@@ -54,6 +54,8 @@ type lockTarget struct {
 //     absolute.
 //  4. <tempDir>/atlas-<uid>/controller.lock.
 func instanceLockPath(lookup func(string) (string, bool), lstat func(string) (fs.FileInfo, error), uid int, tempDir string) (lockTarget, error) {
+	// RUNTIME_DIRECTORY is trusted without the private-directory checks:
+	// systemd creates it with RuntimeDirectoryMode.
 	if dir, _ := lookup("RUNTIME_DIRECTORY"); dir != "" {
 		dir, _, _ = strings.Cut(dir, ":")
 		if !filepath.IsAbs(dir) {

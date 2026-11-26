@@ -739,22 +739,27 @@ before Docker is contacted, and logs:
 Atlas Controller: another Atlas controller is running: lock /run/atlas/controller.lock is held (pid 1234 according to the lock file); stop it before starting another controller
 ```
 
-or, for a manual run as a user who cannot open the service's lock file
-(it stays until reboot, whether or not the service is running):
+or, for a manual run as a user other than root or the service user,
+once the service has started since boot (its lock file stays until
+reboot, whether or not the service is running):
 
 ```text
-Atlas Controller: cannot open controller lock /run/atlas/controller.lock: permission denied; it belongs to the Atlas service user; run the controller as that user, or stop the service (systemctl stop atlas-controller) first
+Atlas Controller: cannot open controller lock /run/atlas/controller.lock: permission denied; it belongs to the Atlas service user; run the controller as that user, or as root after systemctl stop atlas-controller; other users cannot run a controller on this host until reboot while the service's lock file exists
 ```
 
 Stop the other controller (`sudo systemctl stop atlas-controller`, or
 the process with the logged pid) before starting another; never delete
 the lock file (`RuntimeDirectoryPreserve=yes` keeps it so that every
-controller locks the same file). If a manual run as root or the service
-user holds the lock while the service is stopped, a service start is
-refused and retried every 5 seconds until the manual run stops. The kernel releases the lock whenever the holding process
+controller locks the same file). For the permission error, run the
+controller as the service user, or as root after
+`sudo systemctl stop atlas-controller`; any other user cannot run a
+controller on this host until the next reboot, even with the service
+stopped. The kernel releases the lock whenever the holding process
 exits, including a crash or `SIGKILL`, so a leftover file never blocks a
 start. Under `Restart=on-failure` a refused service start is retried
-every 5 seconds until the other controller stops. `atlas init` does not
+every 5 seconds until the other controller stops, including a manual run
+as root or the service user that took the lock while the service was
+stopped. `atlas init` does not
 take the lock, so the upgrade flow (init while the controller runs) is
 unchanged. The lock covers controllers on one host (per user for ad-hoc
 runs outside the service); it does not stop two hosts from sharing one

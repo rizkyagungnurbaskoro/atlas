@@ -291,15 +291,16 @@ merged.
 | Milestone | Scope | Branch | PR | Status |
 |---|---|---|---|---|
 | P0 Baseline | This record | `docs/v0.2.0-kickoff` | [#27](https://github.com/rizkyagungnurbaskoro/atlas/pull/27) | draft PR, CI green |
-| API contract | `api/openapi.json` and route drift test | `feat/openapi-contract` | [#28](https://github.com/rizkyagungnurbaskoro/atlas/pull/28) | draft PR, CI green |
-| D1 Foundation | Scaffold, auth, sessions, CSRF, read-only BFF: overview, apps, app detail, proxy status; CI job | `feat/dashboard-d1` (base: #28) | [#29](https://github.com/rizkyagungnurbaskoro/atlas/pull/29) | draft PR; independent review pending |
-| D2 Operations | Deploy with live progress, logs, start/stop/restart/delete | `feat/dashboard-d2` (base: D1) | [#30](https://github.com/rizkyagungnurbaskoro/atlas/pull/30) | draft PR; independent review pending |
+| API contract | `api/openapi.json` and route drift test | `feat/openapi-contract` | [#28](https://github.com/rizkyagungnurbaskoro/atlas/pull/28) | draft PR, CI green; reviewed: approve |
+| D1 Foundation | Scaffold, auth, sessions, CSRF, read-only BFF: overview, apps, app detail, proxy status; CI job | `feat/dashboard-d1` (base: #28) | [#29](https://github.com/rizkyagungnurbaskoro/atlas/pull/29) | draft PR, CI green; reviewed (approve with minor changes; F2-F5, F7, F9, F10, F12-F14 fixed) |
+| D2 Operations | Deploy with live progress, logs, start/stop/restart/delete | `feat/dashboard-d2` (base: D1) | [#30](https://github.com/rizkyagungnurbaskoro/atlas/pull/30) | draft PR, CI green; reviewed (approve with minor changes; F1, F6, F8, F11-F13 fixed) |
 | D3 Release flows | Redeploy, rollback, readiness and proxy states, authenticated Playwright E2E against a real controller | — | — | planned |
 
 ## Next implementation task
 
-1. Dashboard program: the first incomplete milestone in
-   [v0.2.0 dashboard program](#v020-dashboard-program).
+1. Dashboard program: D3 (redeploy, rollback, readiness and proxy
+   states, Playwright against a real controller on CI's disposable
+   daemon), stacked on #30. Owner decisions O1-O4 are in ADR-0012.
 2. Owner decisions for v0.1.0, listed in
    [release-readiness.md](release-readiness.md#public-release-conditions):
    licence, security contact, publishing and signing, serving model,

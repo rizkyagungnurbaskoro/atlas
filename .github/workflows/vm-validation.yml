@@ -96,6 +96,7 @@ jobs:
         run: sha256sum --check --strict SHA256SUMS
 
       - name: Install QEMU and cloud-image tools
+        id: host-packages
         timeout-minutes: 10
         run: |
           sudo apt-get -o DPkg::Lock::Timeout=120 update -q
@@ -133,6 +134,10 @@ jobs:
       # 3 BLOCKED, 4 token leak), so a lost pipefail cannot hide a failure.
       - name: Summary (token scrubbed from artifacts)
         if: always()
+        env:
+          # A failed host package install means the VM could not be
+          # booted: report says BLOCKED (exit 3), not FAIL.
+          HOST_PACKAGES_OUTCOME: ${{ steps.host-packages.outcome }}
         run: scripts/vm-validation.sh report
 
       - name: Upload artifacts

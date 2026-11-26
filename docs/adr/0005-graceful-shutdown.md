@@ -157,14 +157,68 @@ No API, CLI, or on-disk format changes.
   `ATLAS_CONTROLLER_ADDR`, loopback only
   ([ADR-0006](0006-configuration.md)). It is no longer pinned to
   `127.0.0.1:9000`.
-- **Redeploy rollback window (accepted risk).** A redeploy that is still
-  in its readiness gate when the 60s drain expires is canceled and rolls
-  back under its own 60s detached budget
-  (`internal/docker/redeploy.go`), but the controller then waits only
-  about 25s for handlers (`handlerExitTimeout` 15s, then the handlers
-  again inside the 10s `syncerStopTimeout`) before `run()` closes the
-  Docker manager. The process can then exit mid-rollback, leaving the app in a recoverable ADR-0009 state. The
-  next startup reports it, and `atlas apps rollback <name> --yes`
-  completes it. Operators should not stop the controller during a
-  redeploy ([runtime.md](../runtime.md#stopping-the-controller)). Tracked
-  as backlog item A-P2-3 in [architecture-audit.md](../architecture-audit.md).
+- **Redeploy rollback window (superseded 2026-11-26, R-1).** Previously
+  a redeploy still in its readiness gate when the 60s drain expired was
+  canceled only by the forced close and could be cut off about 25s later
+  (`handlerExitTimeout` 15s, then the handlers again inside the 10s
+  `syncerStopTimeout`), leaving D2–D6. That paragraph is replaced by the
+  next one.
+- **Shutdown cancels uncommitted redeploys at drain start (2026-11-26,
+  R-1).** `newServer` registers a shutdown hook with
+  `http.Server.RegisterOnShutdown`, which the standard library runs when
+  `Shutdown` starts (the drain), not at the forced `Close`. It cancels a
+  `stopping` context. `POST /redeploy/stream` derives its context from
+  the request and from `stopping` (cause `errControllerShutdown`):
+  - a redeploy in its readiness gate (or anywhere before F8) is canceled
+    at once and rolls back (R1–R4) on its detached 60s budget while the
+    drain still waits for it; the stream shows `Controller is shutting
+    down; rolling back` and ends with `rollback: restored` (or `failed`);
+  - one canceled before it changed anything ends with `Redeploy
+    canceled: the controller is shutting down; nothing changed`;
+  - a redeploy that arrives during the drain is refused with `503
+    Controller is shutting down; retry after it restarts`, before the app
+    lock is taken;
+  - a commit already in F8 completes (it runs on the detached request
+    context), as before.
+
+  Unchanged: `POST /deploy` and `POST /deploy/stream` drain as before and
+  are canceled only at drain expiry; a manual `POST /apps/{id}/rollback`
+  is not canceled by `stopping`; every timeout constant (drain 60s,
+  handler exit 15s, syncer stop 10s, worst case about 85s, so
+  `TimeoutStopSec=90` still suffices); `internal/docker` and its rollback
+  order (R1 removes the candidate, nonce-checked, before R2 starts the
+  previous version, so two versions never run; no volume removal; labels
+  and nonces untouched).
+
+  Remaining manual-recovery cases (the next startup reports the state and
+  `atlas apps rollback <name> --yes` completes it): a Docker daemon that
+  hangs for more than about 60s during R1–R3 (the rollback exhausts its
+  own budget and reports `rollback: failed`); a shutdown that arrives
+  while F4 is stopping the old version and that stop still runs for more
+  than about 25s (F4 and the rollback together can then outlast the 85s
+  budget); and a second signal, `SIGKILL` or an init-system kill, which
+  end the process without cleanup.
+
+  Outcome unknown to the client although Docker was restored: when the
+  rollback uses most of its 60s, the informational readiness check of
+  the restored version (10s plus 5s slack) and the proxy sync that
+  follow it can run past the drain expiry. The forced `Close` then drops
+  the stream before its final event, and the CLI exits 2 ("ended
+  without a final result") even though the previous version runs.
+  `atlas apps list` shows it; there is no `<name>_previous` to roll
+  back.
+
+  A shutdown that starts between the handler's `stopping` check and the
+  derivation of the redeploy context, and cancels a precondition check
+  before anything was streamed, is also answered 503 with the same
+  message. Closes backlog item A-P2-3 in
+  [architecture-audit.md](../architecture-audit.md) for the normal case.
+  Tests: `TestRunServerShutdownCancelsRedeployGateAtDrainStart`,
+  `TestRedeployRefusedWhileShuttingDown`,
+  `TestRedeployShutdownBeforeStreamAnswers503`,
+  `TestRedeployGateReadyAfterShutdownRollsBack`,
+  `TestRedeployShutdownDuringPrepareReportsNothingChanged`,
+  `TestRunServerShutdownDoesNotCancelManualRollback`,
+  `TestNewServerShutdownSignalsRedeploys`
+  (`cmd/controller/redeploy_shutdown_test.go`), and the e2e phase
+  "SIGTERM atlas-controller during a redeploy" with a 120s gate.

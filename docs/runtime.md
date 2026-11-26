@@ -287,10 +287,9 @@ canceled before that. **Any `not_ready` or `unknown` result rolls back**
 that does not answer HTTP needs a Docker `HEALTHCHECK` to be
 redeployable. Closing the connection, Ctrl-C in the CLI and the
 5-minute budget cancel the redeploy and start a rollback, which can
-itself fail (`rollback: failed`, exit 2). A controller shutdown does not
-cancel a redeploy during the 60-second drain: a readiness gate that
-passes in that time commits. A gate still running when the drain ends
-is canceled and rolled back, but the rollback can be cut off (see
+itself fail (`rollback: failed`, exit 2). A controller shutdown cancels
+a redeploy that has not committed as soon as the shutdown starts, so it
+rolls back while the controller still waits for it (see
 [Stopping the controller](#stopping-the-controller)). Removing the previous
 container and the proxy sync are not conditions: if the removal fails
 the redeploy still succeeds, with a warning to run
@@ -581,6 +580,15 @@ Ctrl-C (`SIGINT`). It then shuts down gracefully
    calls fail with "connection refused".
 2. Requests already running get up to 60 seconds to finish, including
    their proxy sync.
+   A redeploy that has not committed is the exception: the shutdown
+   cancels it at once and it rolls back (`[ROLLBACK] Controller is
+   shutting down; rolling back`, CLI exit 1 with `Previous version
+   restored.`). A redeploy still preparing (for example pulling the
+   image) ends with `Redeploy canceled: the controller is shutting down;
+   nothing changed`. A new redeploy is refused with `503 Controller is
+   shutting down; retry after it restarts`. A commit already under way
+   completes, and a manual `atlas apps rollback` drains like any other
+   request.
 3. Requests still running after 60 seconds, typically long deploys, have
    their connection closed and are canceled. A canceled deploy removes
    the container it created, as it does when the client disconnects. The
@@ -589,14 +597,24 @@ Ctrl-C (`SIGINT`). It then shuts down gracefully
 4. The background proxy sync stops, the Docker client closes, and the
    controller logs `HTTP server stopped` and exits with status 0.
 
-Do not stop the controller while a redeploy is running. A redeploy
-whose readiness gate passes during the drain commits normally. One
-still in its gate when the drain ends is canceled and rolled back, but
-the controller then waits only about 25 more seconds for handlers (15s,
-then up to 10s while the proxy syncer stops) before it closes its
-Docker client, so it can exit before the rollback finishes. The app is then left in one of the states above;
-the next start of the controller reports it, and
-`atlas apps rollback <name> --yes` completes it.
+Stopping the controller during a redeploy is safe in the normal case:
+the rollback starts at the beginning of the drain and has the full
+shutdown budget (about 85 seconds) to finish within its own 60-second
+bound. A rollback can still fail or be cut off, leaving the app in one
+of the states above, when the Docker daemon hangs for more than about
+60 seconds during the rollback, when the shutdown arrives while the old
+version is being stopped and that stop still runs for more than about
+25 seconds, or when a second signal, `SIGKILL` or the init system's stop
+timeout ends the process. The next start of the controller then reports
+the state, and `atlas apps rollback <name> --yes` completes it.
+
+If the rollback itself takes most of its 60 seconds, the readiness
+report on the restored version and the proxy sync that follow can still
+be running when the drain ends. The stream is then closed before its
+final event and the CLI exits 2 (`redeploy stream ended without a final
+result`) although the previous version was restored. Check
+`atlas apps list` after the restart: if `<name>` runs the previous
+version and no `<name>_previous` exists, nothing else is needed.
 
 A full stop takes at most about 85 seconds. Under systemd, keep
 `TimeoutStopSec` at 90 seconds or more (90s is the default), or the

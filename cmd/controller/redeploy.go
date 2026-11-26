@@ -47,6 +47,13 @@ const (
 	msgAnonymousVol   = "Previous version stores data in an anonymous volume; add a named volume for that path before redeploying"
 	msgNoPrevious     = "No previous version to roll back to"
 	msgPreviousByName = "A previous version can only be managed by its <name>_previous name"
+	// msgShuttingDown refuses a redeploy that arrives during shutdown.
+	msgShuttingDown = "Controller is shutting down; retry after it restarts"
+	// msgRedeployShutdown ends a redeploy that shutdown canceled before
+	// it changed anything.
+	msgRedeployShutdown = "Redeploy canceled: the controller is shutting down; nothing changed"
+	// msgShutdownRollback reports a readiness gate canceled by shutdown.
+	msgShutdownRollback = "Controller is shutting down; rolling back"
 	// msgPreviousUnmanagedGeneric is used where the app name is unknown.
 	msgPreviousUnmanagedGeneric = "A container named <name>_previous exists that Atlas does not manage; resolve it manually"
 	// msgTwoVersionsGeneric is used where the app name is unknown.
@@ -338,7 +345,21 @@ func redeployErrorMessage(app string, err error) string {
 
 // registerRedeployRoutes adds POST /redeploy/stream and
 // POST /apps/{id}/rollback.
-func registerRedeployRoutes(mux *http.ServeMux, manager AppManager, syncer *proxySyncer, locker *appLocker, reserved reservedHostPorts) {
+//
+// stopping is canceled when the controller starts shutting down (drain
+// start). A redeploy that has not committed is then canceled with cause
+// errControllerShutdown, so it rolls back while the shutdown budget still
+// has room for it, and new redeploys are refused with 503. A commit
+// already under way completes, and a manual rollback is never canceled
+// by it.
+func registerRedeployRoutes(
+	mux *http.ServeMux,
+	manager AppManager,
+	syncer *proxySyncer,
+	locker *appLocker,
+	reserved reservedHostPorts,
+	stopping context.Context,
+) {
 	mux.HandleFunc("POST /redeploy/stream", func(w http.ResponseWriter, r *http.Request) {
 		if manager == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Docker manager unavailable"})
@@ -361,13 +382,26 @@ func registerRedeployRoutes(mux *http.ServeMux, manager AppManager, syncer *prox
 			return
 		}
 
+		if stopping.Err() != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": msgShuttingDown})
+			return
+		}
+
 		if !locker.TryLock(spec.Name) {
 			writeAppBusy(w)
 			return
 		}
 		defer locker.Unlock(spec.Name)
 
-		ctx, cancel := context.WithTimeout(r.Context(), redeployTimeout)
+		// The redeploy ends with the request, at its timeout, or when the
+		// controller starts shutting down, whichever comes first. A
+		// shutdown that begins after the check above still cancels it:
+		// AfterFunc runs at once for a context that is already done.
+		base, cancelCause := context.WithCancelCause(r.Context())
+		defer cancelCause(nil)
+		stop := context.AfterFunc(stopping, func() { cancelCause(errControllerShutdown) })
+		defer stop()
+		ctx, cancel := context.WithTimeout(base, redeployTimeout)
 		defer cancel()
 
 		run := &redeployRun{
@@ -447,16 +481,33 @@ type redeployRun struct {
 	stream     *ndjsonStream
 }
 
+// serve runs F1-F9 or R1-R4. When the controller's shutdown cancels ctx
+// (cause errControllerShutdown) before the commit, the redeploy rolls
+// back exactly as after a failed gate: the manager removes the candidate
+// (R1, checked against its nonce) before it starts the previous version
+// (R2), so two versions never run, and neither path removes a volume or
+// rewrites a label or nonce. A commit already in F8 runs on the detached
+// request context and completes.
 func (run *redeployRun) serve(ctx context.Context, w http.ResponseWriter) {
 	stream := run.stream
 
 	h, err := run.redeployer.BeginRedeploy(ctx, run.spec, stream.emit)
 	if err != nil {
-		log.Printf("redeploy of %s failed: %v", run.spec.Name, err)
+		shutdown := errors.Is(context.Cause(ctx), errControllerShutdown)
+		if shutdown {
+			log.Printf("redeploy of %s canceled by controller shutdown: %v", run.spec.Name, err)
+		} else {
+			log.Printf("redeploy of %s failed: %v", run.spec.Name, err)
+		}
 
 		if !stream.started {
 			// Nothing was streamed yet (preconditions): answer with the
-			// mapped status.
+			// mapped status. A shutdown that began after the handler's
+			// stopping check is reported like one that began before it.
+			if shutdown {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": msgShuttingDown})
+				return
+			}
 			writeRedeployAppError(w, run.spec.Name, err)
 			return
 		}
@@ -473,10 +524,14 @@ func (run *redeployRun) serve(ctx context.Context, w http.ResponseWriter) {
 		case atlasdocker.RollbackFailed:
 			run.finishRollback(h, false)
 		default:
+			message := redeployErrorMessage(run.spec.Name, err)
+			if shutdown {
+				message = msgRedeployShutdown
+			}
 			stream.emit(atlasdocker.DeployEvent{
 				Type:    "error",
 				Stage:   "redeploy",
-				Message: redeployErrorMessage(run.spec.Name, err),
+				Message: message,
 			})
 		}
 		return
@@ -511,10 +566,15 @@ func (run *redeployRun) serve(ctx context.Context, w http.ResponseWriter) {
 	}
 
 	settled = true
-	if ctx.Err() != nil {
-		log.Printf("redeploy of %s canceled during the readiness gate; rolling back", run.spec.Name)
+	if errors.Is(context.Cause(ctx), errControllerShutdown) {
+		log.Printf("redeploy of %s canceled by controller shutdown; rolling back", run.spec.Name)
+		stream.progress("rollback", msgShutdownRollback)
+	} else {
+		if ctx.Err() != nil {
+			log.Printf("redeploy of %s canceled during the readiness gate; rolling back", run.spec.Name)
+		}
+		stream.progress("rollback", "New version did not pass the readiness check; rolling back")
 	}
-	stream.progress("rollback", "New version did not pass the readiness check; rolling back")
 	// Roll back even when the client is gone (SC3): the request
 	// context may be canceled here.
 	if err := run.redeployer.RollbackRedeploy(context.WithoutCancel(ctx), h, stream.emit); err != nil {

@@ -17,7 +17,7 @@
 # then deploy, route, stop/start/restart, redeploy (success and
 # rollback), an interrupted redeploy (controller SIGKILLed in the
 # readiness gate, restarted, incomplete-redeploy hint, atlas apps
-# rollback), a SIGTERM during a redeploy (the drain lets it roll back),
+# rollback), a SIGTERM during a redeploy (canceled at drain start, rolled back),
 # delete, /proxy/status, auth/Host negatives and a graceful SIGTERM
 # shutdown.
 #
@@ -52,6 +52,9 @@ readonly CONTROLLER_URL="http://127.0.0.1:$CONTROLLER_PORT"
 readonly DOCKER_TIMEOUT=60
 readonly KILL_GRACE=10 # with_timeout: seconds between SIGTERM and SIGKILL
 readonly SHUTDOWN_WAIT=90 # cmd/controller/shutdown.go worst case is about 85s
+# A redeploy in its readiness gate is canceled at drain start and rolls
+# back at once, so the controller exits well inside the 60s drain.
+readonly REDEPLOY_SHUTDOWN_WAIT=45
 readonly VOLUME_PATH='/data'
 readonly MARKER_FILE="$VOLUME_PATH/atlas-e2e-marker"
 
@@ -827,18 +830,19 @@ assert_no_previous
 assert_gone "$KILLED_CAND"
 wait_http 200 "$HOSTNAME_APP" 30
 
-# ---- 7c. SIGTERM during a redeploy: the drain lets it finish -----------------
-# cmd/controller/shutdown.go: SIGTERM closes the listener and drains
-# in-flight requests for up to 60s without canceling them. The candidate
-# fails its 20s readiness gate inside that window, so the in-flight
-# redeploy rolls back and streams its final event (CLI exit 1, "Previous
-# version restored."), and the controller exits 0. (The drain-expiry
-# path, a gate longer than 60s, is covered by unit tests:
-# TestRunServerShutdownDuringRedeployGateRollsBack and
-# TestRunServerShutdownBoundsSlowRedeployRollback; it would add over 75s.)
+# ---- 7c. SIGTERM during a redeploy: drain start cancels it ------------------
+# cmd/controller/shutdown.go: SIGTERM closes the listener and starts a
+# drain of up to 60s; the drain start cancels every redeploy that has not
+# committed (ADR-0005, ADR-0009 SC3). The candidate's 120s readiness gate
+# is longer than the drain, so only that cancellation can end it in time:
+# the redeploy rolls back at once and streams its final event (CLI exit
+# 1, "Previous version restored."), and the controller exits 0 within
+# REDEPLOY_SHUTDOWN_WAIT, well before the drain would expire. (A rollback
+# that outlives the shutdown bounds is covered by the unit test
+# TestRunServerShutdownBoundsSlowRedeployRollback.)
 CURRENT_STEP='SIGTERM during redeploy'
 step "SIGTERM atlas-controller during a redeploy"
-write_spec "$STATE/spec5.json" 81 5 20
+write_spec "$STATE/spec5.json" 81 5 120
 start_bg_cli redeploy5 660 apps redeploy --file "$STATE/spec5.json"
 wait_candidate 120
 TERM_CAND=$CAND_ID
@@ -847,25 +851,27 @@ pid=$CTRL_PID
 log "sending SIGTERM to atlas-controller (pid $pid) while the redeploy is in flight"
 kill -TERM "$pid"
 i=0
-while kill -0 "$pid" 2>/dev/null && [ "$i" -lt "$SHUTDOWN_WAIT" ]; do
+while kill -0 "$pid" 2>/dev/null && [ "$i" -lt "$REDEPLOY_SHUTDOWN_WAIT" ]; do
 	sleep 1
 	i=$((i + 1))
 done
 if kill -0 "$pid" 2>/dev/null; then
-	fail "atlas-controller still running ${SHUTDOWN_WAIT}s after SIGTERM"
+	fail "atlas-controller still running ${REDEPLOY_SHUTDOWN_WAIT}s after SIGTERM: the redeploy was not canceled at drain start"
 fi
 rc=0
 wait "$pid" || rc=$?
 CTRL_PID=''
 [ "$rc" -eq 0 ] || fail "atlas-controller exited $rc after SIGTERM during a redeploy, want 0"
 ctrl_log_has 'shutting down: draining in-flight requests' || fail "controller log lacks the drain message"
+ctrl_log_has "redeploy of $APP canceled by controller shutdown; rolling back" ||
+	fail "controller log lacks 'canceled by controller shutdown; rolling back'"
 ctrl_log_has 'HTTP server stopped' || fail "controller log lacks 'HTTP server stopped'"
 log "controller exited 0 after ${i}s"
 wait_bg redeploy5 30
 [ "$BG_RC" -eq 1 ] || fail "redeploy during SIGTERM exited $BG_RC, want 1 (2 means no final result or not restored)"
 expect_line redeploy5 '^Previous version restored\.$'
 cur=$(app_id)
-same_id "$cur" "$ID2" || fail "rollback during the drain did not restore $ID2 (found $cur)"
+same_id "$cur" "$ID2" || fail "rollback at drain start did not restore $ID2 (found $cur)"
 assert_env_version "$ID2" 2
 assert_marker "$ID2"
 assert_no_previous

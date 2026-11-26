@@ -216,14 +216,21 @@ func newServer(addr listenAddr, manager AppManager, auth authConfig, syncer *pro
 		panic("controller: listenAddr must come from loadListenAddr or defaultListenAddr")
 	}
 
-	return &http.Server{
+	// stopping is canceled when Shutdown starts (the drain), not at the
+	// later forced Close: uncommitted redeploys then roll back at once
+	// instead of waiting out the drain (ADR-0005, ADR-0009 SC3).
+	stopping, beginShutdown := context.WithCancel(context.Background())
+
+	server := &http.Server{
 		Addr:              addr.addr,
-		Handler:           newHandlerReserving(manager, auth, syncer, reservedHostPortsFor(addr)),
+		Handler:           newHandlerReserving(manager, auth, syncer, reservedHostPortsFor(addr), stopping),
 		ReadHeaderTimeout: 5 * time.Second,
 		// IdleTimeout closes idle keep-alive connections. There is no
 		// WriteTimeout: POST /deploy/stream streams for up to 5 minutes.
 		IdleTimeout: 120 * time.Second,
 	}
+	server.RegisterOnShutdown(beginShutdown)
+	return server
 }
 
 // newHandler (or newHandlerWithSyncer) is the only constructor for the
@@ -240,15 +247,17 @@ func newHandler(manager AppManager, auth authConfig) http.Handler {
 
 // newHandlerWithSyncer is newHandler with an explicit proxy syncer, so
 // the served handler shares the syncer that main runs in the background.
-// It reserves the default listen and proxy ports.
+// It reserves the default listen and proxy ports; its redeploys are never
+// canceled by a shutdown signal.
 func newHandlerWithSyncer(manager AppManager, auth authConfig, syncer *proxySyncer) http.Handler {
-	return newHandlerReserving(manager, auth, syncer, reservedHostPortsFor(defaultListenAddr()))
+	return newHandlerReserving(manager, auth, syncer, reservedHostPortsFor(defaultListenAddr()), context.Background())
 }
 
 // newHandlerReserving is newHandlerWithSyncer with the host ports deploy
-// specs may not publish; newServer passes those of its listen address.
-func newHandlerReserving(manager AppManager, auth authConfig, syncer *proxySyncer, reserved reservedHostPorts) http.Handler {
-	return requireLocalRequest(requireAPIToken(auth, newRouterReserving(manager, syncer, reserved)))
+// specs may not publish and the server's shutdown signal; newServer
+// passes those of its listen address and its own signal.
+func newHandlerReserving(manager AppManager, auth authConfig, syncer *proxySyncer, reserved reservedHostPorts, stopping context.Context) http.Handler {
+	return requireLocalRequest(requireAPIToken(auth, newRouterReserving(manager, syncer, reserved, stopping)))
 }
 
 // requireAPIToken rejects requests without the configured API token. When

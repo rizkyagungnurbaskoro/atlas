@@ -1,5 +1,7 @@
 "use client";
 
+import type { AppAddressing } from "@/lib/appurl";
+import { AppLink } from "@/components/dashboard/app-link";
 import { CircleCheck, CircleX, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -32,7 +34,7 @@ function initialForm(name: string, image: string): DeployForm {
  * rollback), and 503 before the stream. Cancel needs the typed name:
  * a canceled redeploy rolls back.
  */
-export function RedeployView({ name, image }: { name: string; image: string }) {
+export function RedeployView({ name, image, addressing }: { name: string; image: string; addressing: AppAddressing }) {
   const { run, running, start, cancel } = useStream();
   const [canceled, setCanceled] = useState(false);
   const rejectedRef = useRef<HTMLDivElement>(null);
@@ -50,9 +52,12 @@ export function RedeployView({ name, image }: { name: string; image: string }) {
 
   const appHref = `/apps/${encodeURIComponent(name)}`;
   const openApp = (
-    <Link href={appHref} className="inline-block text-accent-foreground underline underline-offset-4">
-      Open {name}
-    </Link>
+    <div className="space-y-1">
+      <Link href={appHref} className="inline-block text-accent-foreground underline underline-offset-4">
+        Open {name}
+      </Link>
+      <AppLink name={name} addressing={addressing} />
+    </div>
   );
 
   return (
@@ -61,6 +66,7 @@ export function RedeployView({ name, image }: { name: string; image: string }) {
         initial={initialForm(name, image)}
         fixedName
         verb="redeploy"
+        addressing={addressing}
         ariaLabel={`Redeploy ${name}`}
         data-testid="redeploy-form"
         submitLabel={`Redeploy ${name}`}

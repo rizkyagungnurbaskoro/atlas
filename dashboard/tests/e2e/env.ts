@@ -1,6 +1,9 @@
 // Test-only credentials. The hash is of E2E.password with N=16384.
 export const E2E = {
   dashboardPort: 13100,
+  /** A second dashboard with a custom base domain and proxy address. */
+  customPort: 13101,
+  customBaseURL: "http://[::1]:13101",
   controllerPort: 19100,
   // The dashboard serves on [::1] only (ADR-0012 section 4).
   host: "[::1]:13100",

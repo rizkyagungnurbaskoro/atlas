@@ -1,7 +1,10 @@
 package appaddr
 
 import (
+	"encoding/json"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -226,5 +229,52 @@ func TestLoadProxyAddrUnset(t *testing.T) {
 	addr, fromEnv, err := LoadProxyAddr(envLookup(nil))
 	if err != nil || fromEnv || addr != netip.MustParseAddrPort(DefaultProxyAddr) {
 		t.Fatalf("LoadProxyAddr(unset) = (%v, %v, %v), want (%s, false, nil)", addr, fromEnv, err, DefaultProxyAddr)
+	}
+}
+
+// TestSharedVectors runs the vectors the dashboard's TypeScript port
+// also runs (dashboard/tests/unit/appaddr.test.ts), so the two cannot
+// drift apart.
+func TestSharedVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "addr_vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		BaseDomain struct{ Accept, Reject []string } `json:"base_domain"`
+		ProxyAddr  struct {
+			Accept [][2]any `json:"accept"`
+			Reject []string `json:"reject"`
+		} `json:"proxy_addr"`
+		AppURL [][4]any `json:"app_url"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range v.BaseDomain.Accept {
+		if !ValidBaseDomain(s) {
+			t.Errorf("base domain %q rejected, want accepted", s)
+		}
+	}
+	for _, s := range v.BaseDomain.Reject {
+		if ValidBaseDomain(s) {
+			t.Errorf("base domain %q accepted, want rejected", s)
+		}
+	}
+	for _, c := range v.ProxyAddr.Accept {
+		addr, err := parseProxyAddr(c[0].(string))
+		if err != nil || int(addr.Port()) != int(c[1].(float64)) {
+			t.Errorf("proxy addr %q = %v, %v; want port %v", c[0], addr, err, c[1])
+		}
+	}
+	for _, s := range v.ProxyAddr.Reject {
+		if _, err := parseProxyAddr(s); err == nil {
+			t.Errorf("proxy addr %q accepted, want rejected", s)
+		}
+	}
+	for _, c := range v.AppURL {
+		if got := AppURL(c[0].(string), c[1].(string), uint16(c[2].(float64))); got != c[3].(string) {
+			t.Errorf("AppURL(%v, %v, %v) = %q, want %q", c[0], c[1], c[2], got, c[3])
+		}
 	}
 }

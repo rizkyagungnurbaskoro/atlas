@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/dashboard/page-header";
 import { isPreviousVersion } from "@/lib/format";
 import { requireSession } from "@/lib/server/auth";
 import { validAppId } from "@/lib/server/bff";
+import { appAddressing } from "@/lib/server/config";
 import { getApp } from "@/lib/server/data";
 import { RedeployView } from "./redeploy-view";
 
@@ -53,7 +54,7 @@ export default async function RedeployPage({ params }: Props) {
         title={`Redeploy ${id}`}
       />
       {app.ok ? (
-        <RedeployView name={id} image={app.data.image} />
+        <RedeployView name={id} image={app.data.image} addressing={appAddressing()} />
       ) : (
         <ErrorState title={`Could not load ${id}`} cause={app.error} status={app.status} retry={app.status === 404 ? undefined : "refresh"} />
       )}

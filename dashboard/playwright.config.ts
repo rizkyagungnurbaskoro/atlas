@@ -33,5 +33,19 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 60_000,
     },
+    {
+      command: "node scripts/start.mjs",
+      url: `${E2E.customBaseURL}/login`,
+      env: {
+        ATLAS_DASHBOARD_ADDR: `[::1]:${E2E.customPort}`,
+        ATLAS_CONTROLLER_URL: `http://127.0.0.1:${E2E.controllerPort}`,
+        ATLAS_API_TOKEN: E2E.token,
+        ATLAS_DASHBOARD_PASSWORD_HASH: E2E.passwordHash,
+        ATLAS_BASE_DOMAIN: "apps.test",
+        ATLAS_PROXY_ADDR: "127.0.0.1:80",
+      },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
   ],
 });

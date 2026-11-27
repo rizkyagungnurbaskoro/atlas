@@ -1,5 +1,6 @@
 import "server-only";
 import { AddrError, dashboardHost, parseControllerURL } from "./addr";
+import { AppAddrError, loadAppAddressing, type AppAddressing } from "./appaddr";
 import { parsePasswordHash, type PasswordHash } from "./password";
 
 export interface DashboardConfig {
@@ -10,6 +11,8 @@ export interface DashboardConfig {
   apiToken: string | null;
   passwordHash: PasswordHash;
   dashboardHost: string;
+  /** Base domain and proxy port, for app links only (ADR-0007). */
+  addressing: AppAddressing;
 }
 
 export class ConfigError extends Error {}
@@ -52,6 +55,13 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new ConfigError(`invalid ATLAS_DASHBOARD_HOST: ${e instanceof AddrError ? e.message : "unparseable"}`);
   }
 
+  let addressing: AppAddressing;
+  try {
+    addressing = loadAppAddressing(env);
+  } catch (e) {
+    throw new ConfigError(e instanceof AppAddrError ? e.message : "invalid application addressing");
+  }
+
   const rawHash = env.ATLAS_DASHBOARD_PASSWORD_HASH;
   if (!rawHash) {
     throw new ConfigError("ATLAS_DASHBOARD_PASSWORD_HASH is not set; generate one with: npm run hash-password");
@@ -66,11 +76,16 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     apiToken,
     passwordHash,
     dashboardHost: host,
+    addressing,
   };
 }
 
 const KEY = Symbol.for("atlas.dashboard.config");
 type G = typeof globalThis & { [KEY]?: DashboardConfig };
+
+export function appAddressing(): AppAddressing {
+  return config().addressing;
+}
 
 /** Process-wide configuration, loaded once. */
 export function config(): DashboardConfig {

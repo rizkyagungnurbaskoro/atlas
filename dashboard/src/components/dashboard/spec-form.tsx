@@ -1,5 +1,6 @@
 "use client";
 
+import type { AppAddressing } from "@/lib/appurl";
 import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { describedBy, ErrorSummary, errorId, Field, FieldError, type SummaryItem } from "@/components/dashboard/field";
@@ -60,6 +61,8 @@ export interface SpecFormProps {
   fixedName?: boolean;
   /** "deploy" or "redeploy": used in titles and messages. */
   verb: "deploy" | "redeploy";
+  /** Base domain and proxy port, for the routing hint. */
+  addressing: AppAddressing;
   ariaLabel: string;
   submitLabel: string;
   pendingLabel: string;
@@ -77,7 +80,7 @@ export interface SpecFormProps {
  * their field, and environment values cleared as soon as they are sent
  * (they live only in this component's state).
  */
-export function SpecForm({ initial, fixedName = false, verb, ariaLabel, submitLabel, pendingLabel, running, note, "data-testid": testId, onSubmit: submit }: SpecFormProps) {
+export function SpecForm({ initial, fixedName = false, verb, addressing, ariaLabel, submitLabel, pendingLabel, running, note, "data-testid": testId, onSubmit: submit }: SpecFormProps) {
   const [form, setForm] = useState<DeployForm>(initial);
   const [errors, setErrors] = useState<Errors>({});
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -145,7 +148,7 @@ export function SpecForm({ initial, fixedName = false, verb, ariaLabel, submitLa
               value={form.name}
               onChange={set("name")}
               error={errors.name}
-              hint={fixedName ? "A redeploy keeps the name" : "Routed at <name>.<base domain> on the proxy port"}
+              hint={fixedName ? "A redeploy keeps the name" : `Routed at <name>.${addressing.baseDomain}${addressing.proxyPort === 80 ? "" : `:${addressing.proxyPort}`}`}
               autoComplete="off"
               readOnly={fixedName}
             />

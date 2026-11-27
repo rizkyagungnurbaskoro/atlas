@@ -398,6 +398,7 @@ func TestOpenAPIEnumsMatchConstants(t *testing.T) {
 			atlasdocker.ReadinessReasonProxyUnavailable, atlasdocker.ReadinessReasonProbeUnavailable,
 			atlasdocker.ReadinessReasonInvalidRouteMetadata, atlasdocker.ReadinessReasonNotOnNetwork,
 			atlasdocker.ReadinessReasonDockerUnavailable, atlasdocker.ReadinessReasonCanceled,
+			readinessReasonCheckerUnavailable,
 		}},
 		{"last_error_class", "ProxyStatus", "last_error_class", []string{
 			proxyErrNone, proxyErrDockerUnavailable, proxyErrProxyMissing, proxyErrProxyUnmanaged,

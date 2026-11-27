@@ -270,10 +270,10 @@ export interface components {
         /** @enum {string} */
         ReadinessStatus: "ready" | "not_ready" | "unknown";
         /**
-         * @description Empty when ready. not_ready reasons: exited, oom_killed, restarting, unhealthy, timeout, http_status. unknown reasons: proxy_unavailable, probe_unavailable, invalid_route_metadata, not_on_network, docker_unavailable, canceled.
+         * @description Empty when ready. not_ready reasons: exited, oom_killed, restarting, unhealthy, timeout, http_status. unknown reasons: proxy_unavailable, probe_unavailable, invalid_route_metadata, not_on_network, docker_unavailable, canceled, checker_unavailable (the controller has no readiness checker).
          * @enum {string}
          */
-        ReadinessReason: "" | "exited" | "oom_killed" | "restarting" | "unhealthy" | "timeout" | "http_status" | "proxy_unavailable" | "probe_unavailable" | "invalid_route_metadata" | "not_on_network" | "docker_unavailable" | "canceled";
+        ReadinessReason: "" | "exited" | "oom_killed" | "restarting" | "unhealthy" | "timeout" | "http_status" | "proxy_unavailable" | "probe_unavailable" | "invalid_route_metadata" | "not_on_network" | "docker_unavailable" | "canceled" | "checker_unavailable";
         SkippedRoute: {
             /** @description 12-character container ID. */
             container: string;

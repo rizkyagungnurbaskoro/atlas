@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { AppLink } from "@/components/dashboard/app-link";
 import { SpecForm } from "@/components/dashboard/spec-form";
+import type { AppAddressing } from "@/lib/appurl";
 import { focusProgressOnSmallScreens, StagePreview, StreamTimeline } from "@/components/dashboard/stream-timeline";
 import { useStream } from "@/components/dashboard/use-stream";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { emptyForm } from "@/lib/deploy-form";
 
-export function DeployFormView() {
+export function DeployFormView({ addressing }: { addressing: AppAddressing }) {
   const [submittedName, setSubmittedName] = useState("");
   // Changing the key remounts the form with empty values ("Deploy another").
   const [formKey, setFormKey] = useState(0);
@@ -26,6 +28,7 @@ export function DeployFormView() {
         key={formKey}
         initial={emptyForm()}
         verb="deploy"
+        addressing={addressing}
         ariaLabel="Deploy an application"
         data-testid="deploy-form"
         submitLabel="Deploy"
@@ -50,7 +53,8 @@ export function DeployFormView() {
             cancelLabel="Cancel deploy"
             successActions={
               succeeded && (
-                <div className="flex flex-wrap gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <AppLink name={submittedName} addressing={addressing} />
                   <Link href={`/apps/${encodeURIComponent(submittedName)}`} className={buttonVariants({ size: "sm" })}>
                     Open {submittedName}
                   </Link>

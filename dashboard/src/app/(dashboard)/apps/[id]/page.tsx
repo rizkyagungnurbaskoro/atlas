@@ -6,12 +6,14 @@ import { AutoRefresh } from "@/components/dashboard/auto-refresh";
 import { ErrorState } from "@/components/dashboard/error-state";
 import { DetailGrid } from "@/components/dashboard/key-value-list";
 import { LogViewer } from "@/components/dashboard/log-viewer";
+import { AppLink } from "@/components/dashboard/app-link";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { StatusIndicator } from "@/components/dashboard/status-indicator";
 import { RollbackPanel } from "@/components/dashboard/rollback-panel";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { appName, baseAppName, isPreviousVersion, renderTime } from "@/lib/format";
 import { requireSession } from "@/lib/server/auth";
+import { appAddressing } from "@/lib/server/config";
 import { validAppId } from "@/lib/server/bff";
 import { getApp, listApps } from "@/lib/server/data";
 
@@ -78,6 +80,7 @@ export default async function AppDetailPage({ params }: Props) {
         actions={<AppActions name={id} state={app.ok ? app.data.state : null} running={app.ok && app.data.running} baseExists={baseExists} />}
         updated={<AutoRefresh renderedAt={renderedAt} />}
       />
+      {app.ok && <AppLink name={id} addressing={appAddressing()} running={app.data.running} />}
 
       {previous ? (
         <RollbackPanel

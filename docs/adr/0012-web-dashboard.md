@@ -62,6 +62,10 @@ The browser talks only to the Next.js server.
     where the host is `127.0.0.1`, `[::1]` or `localhost` (normalized to
     `127.0.0.1`), with an explicit port and nothing else.
   - An invalid value fails startup with an error that does not echo it.
+  - `ATLAS_BASE_DOMAIN` and `ATLAS_PROXY_ADDR` (amended for v0.2.1) are
+    read with the same rules as `internal/appaddr`, and only to build app
+    links. Both implementations run the same test vectors
+    (`internal/appaddr/testdata/addr_vectors.json`).
 - **Outbound requests.** Each request to the Controller is sent with
   `node:http` and a fresh set of headers:
   - `Authorization`, `Accept`, and `Content-Type: application/json` only

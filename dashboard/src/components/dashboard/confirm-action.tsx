@@ -26,7 +26,7 @@ export interface ConfirmActionProps {
   disabled?: boolean;
   pending?: boolean;
   pendingLabel?: string;
-  triggerVariant?: "outline" | "secondary" | "destructive" | "default";
+  triggerVariant?: "outline" | "secondary" | "destructive" | "destructive-outline" | "default";
   onConfirm: () => void;
 }
 

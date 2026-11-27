@@ -12,7 +12,10 @@ const buttonVariants = cva(
       variant: {
         default: "bg-primary text-primary-foreground hover:bg-primary/90",
         destructive: "bg-destructive text-white hover:bg-destructive/90",
-        outline: "border border-input bg-background hover:bg-muted",
+        outline: "border border-input bg-card hover:bg-muted",
+        // Stop and Delete triggers: an outline button with destructive text
+        // and icon (the confirmation's submit is the filled destructive).
+        "destructive-outline": "border border-border bg-card text-destructive-foreground hover:bg-destructive/12",
         secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost: "hover:bg-muted",
       },

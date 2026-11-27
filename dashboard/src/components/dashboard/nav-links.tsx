@@ -26,7 +26,7 @@ export function NavLinks() {
                 aria-current={exact ? "page" : undefined}
                 className={cn(
                   "inline-flex min-h-11 items-center underline-offset-[6px] hover:text-foreground sm:min-h-9",
-                  section ? "font-medium text-foreground underline decoration-2" : "text-muted-foreground",
+                  section ? "font-medium text-foreground underline decoration-accent decoration-2" : "text-muted-foreground",
                 )}
               >
                 {it.label}

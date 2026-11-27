@@ -119,8 +119,8 @@ export default async function OverviewPage() {
                       {it.meaning && <p className="break-words text-muted-foreground">{it.meaning}</p>}
                       {it.lines && (
                         <ul className="space-y-0.5 break-words">
-                          {it.lines.map((l) => (
-                            <li key={l}>{l}</li>
+                          {it.lines.map((l, i) => (
+                            <li key={`${i}:${l}`}>{l}</li>
                           ))}
                         </ul>
                       )}

@@ -169,7 +169,7 @@ function outcomeView(outcome: RedeployOutcome, events: StreamEvent[], name: stri
               <CircleCheck className="size-4 shrink-0" aria-hidden />
               Redeployed {name}
             </p>
-            <Indicators event={outcome.event} events={events} deployed={`${name} is redeployed`} />
+            <Indicators event={outcome.event} events={events} />
             {outcome.previousKept && (
               <div className="space-y-1" data-testid="previous-kept">
                 <p className="flex flex-wrap items-center gap-2">
@@ -212,6 +212,7 @@ function outcomeView(outcome: RedeployOutcome, events: StreamEvent[], name: stri
               Redeploy failed; the previous version was restored
             </p>
             <p className="text-muted-foreground">{name} runs the previous version again, in the state it was in before. Volume data is not rolled back.</p>
+            <p className="text-muted-foreground">The new version was removed, with its logs; the progress above shows why it failed. The readiness below is the restored version&apos;s.</p>
             <Indicators event={outcome.event} events={events} />
             {openApp}
           </>

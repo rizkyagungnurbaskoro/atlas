@@ -62,7 +62,7 @@ describe("attentionItems", () => {
     );
     expect(items[0]!.title).toBe("2 apps have no route");
     expect(items[0]!.lines).toEqual([
-      "hello: Another container claims the same hostname; all of them are skipped. Remove the extra containers.",
+      "hello: Another container claims the same hostname; all of them are skipped. Keep the one that serves the app; delete the others with Atlas after checking which is which.",
       "ffffffffffff: Its route port is not 1-65535. Fix the port and redeploy.",
     ]);
   });
@@ -84,5 +84,23 @@ describe("appCounts and nothingLine", () => {
       "Nothing needs attention. All 3 applications are running and routes are in sync.",
     );
     expect(nothingLine(proxy({ last_attempt: null }), [])).toBe("Nothing needs attention. No applications are deployed yet and the first route sync is pending.");
+  });
+});
+
+describe("states the list does not name explicitly", () => {
+  it("an unknown or future state is listed, never hidden", () => {
+    const items = attentionItems(proxy(), [app("a", "removing"), app("b", "running")]);
+    expect(items.map((i) => i.title)).toEqual(["a is removing"]);
+    expect(items[0]!.status.role).toBe("warning");
+  });
+
+  it("nothing-line is withheld unless every application is running", () => {
+    expect(nothingLine(proxy(), [app("a", "removing")])).toBeNull();
+    expect(nothingLine(proxy(), [app("a", "running")])).toMatch(/The 1 application is running/);
+  });
+
+  it("an app with a _previous and a dead state gets both items", () => {
+    const kinds = attentionItems(proxy(), [app("hello", "dead"), app("hello_previous", "exited")]).map((i) => i.kind).sort();
+    expect(kinds).toEqual(["dead", "previous"]);
   });
 });

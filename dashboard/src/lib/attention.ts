@@ -7,7 +7,7 @@ import type { Status, StatusRole } from "@/lib/status";
 // P1-1). Pure, so the ordering and copy are unit tested. Items only link
 // to where the operator acts; destructive actions stay on the app page.
 
-export type AttentionKind = "proxy" | "skipped" | "previous" | "dead" | "restarting" | "paused" | "stopped";
+export type AttentionKind = "proxy" | "skipped" | "previous" | "dead" | "restarting" | "paused" | "stopped" | "other";
 
 export interface AttentionItem {
   kind: AttentionKind;
@@ -117,6 +117,12 @@ export function attentionItems(proxy: ProxyStatus | null, apps: AppSummary[] | n
         case "created":
           stopped.push(a);
           break;
+        case "running":
+          break;
+        default:
+          // Any other or future Docker state (for example removing) is
+          // never hidden: it is not running.
+          add("other", { label: a.state || "unknown", role: "warning", icon: "triangle-alert" }, `${n} is ${a.state || "in an unknown state"}`, { href: appHref(n), label: `Open ${n}` });
       }
     }
     const stoppedStatus: Status = { label: "stopped", role: "neutral", icon: "circle-stop" };
@@ -158,7 +164,9 @@ export function attentionItems(proxy: ProxyStatus | null, apps: AppSummary[] | n
 /** The success line, or null when data is partial (never claim "nothing" then). */
 export function nothingLine(proxy: ProxyStatus | null, apps: AppSummary[] | null): string | null {
   if (!proxy || !apps) return null;
-  const { total } = appCounts(apps);
+  const { total, running } = appCounts(apps);
+  // Only claim "running" when it is true for every application.
+  if (running !== total) return null;
   const appsPart =
     total === 0 ? "No applications are deployed yet" : total === 1 ? "The 1 application is running" : `All ${total} applications are running`;
   const proxyPart = proxy.last_attempt === null ? "the first route sync is pending" : "routes are in sync";

@@ -72,7 +72,7 @@ Skipped route reasons (`skipped_routes[].reason`, from reconciliation.md):
 | `invalid route port` | Its route port is not 1-65535. | Fix the port and redeploy. |
 | `invalid app name` | Its name is not a valid Atlas name. | Redeploy under a valid name. |
 | `hostname mismatch` | Its hostname does not match the configured base domain. | Redeploy it with Atlas, or restore the previous base domain. |
-| `duplicate hostname` | Another container claims the same hostname; all of them are skipped. | Remove the extra containers. |
+| `duplicate hostname` | Another container claims the same hostname; all of them are skipped. | Keep the one that serves the app; delete the others with Atlas after checking which is which. |
 
 **P1-3. Toggle state must be visible (WCAG 1.4.11).** `components/dashboard/log-viewer.tsx:20-26,117-120`.
 - Pressed: a `Check` icon before the label, `bg-accent/12`, `text-accent-foreground`, `border-accent`.

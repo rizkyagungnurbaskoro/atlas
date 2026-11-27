@@ -152,7 +152,7 @@ const SKIPPED: Record<string, { copy: string; next: string }> = {
   "invalid route port": { copy: "Its route port is not 1-65535.", next: "Fix the port and redeploy." },
   "invalid app name": { copy: "Its name is not a valid Atlas name.", next: "Redeploy under a valid name." },
   "hostname mismatch": { copy: "Its hostname does not match the configured base domain.", next: "Redeploy it with Atlas, or restore the previous base domain." },
-  "duplicate hostname": { copy: "Another container claims the same hostname; all of them are skipped.", next: "Remove the extra containers." },
+  "duplicate hostname": { copy: "Another container claims the same hostname; all of them are skipped.", next: "Keep the one that serves the app; delete the others with Atlas after checking which is which." },
 };
 
 export function skippedCopy(reason: string): { copy: string; next: string } {

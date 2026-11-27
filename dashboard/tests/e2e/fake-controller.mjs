@@ -3,6 +3,15 @@
 // bearer token, loopback Host, and no Origin / Sec-Fetch-Site headers.
 // GET /__mode?down=1 makes it answer 500 for /apps (error-state tests);
 // delay=<ms> delays the /apps answer (loading-state tests).
+// Overview switches (docs/design/polish-v0.2.1.md, acceptance fixture;
+// test harness only, the API is unchanged): health=down drops every
+// controller connection; proxy=<error class> with failures=N,
+// success=null, attempt=null, trigger=<t>, syncing=1 and
+// skipped=<reason> (for hello's container) shape /proxy/status, and
+// proxy=down makes it answer 500; state=<name>:<state> (repeatable) sets
+// an app's state; previous=0 removes the _previous apps. Every /__mode
+// call resets the switches it does not name, except app changes, which
+// last until reset=1.
 import http from "node:http";
 
 const token = process.env.ATLAS_API_TOKEN;
@@ -19,6 +28,33 @@ const initialApps = () => [
   { id: "c1b2c3d4e5f6a1b2c3d4e5f6", name: "/hello_previous", image: "nginx:1.29-alpine", state: "exited", status: "Exited (0) 2 minutes ago" },
 ];
 let apps = initialApps();
+const defaultProxyMode = () => ({ healthDown: false, cls: "", failures: 0, success: true, attempt: true, trigger: "periodic", syncing: false, skipped: "", down: false });
+let proxyMode = defaultProxyMode();
+
+const STATUS_FOR = { running: "Up 5 minutes", exited: "Exited (0) 1 hour ago", created: "Created", dead: "Dead", restarting: "Restarting (1) 4 seconds ago", paused: "Up 5 minutes (Paused)" };
+
+function proxyStatus() {
+  const now = Date.now();
+  const iso = (ms) => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(".000Z", "Z");
+  const m = proxyMode;
+  const failing = m.cls !== "" || m.failures > 0;
+  const failures = failing ? Math.max(1, m.failures) : 0;
+  const lastAttempt = m.attempt ? now - 25_000 : null;
+  const lastSuccess = !m.success || lastAttempt === null ? null : lastAttempt - failures * 30_000;
+  const hello = apps.find((a) => a.name === "/hello");
+  const skippedRoutes = m.skipped ? [{ container: (hello?.id ?? "0123456789ab").slice(0, 12), reason: m.skipped }] : [];
+  return {
+    syncing: m.syncing,
+    last_trigger: lastAttempt === null ? "" : m.trigger,
+    last_attempt: lastAttempt === null ? null : iso(lastAttempt),
+    last_success: lastSuccess === null ? null : iso(lastSuccess),
+    consecutive_failures: lastAttempt === null ? 0 : failures,
+    last_error_class: lastAttempt === null || !failing ? "" : m.cls || "sync_failed",
+    routes: apps.filter((a) => a.state === "running" && !a.name.endsWith("_previous")).length,
+    skipped: skippedRoutes.length,
+    skipped_routes: skippedRoutes,
+  };
+}
 
 function send(res, status, body) {
   res.writeHead(status, { "Content-Type": "application/json" });
@@ -241,26 +277,39 @@ http
       appsDelayMs = Math.min(Number(q.get("delay") ?? 0) || 0, 10_000);
       rollbackMode = q.get("rollback") ?? "";
       if (q.get("reset") === "1") apps = initialApps();
+      proxyMode = {
+        healthDown: q.get("health") === "down",
+        cls: q.get("proxy") && q.get("proxy") !== "down" ? q.get("proxy") : "",
+        failures: Math.max(0, Number(q.get("failures") ?? 0) || 0),
+        success: q.get("success") !== "null",
+        attempt: q.get("attempt") !== "null",
+        trigger: q.get("trigger") ?? "periodic",
+        syncing: q.get("syncing") === "1",
+        skipped: q.get("skipped") ?? "",
+        down: q.get("proxy") === "down",
+      };
+      if (q.get("previous") === "0") apps = apps.filter((a) => !a.name.endsWith("_previous"));
+      for (const spec of q.getAll("state")) {
+        const [name, state] = spec.split(":");
+        const a = find(name);
+        if (a && state) {
+          a.state = state;
+          a.status = STATUS_FOR[state] ?? state;
+        }
+      }
       return send(res, 200, { failApps });
     }
     if (req.headers.origin !== undefined || (req.headers["sec-fetch-site"] ?? "none") !== "none") {
       return send(res, 403, { error: "forbidden" });
     }
     if (req.headers.authorization !== `Bearer ${token}`) return send(res, 401, { error: "unauthorized" });
+    // An unreachable controller: the connection drops without an answer.
+    if (proxyMode.healthDown) return void req.socket.destroy();
     const url = req.url ?? "/";
     if (url === "/health") return send(res, 200, { service: "atlas-controller", status: "ok" });
     if (url === "/proxy/status") {
-      return send(res, 200, {
-        syncing: false,
-        last_trigger: "periodic",
-        last_attempt: "2026-11-26T10:00:05Z",
-        last_success: "2026-11-26T10:00:05Z",
-        consecutive_failures: 0,
-        last_error_class: "",
-        routes: 1,
-        skipped: 0,
-        skipped_routes: [],
-      });
+      if (proxyMode.down) return send(res, 500, { error: "proxy status failed" });
+      return send(res, 200, proxyStatus());
     }
     if (url === "/deploy/stream" && req.method === "POST") return deployStream(req, res);
     if (url === "/redeploy/stream" && req.method === "POST") return redeployStream(req, res);

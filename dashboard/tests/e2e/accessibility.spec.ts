@@ -249,9 +249,11 @@ test.describe("feedback", () => {
 
     await expect(page.getByTestId("stream-success")).toBeFocused();
     await expect(page.getByTestId("outcome-readiness")).toHaveAttribute("data-status", "warning");
-    await expect(page.getByTestId("outcome-readiness")).toHaveText("not ready: http_status");
+    await expect(page.getByTestId("outcome-readiness")).toHaveText("not ready · HTTP error");
     await expect(page.getByTestId("outcome-proxy")).toHaveAttribute("data-status", "destructive");
-    await expect(page.getByTestId("stream-success")).toContainText("Check the logs.");
+    await expect(page.getByTestId("stream-success")).toContainText("Check the readiness path; it must return 2xx or 3xx.");
+    await expect(page.getByTestId("stream-success")).toContainText("shop is deployed; readiness is a report, not a gate.");
+    await expect(page.getByTestId("stream-success")).toContainText("Routes update at the next sync, within 30 seconds.");
     // Success is not an alert; the stream has one polite live region.
     await expect(page.getByTestId("stream-success")).not.toHaveAttribute("role", "alert");
     await expect(page.getByTestId("stream-live")).toHaveAttribute("aria-live", "polite");

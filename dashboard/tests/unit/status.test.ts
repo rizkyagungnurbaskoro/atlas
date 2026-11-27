@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { StreamEvent } from "@/lib/api/types";
 import { groupApps } from "@/lib/format";
-import { proxySyncFromMessage, statusFor } from "@/lib/status";
+import { proxySyncFromMessage, proxySyncNext, readinessAdvice, readinessShort, statusFor } from "@/lib/status";
 import { stageRows } from "@/lib/stream-stages";
 
 describe("statusFor", () => {
@@ -15,7 +15,7 @@ describe("statusFor", () => {
     [{ domain: "state", value: "restarting" }, "restarting", "info"],
     [{ domain: "state", value: "weird" }, "weird", "neutral"],
     [{ domain: "health", value: "unhealthy" }, "unhealthy", "destructive"],
-    [{ domain: "readiness", value: "not_ready", reason: "http_status" }, "not ready: http_status", "warning"],
+    [{ domain: "readiness", value: "not_ready", reason: "http_status" }, "not ready · HTTP error", "warning"],
     [{ domain: "readiness", value: "unknown" }, "readiness unknown", "neutral"],
     [{ domain: "proxy-sync", value: "failed" }, "sync failed, retrying", "destructive"],
     [{ domain: "proxy-sync", value: "unchanged" }, "routes unchanged", "neutral"],
@@ -23,6 +23,24 @@ describe("statusFor", () => {
     [{ domain: "outcome", value: "unknown" }, "outcome unknown", "warning"],
   ] as const)("%o", (input, label, role) => {
     expect(statusFor(input)).toMatchObject({ label, role });
+  });
+
+  it("readiness: short badge text, meaning and next step; unknown reasons verbatim", () => {
+    expect(statusFor({ domain: "readiness", value: "not_ready", reason: "oom_killed" }).label).toBe("not ready · out of memory");
+    expect(statusFor({ domain: "readiness", value: "not_ready", reason: "x" }).label).toBe("not ready · x");
+    expect(statusFor({ domain: "readiness", value: "unknown", reason: "probe_unavailable" }).label).toBe("readiness unknown · no probe");
+    expect(readinessShort("timeout")).toBe("no response");
+    expect(readinessAdvice("not_ready", "oom_killed")).toEqual({ meaning: "It was killed for exceeding its memory limit.", next: "Redeploy with more Memory (MiB)." });
+    expect(readinessAdvice("ready", "")).toBeNull();
+    expect(readinessAdvice("not_ready", "x")).toEqual({ meaning: "The app did not pass the readiness check.", next: "Open the logs." });
+    expect(readinessAdvice("unknown", "checker_unavailable")?.next).toBe("Read the controller log.");
+  });
+
+  it("proxy sync next steps", () => {
+    expect(proxySyncNext("failed")).toBe("Routes update at the next sync, within 30 seconds.");
+    expect(proxySyncNext("deferred")).toBe("Routes update at the next sync, within 30 seconds.");
+    expect(proxySyncNext("unavailable")).toBe("Routing was not updated; see Proxy routing on the Overview.");
+    expect(proxySyncNext("synced")).toBeNull();
   });
 
   it("maps proxy progress messages", () => {

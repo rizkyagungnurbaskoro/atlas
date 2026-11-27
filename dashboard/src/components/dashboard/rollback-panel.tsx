@@ -10,6 +10,7 @@ import { classifyRollback, type RollbackResult } from "@/lib/redeploy";
 import { cn } from "@/lib/utils";
 import { ConfirmAction } from "./confirm-action";
 import { ErrorState } from "./error-state";
+import { OperationAdvice } from "./operation-advice";
 import { StatusIndicator } from "./status-indicator";
 
 export const ROLLBACK_CONSEQUENCE = (name: string) =>
@@ -121,7 +122,8 @@ function RollbackResultView({ name, result }: { name: string; result: RollbackRe
             <StatusIndicator domain="readiness" value={result.body.readiness} reason={result.body.readiness_reason || undefined} data-testid="rollback-readiness" />
             <StatusIndicator domain="proxy-sync" value={result.body.proxy_sync} data-testid="rollback-proxy" />
           </p>
-          <Link href={`/apps/${encodeURIComponent(name)}`} className="inline-block underline underline-offset-4">
+          <OperationAdvice readiness={result.body.readiness} reason={result.body.readiness_reason} proxySync={result.body.proxy_sync} />
+          <Link href={`/apps/${encodeURIComponent(name)}`} className="inline-block text-accent-foreground underline underline-offset-4">
             Open {name}
           </Link>
         </div>

@@ -10,6 +10,7 @@ import { apiFetch, SessionExpired } from "@/lib/client/api";
 import { baseAppName, isPreviousVersion } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ConfirmAction } from "./confirm-action";
+import { OperationAdvice } from "./operation-advice";
 import { StatusIndicator } from "./status-indicator";
 
 export type Action = "start" | "stop" | "restart" | "delete";
@@ -142,7 +143,7 @@ export function AppActions({
                 disabled={busy}
                 pending={pending === a}
                 pendingLabel={PENDING[a]}
-                triggerVariant={a === "restart" ? "secondary" : "outline"}
+                triggerVariant={a === "restart" ? "secondary" : "destructive-outline"}
                 onConfirm={() => void run(a)}
               />
             );
@@ -208,6 +209,7 @@ function OutcomeText({ outcome, name, state, refreshing }: { outcome: Outcome; n
         {readiness && <StatusIndicator domain="readiness" value={readiness.readiness} reason={readiness.readiness_reason || undefined} data-testid="result-readiness" />}
         <StatusIndicator domain="proxy-sync" value={body.proxy_sync} data-testid="result-proxy" />
       </p>
+      <OperationAdvice readiness={readiness?.readiness} reason={readiness?.readiness_reason} proxySync={body.proxy_sync} />
     </>
   );
 }

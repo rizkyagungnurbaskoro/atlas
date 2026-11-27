@@ -5,8 +5,9 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { proxySyncFromMessage } from "@/lib/status";
-import { stageRows, STATE_LABELS, type StageRow, type StageState, type StreamKind } from "@/lib/stream-stages";
+import { previewRows, stageRows, STATE_LABELS, type StageRow, type StageState, type StreamKind } from "@/lib/stream-stages";
 import { cn } from "@/lib/utils";
+import { OperationAdvice } from "./operation-advice";
 import { StatusIndicator } from "./status-indicator";
 import type { StreamRun } from "./use-stream";
 
@@ -50,6 +51,7 @@ export interface OutcomeView {
 export function StreamTimeline({
   run,
   kind = "deploy",
+  name,
   onCancel,
   cancelLabel,
   cancelAction,
@@ -58,6 +60,8 @@ export function StreamTimeline({
 }: {
   run: StreamRun;
   kind?: StreamKind;
+  /** The app name, for the outcome text. */
+  name?: string;
   onCancel?: () => void;
   cancelLabel?: string;
   /** Replaces the Cancel button (for example a ConfirmAction). */
@@ -158,13 +162,12 @@ export function StreamTimeline({
                 )}
                 {proxySync && <StatusIndicator domain="proxy-sync" value={proxySync} data-testid="outcome-proxy" />}
               </div>
-              {outcome.event.readiness === "not_ready" && (
-                <p className="text-muted-foreground">The app is running but not ready{outcome.event.readiness_reason ? `: ${outcome.event.readiness_reason}` : ""}. Check the logs.</p>
-              )}
-              {outcome.event.readiness === "unknown" && <p className="text-muted-foreground">Readiness could not be checked. Check the logs.</p>}
-              {(proxySync === "failed" || proxySync === "deferred" || proxySync === "unavailable") && (
-                <p className="text-muted-foreground">Routing may not be updated yet; Atlas retries the proxy sync automatically. See Proxy routing on the overview.</p>
-              )}
+              <OperationAdvice
+                readiness={outcome.event.readiness}
+                reason={outcome.event.readiness_reason}
+                proxySync={proxySync}
+                deployed={name ? `${name} is deployed` : "The app is deployed"}
+              />
               {successActions}
             </>
           )}
@@ -194,35 +197,7 @@ export function StreamTimeline({
         </div>
       )}
 
-      {!rejected && (run.events.length > 0 || outcome.state === "running") && (
-        <ol className="divide-y rounded-md border" aria-label="Stages" data-testid="stream-events">
-          {rows.map((r) => {
-            const Icon = STATE_ICON[r.state];
-            const latest = r.messages[r.messages.length - 1];
-            return (
-              <li key={r.stage} className="flex min-w-0 gap-3 px-3 py-2 text-sm" data-stage={r.stage} data-state={r.state}>
-                <Icon className={cn("mt-0.5 size-4 shrink-0", STATE_TEXT[r.state], r.state === "active" && "motion-safe:animate-spin")} aria-hidden />
-                <div className="min-w-0 flex-1">
-                  <p>
-                    <span className="font-medium">{r.label}</span> <span className={cn("text-xs", STATE_TEXT[r.state])}>{STATE_LABELS[r.state]}</span>
-                  </p>
-                  {latest && r.messages.length === 1 && <p className="font-mono text-xs break-words text-muted-foreground">{latest}</p>}
-                  {latest && r.messages.length > 1 && (
-                    <details>
-                      <summary className="cursor-pointer font-mono text-xs break-words text-muted-foreground">{latest}</summary>
-                      <ol className="mt-1 space-y-0.5 font-mono text-xs break-words text-muted-foreground">
-                        {r.messages.map((m, i) => (
-                          <li key={i}>{m}</li>
-                        ))}
-                      </ol>
-                    </details>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-      )}
+      {!rejected && (run.events.length > 0 || outcome.state === "running") && <StageList rows={rows} />}
 
       {run.events.length > 0 && (
         <details className="text-xs">
@@ -243,4 +218,60 @@ export function StreamTimeline({
       {run.invalidLines > 0 && <p className="text-xs text-muted-foreground">{run.invalidLines} unreadable stream line(s) skipped.</p>}
     </div>
   );
+}
+
+/** One row per stage: icon, label, state and the latest message (expandable). */
+export function StageList({ rows, "aria-labelledby": labelledBy }: { rows: StageRow[]; "aria-labelledby"?: string }) {
+  return (
+    <ol className="divide-y rounded-md border bg-card" aria-label={labelledBy ? undefined : "Stages"} aria-labelledby={labelledBy} data-testid="stream-events">
+      {rows.map((r) => {
+        const Icon = STATE_ICON[r.state];
+        const latest = r.messages[r.messages.length - 1];
+        return (
+          <li key={r.stage} className="flex min-w-0 gap-3 px-3 py-2 text-sm" data-stage={r.stage} data-state={r.state}>
+            <Icon className={cn("mt-0.5 size-4 shrink-0", STATE_TEXT[r.state], r.state === "active" && "motion-safe:animate-spin")} aria-hidden />
+            <div className="min-w-0 flex-1">
+              <p>
+                <span className="font-medium">{r.label}</span> <span className={cn("text-xs", STATE_TEXT[r.state])}>{STATE_LABELS[r.state]}</span>
+              </p>
+              {latest && r.messages.length === 1 && <p className="font-mono text-xs break-words text-muted-foreground">{latest}</p>}
+              {latest && r.messages.length > 1 && (
+                <details>
+                  <summary className="cursor-pointer font-mono text-xs break-words text-muted-foreground">{latest}</summary>
+                  <ol className="mt-1 space-y-0.5 font-mono text-xs break-words text-muted-foreground">
+                    {r.messages.map((m, i) => (
+                      <li key={i}>{m}</li>
+                    ))}
+                  </ol>
+                </details>
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** Before submit: the stages a deploy or redeploy goes through, all pending. */
+export function StagePreview({ kind }: { kind: StreamKind }) {
+  const id = `stage-preview-${kind}`;
+  return (
+    <div className="space-y-2" data-testid="stage-preview">
+      <p id={id} className="text-sm text-muted-foreground">
+        What happens when you {kind}
+      </p>
+      <StageList rows={previewRows(kind)} aria-labelledby={id} />
+    </div>
+  );
+}
+
+/**
+ * Below lg the progress column sits under the form: on submit, move focus
+ * to its heading (tabindex=-1) so it scrolls into view and is announced.
+ */
+export function focusProgressOnSmallScreens(heading: HTMLElement | null) {
+  if (!heading || window.matchMedia("(min-width: 1024px)").matches) return;
+  heading.focus();
+  heading.scrollIntoView({ block: "start" });
 }

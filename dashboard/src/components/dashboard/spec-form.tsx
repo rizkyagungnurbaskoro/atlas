@@ -145,7 +145,7 @@ export function SpecForm({ initial, fixedName = false, verb, ariaLabel, submitLa
               value={form.name}
               onChange={set("name")}
               error={errors.name}
-              hint={fixedName ? "A redeploy keeps the name" : "Routed at <name>.localhost:8080"}
+              hint={fixedName ? "A redeploy keeps the name" : "Routed at <name>.<base domain> on the proxy port"}
               autoComplete="off"
               readOnly={fixedName}
             />
@@ -274,9 +274,31 @@ export function SpecForm({ initial, fixedName = false, verb, ariaLabel, submitLa
           </CardContent>
         </Card>
 
-        <Button type="submit" disabled={running}>
-          {running ? pendingLabel : submitLabel}
-        </Button>
+        <div className="space-y-3">
+          <SubmitSummary form={form} verb={verb} />
+          <Button type="submit" disabled={running}>
+            {running ? pendingLabel : submitLabel}
+          </Button>
+        </div>
       </form>
+  );
+}
+
+/**
+ * Repeats the input above the submit button: "Deploys hello from
+ * nginx:1.30-alpine, host port 8081." Text only, built from the form
+ * state (rendered as text, never as HTML).
+ */
+function SubmitSummary({ form, verb }: { form: DeployForm; verb: "deploy" | "redeploy" }) {
+  const name = form.name.trim();
+  const image = form.image.trim();
+  if (!name || !image) return null;
+  const port = form.host_port.trim();
+  return (
+    <p className="text-sm text-muted-foreground" data-testid="submit-summary">
+      {verb === "deploy" ? "Deploys" : "Redeploys"} <strong className="font-mono font-semibold text-foreground">{name}</strong> from{" "}
+      <code className="font-mono text-xs text-foreground">{image}</code>
+      {port ? `, host port ${port}` : ""}.
+    </p>
   );
 }

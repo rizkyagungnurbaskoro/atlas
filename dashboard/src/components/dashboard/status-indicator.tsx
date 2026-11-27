@@ -14,7 +14,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { statusFor, type StatusIcon, type StatusInput, type StatusRole } from "@/lib/status";
+import { statusFor, type Status, type StatusIcon, type StatusInput, type StatusRole } from "@/lib/status";
 
 const ICONS: Record<StatusIcon, LucideIcon> = {
   check: Check,
@@ -47,7 +47,7 @@ const LINE: Record<StatusRole, string> = {
   neutral: "text-muted-foreground",
 };
 
-export interface StatusIndicatorProps extends StatusInput {
+interface CommonProps {
   /** sm: a badge; md: an icon and label on a line. */
   size?: "sm" | "md";
   /** Overrides the mapped label (the role and icon stay). */
@@ -56,9 +56,13 @@ export interface StatusIndicatorProps extends StatusInput {
   "data-testid"?: string;
 }
 
+/** Either a domain value from the mapping table, or a status computed elsewhere (lib/proxy-copy, lib/attention). */
+export type StatusIndicatorProps = CommonProps & (StatusInput | { status: Status });
+
 /** Icon + text label for a status; never color alone. Exposes data-status=<role>. */
-export function StatusIndicator({ size = "sm", label, className, "data-testid": testId, ...input }: StatusIndicatorProps) {
-  const s = statusFor(input);
+export function StatusIndicator(props: StatusIndicatorProps) {
+  const { size = "sm", label, className, "data-testid": testId } = props;
+  const s = "status" in props ? props.status : statusFor(props);
   const Icon = ICONS[s.icon];
   return (
     <span

@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SpecForm } from "@/components/dashboard/spec-form";
-import { StreamTimeline } from "@/components/dashboard/stream-timeline";
+import { focusProgressOnSmallScreens, StagePreview, StreamTimeline } from "@/components/dashboard/stream-timeline";
 import { useStream } from "@/components/dashboard/use-stream";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { emptyForm } from "@/lib/deploy-form";
@@ -14,6 +14,7 @@ export function DeployFormView() {
   const [formKey, setFormKey] = useState(0);
   const { run, running, start, cancel, reset } = useStream();
   const succeeded = run?.outcome.state === "success";
+  const progressHeading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     if (formKey > 0) document.getElementById("name")?.focus();
@@ -32,15 +33,19 @@ export function DeployFormView() {
         running={running}
         onSubmit={(spec) => {
           setSubmittedName(spec.name);
+          focusProgressOnSmallScreens(progressHeading.current);
           return start("/api/deploy/stream", spec);
         }}
       />
 
-      <div className="min-w-0 space-y-3">
-        <h2 className="text-base font-medium">Progress</h2>
+      <div className="min-w-0 space-y-3 lg:sticky lg:top-4 lg:self-start">
+        <h2 ref={progressHeading} tabIndex={-1} className="text-sm font-semibold" data-testid="progress-heading">
+          Progress
+        </h2>
         {run ? (
           <StreamTimeline
             run={run}
+            name={submittedName}
             onCancel={cancel}
             cancelLabel="Cancel deploy"
             successActions={
@@ -64,7 +69,7 @@ export function DeployFormView() {
             }
           />
         ) : (
-          <p className="text-sm text-muted-foreground">Submit the form to start.</p>
+          <StagePreview kind="deploy" />
         )}
       </div>
     </div>

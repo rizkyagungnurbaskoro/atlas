@@ -13,7 +13,7 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
     return () => window.clearTimeout(t);
   }, [state]);
   return (
-    <span className="inline-flex items-center gap-1">
+    <span className="inline-flex shrink-0 items-center gap-1">
       <Button
         variant="ghost"
         size="icon"

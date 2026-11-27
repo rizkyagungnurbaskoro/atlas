@@ -21,6 +21,37 @@ export function formatTime(value: string | null | undefined): string {
 }
 
 /**
+ * "10:00:05 UTC" on the same UTC day as `now`, else "2026-11-26 10:00:05 UTC".
+ * "never" for null, "unknown" for an unparsable value.
+ */
+export function utcClock(value: string | null | undefined, now: number): string {
+  if (!value) return "never";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "unknown";
+  const iso = d.toISOString();
+  const sameDay = iso.slice(0, 10) === new Date(now).toISOString().slice(0, 10);
+  return `${sameDay ? iso.slice(11, 19) : `${iso.slice(0, 10)} ${iso.slice(11, 19)}`} UTC`;
+}
+
+/** "just now", "40s ago", "12 min ago", "3 h ago", "2 days ago". */
+export function relativeAge(ms: number, now: number): string {
+  const s = Math.max(0, Math.round((now - ms) / 1000));
+  if (s < 5) return "just now";
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.floor(h / 24);
+  return `${d} day${d === 1 ? "" : "s"} ago`;
+}
+
+/** "1 application", "3 applications". */
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/**
  * When a server component rendered its data, for "Updated Xs ago". Every
  * dashboard page is rendered per request (force-dynamic).
  */

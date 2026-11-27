@@ -34,14 +34,14 @@ Icons are lucide names; all decorative (`aria-hidden`), the label carries meanin
 | | anything else | the raw value | neutral | `CircleHelp` |
 | Health (inspect, optional) | `healthy` / `starting` / `unhealthy` / absent | same / — | success / info / destructive / none | `HeartPulse` / `LoaderCircle` / `HeartCrack` |
 | Readiness | `ready` | ready | success | `CircleCheck` |
-| | `not_ready` | not ready: `<readiness_reason>` | warning | `TriangleAlert` |
-| | `unknown` | readiness unknown | neutral | `CircleHelp` |
+| | `not_ready` | not ready · `<short reason>` (polish-v0.2.1.md P2-2; unknown reasons verbatim) | warning | `TriangleAlert` |
+| | `unknown` | readiness unknown (· `<short reason>`) | neutral | `CircleHelp` |
 | Proxy sync (per operation) | `synced` | routes synced | success | `CircleCheck` |
 | | `unchanged` | routes unchanged | neutral | `Check` |
 | | `deferred` | sync deferred, retrying | warning | `Clock` |
 | | `failed` | sync failed, retrying | destructive | `CircleX` |
 | | `unavailable` | sync unavailable | warning | `Unplug` |
-| Proxy status (global) | `last_attempt = null` / `consecutive_failures > 0` / else | pending first sync / degraded / in sync | neutral / destructive / success | `Clock` / `CircleX` / `CircleCheck` |
+| Proxy status (global) | `last_attempt = null` / `consecutive_failures > 0` / else | pending first sync / per error class (polish-v0.2.1.md P1-2) / in sync | neutral / destructive, or warning for `timeout` and `sync_failed` below 3 failures / success | `Clock` / `CircleX` or `TriangleAlert` / `CircleCheck` |
 | Previous version | name ends `_previous` | previous version | warning | `History` |
 | Controller | `/health` ok / not | online / unreachable | success / destructive | `CircleCheck` / `CircleX` |
 | Outcome | unknown (no final event, network error, 504) | outcome unknown | warning | `CircleHelp` |
@@ -165,3 +165,51 @@ No new components; D3 composes the ones above.
 - **Proxy**: StatusIndicator `proxy sync` in every operation result; global ProxyCard uses the proxy status mapping and links "degraded" to its error text.
 
 D3 acceptance: rollback dialog keyboard flow identical to Stop; mocked `rollback: restored` stream shows the warning outcome and the `rollback` stage done; mocked `rollback: failed` focuses the outcome and exposes a "Roll back hello" button; axe clean on the redeploy page in both schemes.
+
+## v0.2.1 identity
+
+The changes this motivates are in [polish-v0.2.1.md](polish-v0.2.1.md). The identity should feel calm and exact, and should look like Atlas's own product, not a template or another company's brand. Status tokens above are unchanged; re-verify them on the new surfaces.
+
+**Mark and wordmark.** The "horizon" mark is inline SVG: no files, no fonts, and it uses `currentColor` so it works in forced colors. It is an apex standing on a line, for something carried on a base.
+
+```html
+<svg data-atlas-mark viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
+  <path d="M3.5 15 10 4.5 16.5 15" stroke-linejoin="miter" stroke-linecap="square"/><path d="M2 17.5h16"/>
+</svg>
+```
+
+- **Header:** the mark in `text-accent`, then the text `atlas` (lowercase, as the CLI is typed) at 15px, weight 600, tracking -0.02em, in `text-foreground`, with an 8px gap. The link's accessible name is the visible text.
+- **Login:** the mark at 32px.
+- **Never:** do not stretch it, outline it, use a gradient, or put the wordmark in another typeface.
+
+**Accent and surfaces** (`app/globals.css`). The accent is a role like the status colors: a **fill**, a text-safe **foreground**, and a **contrast** color for text on the fill.
+
+| Token | Light | Dark | Notes |
+|---|---|---|---|
+| `--accent` | `oklch(0.50 0.095 200)` | `oklch(0.72 0.105 200)` | Mark, primary button fill, active nav underline, toggle-on border. White on it ≈6:1; dark text on dark-mode fill ≈7.7:1 |
+| `--accent-foreground` | `oklch(0.46 0.09 205)` | `oklch(0.78 0.10 200)` | Accent text and links. ≈6.8:1 on card, ≥6:1 on `accent/12` |
+| `--accent-contrast` | `oklch(0.99 0 0)` | `oklch(0.17 0.02 220)` | Text on `--accent` |
+| `--primary` / `--primary-foreground` | `var(--accent)` / `var(--accent-contrast)` | same | Only one primary button per view |
+| `--ring` | `var(--accent)` | `var(--accent)` | ≥3:1 on background and card in both schemes |
+| `--background` | `oklch(0.985 0.003 240)` | `oklch(0.165 0.008 245)` | Page |
+| `--card` | `oklch(1 0 0)` | `oklch(0.20 0.01 245)` | Surfaces sit above the page; header uses `card` |
+| `--muted` / `--secondary` | `oklch(0.96 0.005 240)` / `oklch(0.955 0.006 240)` | `oklch(0.255 0.012 245)` / `oklch(0.27 0.012 245)` | |
+| `--border` | `oklch(0.91 0.007 240)` | `oklch(0.30 0.012 245)` | Opaque in dark (replaces 12% white) |
+| `--input` | `oklch(0.64 0.012 245)` | `oklch(0.52 0.015 245)` | ≥3:1 against card |
+| `--foreground` | `oklch(0.21 0.015 250)` | `oklch(0.965 0.004 245)` | |
+| `--muted-foreground` | `oklch(0.47 0.015 250)` | `oklch(0.72 0.014 245)` | ≥6:1 on card, page and muted |
+
+Accent is not a status. Never use it for success or info. Links are `text-accent-foreground` with an underline.
+
+**Type.** Use system stacks only (no `@font-face`; CSP is unchanged).
+- Sans: `ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`.
+- Mono: `ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", monospace`.
+
+Identifiers are always mono: app names in lists and the detail `h1`, images, container IDs, hostnames, ports and commands. Card titles are `text-sm font-semibold`; `h1` is `text-xl font-semibold tracking-tight`; `text-3xl` is retired.
+
+**Density and surface.**
+- `--radius: 0.375rem`, so sm 4, md 6, lg 8.
+- The header is `h-12` with a 2px `border-t-accent` ("horizon line") and a bottom border.
+- Card padding is `p-4`. Table rows are 40px. Section gap stays 24px.
+- No shadows and no gradients. Motion is unchanged.
+- Toggles: on shows the `Check` icon, `bg-accent/12` and `border-accent`; off has no icon and muted text.

@@ -657,6 +657,36 @@ If step 4 fails, read its error (for example an image pull failure)
 and run `atlas init` again; there is nothing to restore, because the old
 proxy held no state besides the generated routes.
 
+### Replacing an unlabeled proxy
+
+A container named `atlas-proxy` without the `atlas.proxy=true` label was
+not created by this Atlas version, for example a hand-made proxy from
+an early development setup. The controller reports `proxy_unmanaged`
+and refuses to touch it, and `atlas init` refuses to replace it. Keep
+it, rename it aside, and let `atlas init` create the managed proxy.
+Every step can be undone.
+
+1. Check that it is the unlabeled proxy and that it is stopped. If it is
+   running, stop it first with `docker stop atlas-proxy`; routing is
+   already down.
+
+   ```bash
+   docker inspect atlas-proxy --format '{{.Id}} label={{index .Config.Labels "atlas.proxy"}} {{.State.Status}}'
+   ```
+
+2. Rename it by ID, keeping it: `docker rename <id> atlas-proxy-legacy-<date>`.
+3. Make sure the configuration is world-readable:
+   `chmod 0644 "$ATLAS_HOME/.atlas-local/nginx/default.conf"`.
+4. Run `atlas init`. It creates the hardened proxy from the pinned image
+   and must print no `Warning:` line. Routes return at the controller's
+   next reconcile, within about 30 seconds.
+5. To undo, remove only the new labeled proxy (check its label as in
+   [Recreating the proxy](#recreating-the-proxy)), then
+   `docker rename atlas-proxy-legacy-<date> atlas-proxy`.
+
+Do not start the renamed container while the managed proxy runs: both
+publish the same port.
+
 ### Residual risks
 
 - **No isolation between apps.** All apps share the `atlas-network`

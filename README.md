@@ -226,6 +226,23 @@ reach it from another computer, use an SSH tunnel. Configuration,
 packaging and running it as a service are in the
 [dashboard guide](docs/dashboard.md).
 
+## Configuration
+
+Both the Controller and the CLI read their configuration from environment variables. Leaving them unset keeps the defaults below. A set but invalid value is an error, never a silent fallback ([ADR-0006](docs/adr/0006-configuration.md)).
+
+| Variable | Used by | Default | Notes |
+|---|---|---|---|
+| `ATLAS_API_TOKEN` | Controller, CLI | required by the Controller (the CLI sends no header when unset) | 32-512 characters; same value on both sides. Load it from a `0600` file, never commit it |
+| `ATLAS_API_AUTH` | Controller | unset | Only `disabled`: run the Controller without authentication (not recommended); refused together with a token |
+| `ATLAS_CONTROLLER_ADDR` | Controller | `127.0.0.1:9000` | Listen address; host must be `127.0.0.1`, `[::1]` or `localhost` |
+| `ATLAS_CONTROLLER_URL` | CLI | `http://127.0.0.1:9000` | `http://host:port` on `127.0.0.1`, `[::1]` or `localhost`; no path, query or credentials |
+| `ATLAS_BASE_DOMAIN` | Controller, CLI (deploy and redeploy URL) | `localhost` | Apps are routed at `<name>.<base>`; lowercase DNS name, not an IP, not `.invalid`. Same value on both sides; changing it needs a redeploy ([runtime.md](docs/runtime.md#application-reachability)) |
+| `ATLAS_PROXY_ADDR` | CLI (`atlas init`, deploy and redeploy URL) | `127.0.0.1:8080` | Proxy host address; host must be `127.0.0.1`, `[::1]` or `localhost`. Init never moves an existing proxy ([Changing the proxy address](docs/runtime.md#changing-the-proxy-address)) |
+| `ATLAS_HOME` | CLI (`atlas init`) | current directory | Holds `.atlas-local/nginx/default.conf`, which `atlas-proxy` bind-mounts; set it to a fixed directory |
+| `DOCKER_HOST`, `DOCKER_CONTEXT` | Controller, CLI (`atlas init`) | the active Docker CLI context | Standard Docker client settings; a non-empty `DOCKER_CONTEXT` takes precedence over `DOCKER_HOST` |
+
+Remote management is not supported over the network; use an SSH tunnel to the loopback-bound Controller (see [Remote management via SSH tunnel](docs/security.md#remote-management-via-ssh-tunnel)). For running the Controller under systemd, see [docs/runtime.md](docs/runtime.md#running-under-systemd).
+
 ## Security model
 
 - **Loopback only.** The Controller, the dashboard and the app proxy

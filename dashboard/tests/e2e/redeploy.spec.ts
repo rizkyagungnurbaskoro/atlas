@@ -46,7 +46,7 @@ test("app detail offers Redeploy (not for a previous version); the form fixes th
   await expect(name).toHaveValue("worker");
   await expect(name).toHaveAttribute("readonly", "");
   await expect(page.getByLabel("Image")).toHaveValue("busybox:1.37");
-  await expect(page.getByTestId("redeploy-note")).toContainText("Environment values, ports, limits and the readiness check are not stored");
+  await expect(page.getByTestId("redeploy-note")).toContainText("Atlas does not store ports, limits, volumes, environment values or the readiness check. Enter them again; the image is prefilled.");
 
   // Ports and limits are not prefilled: an empty submit lists them.
   await page.getByRole("button", { name: "Redeploy worker", exact: true }).click();
@@ -178,7 +178,7 @@ test("rollback failed: the outcome takes focus and offers Roll back in place", a
   const result = page.getByTestId("rollback-result");
   await expect(result).toHaveAttribute("data-outcome", "rolled_back");
   await expect(result.getByRole("status")).toContainText("Rolled back worker");
-  await expect(result.getByTestId("rollback-readiness")).toHaveText("not ready: timeout");
+  await expect(result.getByTestId("rollback-readiness")).toHaveText("not ready · no response");
   await expect(result.getByTestId("rollback-proxy")).toHaveText("routes synced");
   await expect(outcome.getByRole("button", { name: "Roll back worker" })).toHaveCount(0);
 });
@@ -324,7 +324,7 @@ test.describe("lifecycle results", () => {
     await page.getByTestId("app-actions").getByRole("button", { name: "Start", exact: true }).click();
     const result = page.getByTestId("action-result");
     await expect(result).toContainText("Started worker");
-    await expect(result.getByTestId("result-readiness")).toHaveText("not ready: http_status");
+    await expect(result.getByTestId("result-readiness")).toHaveText("not ready · HTTP error");
     await expect(result.getByTestId("result-proxy")).toHaveText("routes synced");
 
     await page.getByTestId("app-actions").getByRole("button", { name: "Stop", exact: true }).click();

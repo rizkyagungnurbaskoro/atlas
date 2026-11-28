@@ -68,8 +68,8 @@ export function statusFor({ domain, value, exitCode, reason }: StatusInput): Sta
       return { label: value, role: "neutral", icon: "circle-help" };
     case "readiness":
       if (value === "ready") return { label: "ready", role: "success", icon: "circle-check" };
-      if (value === "not_ready") return { label: reason ? `not ready: ${reason}` : "not ready", role: "warning", icon: "triangle-alert" };
-      return { label: "readiness unknown", role: "neutral", icon: "circle-help" };
+      if (value === "not_ready") return { label: reason ? `not ready · ${readinessShort(reason)}` : "not ready", role: "warning", icon: "triangle-alert" };
+      return { label: reason ? `readiness unknown · ${readinessShort(reason)}` : "readiness unknown", role: "neutral", icon: "circle-help" };
     case "proxy-sync":
       switch (value) {
         case "synced":
@@ -114,5 +114,53 @@ export function proxySyncFromMessage(message: string): string | null {
   if (message.startsWith("Proxy sync deferred")) return "deferred";
   if (message.startsWith("Proxy sync failed")) return "failed";
   if (message.startsWith("Proxy sync unavailable")) return "unavailable";
+  return null;
+}
+
+// Readiness reasons (polish-v0.2.1.md, P2-2): a short badge text, what it
+// means and the next step. Unknown reasons fall back to the raw value.
+interface ReadinessCopy {
+  short: string;
+  meaning: string;
+  next: string;
+}
+
+const READINESS: Record<string, ReadinessCopy> = {
+  exited: { short: "exited", meaning: "The container exited during the check.", next: "Open the logs to see why." },
+  oom_killed: { short: "out of memory", meaning: "It was killed for exceeding its memory limit.", next: "Redeploy with more Memory (MiB)." },
+  restarting: { short: "crash loop", meaning: "Docker restarted it during the check.", next: "Open the logs." },
+  unhealthy: { short: "unhealthy", meaning: "The image's health check reports unhealthy.", next: "Open the logs." },
+  timeout: { short: "no response", meaning: "The app did not answer HTTP before the timeout.", next: "Check that it listens on its container port on 0.0.0.0, not 127.0.0.1." },
+  http_status: { short: "HTTP error", meaning: "The readiness path kept answering 4xx or 5xx.", next: "Check the readiness path; it must return 2xx or 3xx." },
+  proxy_unavailable: { short: "proxy unavailable", meaning: "The proxy could not run the check.", next: "See Proxy routing on the Overview." },
+  probe_unavailable: { short: "no probe", meaning: "The proxy image lacks the probe tool.", next: 'Recreate the proxy (docs/runtime.md, "Recreating the proxy").' },
+  invalid_route_metadata: { short: "no route", meaning: "Its route labels are invalid or its port is not exposed.", next: "Redeploy it with Atlas." },
+  not_on_network: { short: "not on network", meaning: "It has no usable atlas-network address.", next: "Read the controller log." },
+  docker_unavailable: { short: "Docker unavailable", meaning: "Docker did not answer.", next: "Run docker info on the host." },
+  canceled: { short: "canceled", meaning: "The check was canceled or the container was removed.", next: "Refresh to see the current state." },
+  checker_unavailable: { short: "not checked", meaning: "This controller cannot check readiness.", next: "Read the controller log." },
+};
+
+/** Short badge text for a readiness_reason; unknown reasons verbatim. */
+export function readinessShort(reason: string): string {
+  return READINESS[reason]?.short ?? reason;
+}
+
+/**
+ * One sentence of meaning and the next step for a readiness result, or
+ * null when it is ready (nothing to do).
+ */
+export function readinessAdvice(readiness: string | undefined, reason: string | undefined): { meaning: string; next: string } | null {
+  if (!readiness || readiness === "ready") return null;
+  const known = reason ? READINESS[reason] : undefined;
+  if (known) return { meaning: known.meaning, next: known.next };
+  if (readiness === "not_ready") return { meaning: "The app did not pass the readiness check.", next: "Open the logs." };
+  return { meaning: "Readiness could not be checked.", next: "Read the controller log." };
+}
+
+/** The next step for a per-operation proxy_sync value, or null when routing is fine. */
+export function proxySyncNext(value: string | null | undefined): string | null {
+  if (value === "failed" || value === "deferred") return "Routes update at the next sync, within 30 seconds.";
+  if (value === "unavailable") return "Routing was not updated; see Proxy routing on the Overview.";
   return null;
 }

@@ -567,7 +567,7 @@
       },
       "ReadinessReason": {
         "type": "string",
-        "description": "Empty when ready. not_ready reasons: exited, oom_killed, restarting, unhealthy, timeout, http_status. unknown reasons: proxy_unavailable, probe_unavailable, invalid_route_metadata, not_on_network, docker_unavailable, canceled.",
+        "description": "Empty when ready. not_ready reasons: exited, oom_killed, restarting, unhealthy, timeout, http_status. unknown reasons: proxy_unavailable, probe_unavailable, invalid_route_metadata, not_on_network, docker_unavailable, canceled, checker_unavailable (the controller has no readiness checker).",
         "enum": [
           "",
           "exited",
@@ -581,7 +581,8 @@
           "invalid_route_metadata",
           "not_on_network",
           "docker_unavailable",
-          "canceled"
+          "canceled",
+          "checker_unavailable"
         ]
       },
       "SkippedRoute": {

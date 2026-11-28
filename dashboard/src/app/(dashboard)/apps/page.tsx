@@ -24,7 +24,7 @@ function PreviousNote({ base }: { base: string }) {
   return (
     <span className="text-xs text-muted-foreground">
       Incomplete redeploy.{" "}
-      <Link href={appHref(base)} className="text-foreground underline underline-offset-4">
+      <Link href={appHref(base)} className="text-accent-foreground underline underline-offset-4">
         Open {base}
       </Link>
     </span>
@@ -67,7 +67,7 @@ export default async function AppsPage({ searchParams }: { searchParams: Promise
           title="No applications yet"
           body={
             <>
-              Deploy your first app; it will be routed at <span className="font-mono">&lt;name&gt;.localhost:8080</span>.
+              Deploy your first app. It is routed at <span className="font-mono">&lt;name&gt;.&lt;base domain&gt;</span> on the proxy port.
             </>
           }
           action={
@@ -78,19 +78,20 @@ export default async function AppsPage({ searchParams }: { searchParams: Promise
         />
       ) : (
         <>
-          {/* Below md: one list item per app. */}
-          <ul className="divide-y rounded-lg border md:hidden" data-testid="apps-list" aria-label="Applications">
+          {/* Below md: one list item per app (name and state, image, Docker status). */}
+          <ul className="divide-y rounded-lg border bg-card md:hidden" data-testid="apps-list" aria-label="Applications">
             {rows.map(({ app, previousOf }) => {
               const name = appName(app.name);
               return (
-                <li key={app.id} className={previousOf ? "space-y-1 bg-muted/40 py-3 pr-4 pl-8" : "space-y-1 px-4 py-3"}>
+                <li key={app.id} className={previousOf ? "space-y-1 bg-muted/40 py-2 pr-4 pl-8" : "space-y-1 px-4 py-2"}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Link href={appHref(name)} className="inline-flex min-h-11 min-w-0 items-center font-medium break-words underline-offset-4 hover:underline">
+                    <Link href={appHref(name)} className="inline-flex min-h-11 min-w-0 items-center font-mono font-medium break-all underline-offset-4 hover:underline">
                       {name}
                     </Link>
                     <StatusIndicator domain="state" value={app.state} />
                   </div>
                   <p className="font-mono text-xs break-words text-muted-foreground">{app.image}</p>
+                  <p className="text-xs text-muted-foreground">{app.status}</p>
                   {previousOf && (
                     <div className="flex flex-wrap items-center gap-2">
                       <StatusIndicator domain="previous" value="previous version" />
@@ -102,17 +103,16 @@ export default async function AppsPage({ searchParams }: { searchParams: Promise
             })}
           </ul>
 
-          {/* From md: the table, State second. */}
-          <div className="hidden md:block">
+          {/* From md: the table. Only the name is a link (no nested interactive rows). */}
+          <div className="hidden rounded-lg border bg-card md:block">
             <Table data-testid="apps-table">
               <TableCaption className="sr-only">Applications managed by Atlas; a previous version is listed under its application.</TableCaption>
               <TableHeader>
-                <TableRow>
+                <TableRow className="hover:bg-transparent">
                   <TableHead>Name</TableHead>
                   <TableHead>State</TableHead>
                   <TableHead>Image</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Container</TableHead>
+                  <TableHead className="text-right">Container</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -120,13 +120,13 @@ export default async function AppsPage({ searchParams }: { searchParams: Promise
                   const name = appName(app.name);
                   return (
                     <TableRow key={app.id} className={previousOf ? "bg-muted/40" : undefined}>
-                      <TableCell className={previousOf ? "pl-8 font-medium" : "font-medium"}>
+                      <TableCell className={previousOf ? "pl-8" : undefined}>
                         <div className="flex flex-col gap-1">
-                          <Link href={appHref(name)} className="underline-offset-4 hover:underline">
+                          <Link href={appHref(name)} className="font-mono font-medium break-all underline-offset-4 hover:underline">
                             {name}
                           </Link>
                           {previousOf && (
-                            <div className="flex flex-wrap items-center gap-2 font-normal">
+                            <div className="flex flex-wrap items-center gap-2">
                               <StatusIndicator domain="previous" value="previous version" />
                               <PreviousNote base={previousOf} />
                             </div>
@@ -134,11 +134,13 @@ export default async function AppsPage({ searchParams }: { searchParams: Promise
                         </div>
                       </TableCell>
                       <TableCell>
-                        <StatusIndicator domain="state" value={app.state} />
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <StatusIndicator domain="state" value={app.state} />
+                          <span className="text-xs text-muted-foreground">{app.status}</span>
+                        </span>
                       </TableCell>
                       <TableCell className="font-mono text-xs break-words">{app.image}</TableCell>
-                      <TableCell className="text-muted-foreground">{app.status}</TableCell>
-                      <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">{app.id.slice(0, 12)}</TableCell>
+                      <TableCell className="text-right font-mono text-xs text-muted-foreground tabular-nums">{app.id.slice(0, 12)}</TableCell>
                     </TableRow>
                   );
                 })}

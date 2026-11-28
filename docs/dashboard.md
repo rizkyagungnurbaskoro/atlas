@@ -138,10 +138,24 @@ invalid value stops it with an error that does not echo the value.
 |---|---|---|
 | `ATLAS_DASHBOARD_ADDR` | `[::1]:3000` | Listen address. Loopback only: host `[::1]`, `127.0.0.1` or `localhost` (bound as `127.0.0.1`), with a port. Must be `[::1]` unless `ATLAS_DASHBOARD_HOST` is a fallback name. Any other host is refused; there is no opt-in for a network bind |
 | `ATLAS_DASHBOARD_HOST` | `[::1]` | The host the dashboard answers on (cookie isolation). Keep `[::1]`. Only on hosts without IPv6 loopback, set a name with one label containing `_` followed by `.localhost` (for example `atlas_dashboard.localhost`) and bind `127.0.0.1`; this isolates the cookie less well (see Security) |
+| `ATLAS_BASE_DOMAIN` | `localhost` | Used only to build app links (`http://<name>.<base>[:port]`). Set it to the same value as the controller's. Validated like the controller's; an invalid value stops the dashboard at startup |
+| `ATLAS_PROXY_ADDR` | `127.0.0.1:8080` | Only its port is used in app links (omitted when `80`). Set it to the same value as for `atlas init`. A loopback `host:port`, validated like the CLI's; an invalid value stops the dashboard at startup |
 | `ATLAS_CONTROLLER_URL` | `http://127.0.0.1:9000` | The Controller, same rules as for the CLI: `http://` with a loopback host and an explicit port, nothing else ([ADR-0006](adr/0006-configuration.md)) |
 | `ATLAS_API_TOKEN` | none | The Controller's API token, the same value as in the Controller's environment. Required unless `ATLAS_API_AUTH=disabled` |
 | `ATLAS_API_AUTH` | unset | Set to `disabled` only when the Controller itself runs with `ATLAS_API_AUTH=disabled`. Then `ATLAS_API_TOKEN` must not be set. Any other value is an error |
 | `ATLAS_DASHBOARD_PASSWORD_HASH` | none | Required. The output of `npm run hash-password` |
+
+**App links.** The dashboard builds each app's URL the same way as the CLI
+(ADR-0007), from `ATLAS_BASE_DOMAIN` and the port of `ATLAS_PROXY_ADDR`.
+
+- Routing does not depend on them: the controller's base domain decides
+  routing. If the dashboard's values differ from the controller's, the
+  links are wrong (the proxy answers `404`), but nothing else changes.
+- `<name>_previous` versions get no link, because they are not routed.
+- Both variables are validated at startup. A dashboard environment that
+  had an invalid value, which earlier versions ignored, now refuses to
+  start with a configuration error that names the variable but not its
+  value.
 
 The launcher sets `HOSTNAME`, `PORT`, `NODE_ENV=production` and
 `NEXT_TELEMETRY_DISABLED=1` itself; do not set them.

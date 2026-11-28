@@ -85,3 +85,20 @@ export function stageRows(events: StreamEvent[], kind: StreamKind, outcome: Stre
       return { stage, label: STAGE_LABELS[stage] ?? stage, state, messages: msgs };
     });
 }
+
+// Labels for the pre-submit preview (polish-v0.2.1.md, P2-5): what each
+// stage does, in the API order. Rollback only runs when needed.
+const PREVIEW_LABELS: Record<string, string> = {
+  redeploy: "Keep the current version",
+  image: "Pull image",
+  volume: "Volumes",
+  container: "Create container",
+  readiness: "Readiness check",
+  proxy: "Route",
+};
+
+export function previewRows(kind: StreamKind): StageRow[] {
+  return ORDER[kind]
+    .filter((stage) => !OPTIONAL.has(stage) && (kind === "redeploy" || stage !== "deployment"))
+    .map((stage) => ({ stage, label: PREVIEW_LABELS[stage] ?? STAGE_LABELS[stage] ?? stage, state: "pending" as const, messages: [] }));
+}

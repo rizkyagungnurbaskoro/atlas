@@ -46,7 +46,7 @@ test("login, overview, list, detail and logout", async ({ page, context }) => {
   await expect(page.getByTestId("controller-status")).toHaveText("Controller online");
   await expect(page.getByTestId("app-count")).toHaveText("2");
   await expect(page.getByTestId("running-count")).toHaveText("1");
-  await expect(page.getByTestId("previous-warning")).toContainText("1 incomplete redeploy");
+  await expect(page.getByTestId("attention-list").locator('[data-attention="previous"]')).toContainText("Incomplete redeploy of hello");
   await expect(page.getByTestId("proxy-card")).toContainText("in sync");
 
   await page.getByRole("link", { name: "Applications" }).first().click();

@@ -657,6 +657,40 @@ If step 4 fails, read its error (for example an image pull failure)
 and run `atlas init` again; there is nothing to restore, because the old
 proxy held no state besides the generated routes.
 
+### Replacing an unlabeled proxy
+
+A container named `atlas-proxy` without the `atlas.proxy=true` label was
+not created by this Atlas version, for example a hand-made proxy from
+an early development setup. The controller reports `proxy_unmanaged`
+and does not update its routes, and `atlas init` refuses to replace it.
+Keep it, rename it aside, and let `atlas init` create the managed proxy.
+Every step can be undone.
+
+1. Check what it is. Stop here if it is not a proxy you recognize:
+
+   ```bash
+   docker inspect atlas-proxy --format '{{.Id}} label={{index .Config.Labels "atlas.proxy"}} image={{.Config.Image}} state={{.State.Status}} restart={{.HostConfig.RestartPolicy.Name}} ports={{json .HostConfig.PortBindings}}'
+   ```
+
+   Note the restart policy for the undo step.
+2. If it is running, it may still serve the hostnames it had. Stopping
+   it interrupts that traffic, so get the owner's approval first, then
+   `docker stop atlas-proxy`.
+3. Rename it by ID, keeping it: `docker rename <id> atlas-proxy-legacy-<date>`.
+4. Stop Docker from starting it again after a daemon or host restart,
+   where it would compete for the same port:
+   `docker update --restart no atlas-proxy-legacy-<date>`.
+5. Make sure the configuration is world-readable:
+   `chmod 0644 "$ATLAS_HOME/.atlas-local/nginx/default.conf"`.
+6. Run `atlas init`. It creates the hardened proxy from the pinned image
+   and must print no `Warning:` line. Routes return at the controller's
+   next reconcile, within about 30 seconds.
+7. To undo: remove only the new labeled proxy (check its label as in
+   [Recreating the proxy](#recreating-the-proxy)), then
+   `docker rename atlas-proxy-legacy-<date> atlas-proxy`, restore its
+   restart policy with `docker update --restart <policy from step 1>`,
+   and `docker start atlas-proxy` if it was running before.
+
 ### Residual risks
 
 - **No isolation between apps.** All apps share the `atlas-network`

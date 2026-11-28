@@ -1,5 +1,7 @@
 "use client";
 
+import type { AppAddressing } from "@/lib/appurl";
+import { AppLink } from "@/components/dashboard/app-link";
 import { CircleCheck, CircleX, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -7,15 +9,16 @@ import { ConfirmAction } from "@/components/dashboard/confirm-action";
 import { ErrorState } from "@/components/dashboard/error-state";
 import { RollbackPanel } from "@/components/dashboard/rollback-panel";
 import { SpecForm } from "@/components/dashboard/spec-form";
+import { OperationAdvice } from "@/components/dashboard/operation-advice";
 import { StatusIndicator } from "@/components/dashboard/status-indicator";
-import { StreamTimeline, type OutcomeView } from "@/components/dashboard/stream-timeline";
+import { focusProgressOnSmallScreens, StagePreview, StreamTimeline, type OutcomeView } from "@/components/dashboard/stream-timeline";
 import { useStream } from "@/components/dashboard/use-stream";
 import { Alert } from "@/components/ui/alert";
 import type { StreamEvent } from "@/lib/api/types";
 import { emptyForm, type DeployForm } from "@/lib/deploy-form";
 import { classifyRedeploy, streamProxySync, type RedeployOutcome } from "@/lib/redeploy";
 
-const ENV_NOTE = "Environment values, ports, limits and the readiness check are not stored; enter all of them again.";
+const ENV_NOTE = "Atlas does not store ports, limits, volumes, environment values or the readiness check. Enter them again; the image is prefilled.";
 
 // Inspect returns only the image: ports, limits, volumes and env must be
 // entered again (design-system.md, D3 "Redeploy"). No deploy defaults,
@@ -31,10 +34,11 @@ function initialForm(name: string, image: string): DeployForm {
  * rollback), and 503 before the stream. Cancel needs the typed name:
  * a canceled redeploy rolls back.
  */
-export function RedeployView({ name, image }: { name: string; image: string }) {
+export function RedeployView({ name, image, addressing }: { name: string; image: string; addressing: AppAddressing }) {
   const { run, running, start, cancel } = useStream();
   const [canceled, setCanceled] = useState(false);
   const rejectedRef = useRef<HTMLDivElement>(null);
+  const progressHeading = useRef<HTMLHeadingElement>(null);
   const outcome: RedeployOutcome = run ? classifyRedeploy(run) : { kind: "running" };
   const rejected = run !== null && run.requestStatus !== null && run.outcome.state === "error";
   const validation = rejected && run.requestStatus === 400;
@@ -48,9 +52,12 @@ export function RedeployView({ name, image }: { name: string; image: string }) {
 
   const appHref = `/apps/${encodeURIComponent(name)}`;
   const openApp = (
-    <Link href={appHref} className="inline-block underline underline-offset-4">
-      Open {name}
-    </Link>
+    <div className="space-y-1">
+      <Link href={appHref} className="inline-block text-accent-foreground underline underline-offset-4">
+        Open {name}
+      </Link>
+      <AppLink name={name} addressing={addressing} />
+    </div>
   );
 
   return (
@@ -59,6 +66,7 @@ export function RedeployView({ name, image }: { name: string; image: string }) {
         initial={initialForm(name, image)}
         fixedName
         verb="redeploy"
+        addressing={addressing}
         ariaLabel={`Redeploy ${name}`}
         data-testid="redeploy-form"
         submitLabel={`Redeploy ${name}`}
@@ -66,24 +74,29 @@ export function RedeployView({ name, image }: { name: string; image: string }) {
         running={running}
         note={
           <Alert variant="warning" role="note" data-testid="redeploy-note">
-            <p className="flex items-start gap-2 font-medium">
+            <p className="flex items-start gap-2">
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning-foreground" aria-hidden />
               {ENV_NOTE}
-            </p>
-            <p className="mt-1 text-muted-foreground">
-              Atlas does not return the current ports, limits or volumes either; enter them as the new version needs them. The image is prefilled from the running version.
             </p>
           </Alert>
         }
         onSubmit={(spec) => {
           setCanceled(false);
+          focusProgressOnSmallScreens(progressHeading.current);
           return start("/api/redeploy/stream", spec);
         }}
       />
 
-      <div className="min-w-0 space-y-3">
-        <h2 className="text-base font-medium">Progress</h2>
-        {!run && <p className="text-sm text-muted-foreground">Submit the form to start. The current version keeps running until the new one is ready.</p>}
+      <div className="min-w-0 space-y-3 lg:sticky lg:top-4 lg:self-start">
+        <h2 ref={progressHeading} tabIndex={-1} className="text-sm font-semibold" data-testid="progress-heading">
+          Progress
+        </h2>
+        {!run && (
+          <>
+            <StagePreview kind="redeploy" />
+            <p className="text-sm text-muted-foreground">The current version keeps running until the new one is ready. If the new one fails, Atlas rolls back.</p>
+          </>
+        )}
         {validation && <p className="text-sm text-muted-foreground">The controller refused the redeploy; nothing changed. Fix the form and submit again.</p>}
         {run && rejected && !validation && (
           <div ref={rejectedRef} tabIndex={-1} data-testid="redeploy-outcome" data-outcome={outcome.kind}>
@@ -109,6 +122,7 @@ export function RedeployView({ name, image }: { name: string; image: string }) {
           <StreamTimeline
             run={run}
             kind="redeploy"
+            name={name}
             cancelAction={
               <ConfirmAction
                 level="typed"
@@ -131,13 +145,16 @@ export function RedeployView({ name, image }: { name: string; image: string }) {
   );
 }
 
-function Indicators({ event, events }: { event?: StreamEvent; events: StreamEvent[] }) {
+function Indicators({ event, events, deployed }: { event?: StreamEvent; events: StreamEvent[]; deployed?: string }) {
   const proxy = streamProxySync(events);
   return (
-    <div className="flex flex-wrap gap-2">
-      {event?.readiness && <StatusIndicator domain="readiness" value={event.readiness} reason={event.readiness_reason || undefined} data-testid="outcome-readiness" />}
-      {proxy && <StatusIndicator domain="proxy-sync" value={proxy} data-testid="outcome-proxy" />}
-    </div>
+    <>
+      <div className="flex flex-wrap gap-2">
+        {event?.readiness && <StatusIndicator domain="readiness" value={event.readiness} reason={event.readiness_reason || undefined} data-testid="outcome-readiness" />}
+        {proxy && <StatusIndicator domain="proxy-sync" value={proxy} data-testid="outcome-proxy" />}
+      </div>
+      <OperationAdvice readiness={event?.readiness} reason={event?.readiness_reason} proxySync={proxy} deployed={deployed} />
+    </>
   );
 }
 
@@ -159,7 +176,6 @@ function outcomeView(outcome: RedeployOutcome, events: StreamEvent[], name: stri
               Redeployed {name}
             </p>
             <Indicators event={outcome.event} events={events} />
-            {outcome.event.readiness === "not_ready" && <p className="text-muted-foreground">The new version is running but not ready. Check the logs.</p>}
             {outcome.previousKept && (
               <div className="space-y-1" data-testid="previous-kept">
                 <p className="flex flex-wrap items-center gap-2">
@@ -202,6 +218,7 @@ function outcomeView(outcome: RedeployOutcome, events: StreamEvent[], name: stri
               Redeploy failed; the previous version was restored
             </p>
             <p className="text-muted-foreground">{name} runs the previous version again, in the state it was in before. Volume data is not rolled back.</p>
+            <p className="text-muted-foreground">The new version was removed, with its logs; the progress above shows why it failed. The readiness below is the restored version&apos;s.</p>
             <Indicators event={outcome.event} events={events} />
             {openApp}
           </>

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDownToLine, Pause, Play } from "lucide-react";
+import { ArrowDownToLine, Check, Pause, Play } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { AppLogs } from "@/lib/api/types";
@@ -17,9 +17,21 @@ const TIMESTAMP = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}
 // Within this many pixels of the end counts as "at the bottom".
 const BOTTOM_SLACK = 24;
 
+// Pressed state must not rely on a background tint alone (WCAG 1.4.11):
+// on shows a check icon and an accent border; off has no icon and muted text.
 function ToggleButton({ pressed, onClick, children }: { pressed: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <Button variant={pressed ? "secondary" : "ghost"} size="sm" aria-pressed={pressed} onClick={onClick}>
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={cn(
+        "gap-1.5 border px-2.5 max-sm:h-11",
+        pressed ? "border-accent bg-accent/12 text-accent-foreground hover:bg-accent/20" : "border-transparent text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {pressed && <Check className="size-4" aria-hidden data-icon="check" />}
       {children}
     </Button>
   );
@@ -98,13 +110,9 @@ export function LogViewer({ name }: { name: string }) {
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground tabular-nums">
-          Last 100 lines, refreshed every 5 seconds while you are active
-          {paused ? " (paused)" : ""}
-          {updatedAt !== null && <> · Updated {ago(updatedAt, now ?? updatedAt)}</>}
-        </p>
-        <div className="flex flex-wrap gap-1" role="toolbar" aria-label="Log display">
+      {/* Row 1: the display toggles as one segmented control; row 2 (below sm): Pause, Copy and Updated. */}
+      <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Log display">
+        <div className="inline-flex flex-wrap gap-0.5 rounded-md border bg-muted/40 p-0.5" data-testid="log-toggles">
           <ToggleButton pressed={follow} onClick={() => (follow ? setFollow(false) : (setFollow(true), scrollToEnd()))}>
             Follow
           </ToggleButton>
@@ -114,13 +122,22 @@ export function LogViewer({ name }: { name: string }) {
           <ToggleButton pressed={timestamps} onClick={() => setTimestamps(!timestamps)}>
             Timestamps
           </ToggleButton>
-          <Button variant="ghost" size="sm" aria-pressed={paused} onClick={() => setPaused(!paused)}>
+        </div>
+        <div className="flex basis-full flex-wrap items-center gap-1 sm:basis-auto">
+          <Button variant="ghost" size="sm" className="max-sm:h-11" aria-pressed={paused} onClick={() => setPaused(!paused)}>
             {paused ? <Play className="size-4" aria-hidden /> : <Pause className="size-4" aria-hidden />}
             {paused ? "Resume" : "Pause"}
           </Button>
           {text ? <CopyButton value={text} label="Copy logs" /> : null}
+          {updatedAt !== null && (
+            <span className="text-xs text-muted-foreground tabular-nums sm:ml-2">
+              Updated {ago(updatedAt, now ?? updatedAt)}
+              {paused ? " (paused)" : ""}
+            </span>
+          )}
         </div>
       </div>
+      <p className="text-xs text-muted-foreground">Last 100 lines, refreshed every 5 seconds while you are active.</p>
       {error && (
         <p className="text-sm text-destructive-foreground" data-testid="logs-error">
           {updatedAt !== null ? `Showing logs from ${clockTime(updatedAt)}; refresh failed: ${error}` : error}
@@ -133,7 +150,7 @@ export function LogViewer({ name }: { name: string }) {
           aria-label={`Logs for ${name}`}
           onScroll={onScroll}
           className={cn(
-            "max-h-[28rem] min-h-24 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs leading-[18px]",
+            "max-h-[60vh] min-h-24 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs leading-[18px]",
             wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre",
           )}
           data-testid="logs"

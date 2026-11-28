@@ -1,5 +1,6 @@
 "use client";
 
+import type { AppAddressing } from "@/lib/appurl";
 import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { describedBy, ErrorSummary, errorId, Field, FieldError, type SummaryItem } from "@/components/dashboard/field";
@@ -60,6 +61,8 @@ export interface SpecFormProps {
   fixedName?: boolean;
   /** "deploy" or "redeploy": used in titles and messages. */
   verb: "deploy" | "redeploy";
+  /** Base domain and proxy port, for the routing hint. */
+  addressing: AppAddressing;
   ariaLabel: string;
   submitLabel: string;
   pendingLabel: string;
@@ -77,7 +80,7 @@ export interface SpecFormProps {
  * their field, and environment values cleared as soon as they are sent
  * (they live only in this component's state).
  */
-export function SpecForm({ initial, fixedName = false, verb, ariaLabel, submitLabel, pendingLabel, running, note, "data-testid": testId, onSubmit: submit }: SpecFormProps) {
+export function SpecForm({ initial, fixedName = false, verb, addressing, ariaLabel, submitLabel, pendingLabel, running, note, "data-testid": testId, onSubmit: submit }: SpecFormProps) {
   const [form, setForm] = useState<DeployForm>(initial);
   const [errors, setErrors] = useState<Errors>({});
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -145,7 +148,7 @@ export function SpecForm({ initial, fixedName = false, verb, ariaLabel, submitLa
               value={form.name}
               onChange={set("name")}
               error={errors.name}
-              hint={fixedName ? "A redeploy keeps the name" : "Routed at <name>.localhost:8080"}
+              hint={fixedName ? "A redeploy keeps the name" : `Routed at <name>.${addressing.baseDomain}${addressing.proxyPort === 80 ? "" : `:${addressing.proxyPort}`}`}
               autoComplete="off"
               readOnly={fixedName}
             />
@@ -274,9 +277,31 @@ export function SpecForm({ initial, fixedName = false, verb, ariaLabel, submitLa
           </CardContent>
         </Card>
 
-        <Button type="submit" disabled={running}>
-          {running ? pendingLabel : submitLabel}
-        </Button>
+        <div className="space-y-3">
+          <SubmitSummary form={form} verb={verb} />
+          <Button type="submit" disabled={running}>
+            {running ? pendingLabel : submitLabel}
+          </Button>
+        </div>
       </form>
+  );
+}
+
+/**
+ * Repeats the input above the submit button: "Deploys hello from
+ * nginx:1.30-alpine, host port 8081." Text only, built from the form
+ * state (rendered as text, never as HTML).
+ */
+function SubmitSummary({ form, verb }: { form: DeployForm; verb: "deploy" | "redeploy" }) {
+  const name = form.name.trim();
+  const image = form.image.trim();
+  if (!name || !image) return null;
+  const port = form.host_port.trim();
+  return (
+    <p className="text-sm text-muted-foreground" data-testid="submit-summary">
+      {verb === "deploy" ? "Deploys" : "Redeploys"} <strong className="font-mono font-semibold text-foreground">{name}</strong> from{" "}
+      <code className="font-mono text-xs text-foreground">{image}</code>
+      {port ? `, host port ${port}` : ""}.
+    </p>
   );
 }

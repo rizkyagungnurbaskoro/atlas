@@ -88,7 +88,7 @@ test("stop needs the typed name; restart reports readiness; delete a stopped app
   await actions.getByRole("button", { name: "Restart", exact: true }).click();
   await page.getByTestId("confirm-inline").getByRole("button", { name: "Restart hello" }).click();
   await expect(page.getByTestId("action-result")).toContainText("Restarted hello");
-  await expect(page.getByTestId("action-result")).toContainText("not ready: http_status");
+  await expect(page.getByTestId("action-result")).toContainText("not ready · HTTP error");
 
   // Stop: typed name in a modal dialog.
   await actions.getByRole("button", { name: "Stop", exact: true }).click();

@@ -1,0 +1,109 @@
+{
+  "_comment": "Shared by internal/appaddr (Go) and dashboard/src/lib/server/appaddr.ts (TypeScript). Both test suites read this file, so the two implementations cannot drift.",
+  "base_domain": {
+    "accept": [
+      "localhost",
+      "apps.home.arpa",
+      "a.test",
+      "xn--bcher-kva.test",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.test",
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbb.test"
+    ],
+    "reject": [
+      "",
+      " localhost",
+      "localhost ",
+      "localhost.",
+      ".localhost",
+      "a..b",
+      "*.test",
+      "Apps.test",
+      "-a.test",
+      "a-.test",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.test",
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbb.test",
+      "192.168.1.10",
+      "1.2.3.4",
+      "a.123",
+      "::1",
+      "[::1]",
+      "a_b.test",
+      "a;b",
+      "invalid",
+      "x.invalid",
+      "ſ.test",
+      "a b",
+      "a.test\n"
+    ]
+  },
+  "proxy_addr": {
+    "accept": [
+      [
+        "127.0.0.1:8080",
+        8080
+      ],
+      [
+        "[::1]:18080",
+        18080
+      ],
+      [
+        "localhost:8080",
+        8080
+      ],
+      [
+        "LOCALHOST:8080",
+        8080
+      ],
+      [
+        "127.0.0.1:80",
+        80
+      ],
+      [
+        "127.0.0.1:65535",
+        65535
+      ]
+    ],
+    "reject": [
+      "0.0.0.0:8080",
+      ":8080",
+      "192.168.1.10:8080",
+      "127.0.0.2:8080",
+      "[::ffff:127.0.0.1]:8080",
+      "localhost.:8080",
+      "[127.0.0.1]:8080",
+      "[localhost]:8080",
+      "[::1%lo0]:8080",
+      "127.0.0.1:0",
+      "127.0.0.1:08080",
+      "127.0.0.1:65536",
+      "127.0.0.1:http",
+      "127.0.0.1",
+      "http://127.0.0.1:8080",
+      "::1:8080",
+      "",
+      " 127.0.0.1:8080",
+      "127.0.0.1:8080 ",
+      "LOCALHOſT:8080"
+    ]
+  },
+  "app_url": [
+    [
+      "demo",
+      "localhost",
+      8080,
+      "http://demo.localhost:8080"
+    ],
+    [
+      "demo",
+      "apps.home.arpa",
+      80,
+      "http://demo.apps.home.arpa"
+    ],
+    [
+      "web",
+      "a.test",
+      18080,
+      "http://web.a.test:18080"
+    ]
+  ]
+}

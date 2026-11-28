@@ -321,7 +321,7 @@ favicon on an opaque tile for dark tabs.
 
 Local-access security model (unchanged): the dashboard listens on
 `[::1]` only and holds the controller token server-side; password
-login, host-only `__Host-` session cookie, CSRF on every mutation;
+login, host-only `__Host-` session cookie, same-origin check on every mutation and a CSRF token on every signed-in one;
 apps publish on `127.0.0.1`, so they never receive the session
 cookie; remote use is an SSH tunnel. See
 [dashboard.md](dashboard.md#security-notes).
@@ -332,7 +332,7 @@ Known limitations:
   are wrong (routing is unaffected).
 - No TLS; Safari is unsupported.
 - One operator password; sessions are in memory and end on restart.
-- One Firefox redeploy E2E test flaked once (passed on retry and 5/5
+- One Firefox manual-rollback E2E test (`redeploy.spec.ts`) flaked once (passed on retry and 5/5
   in isolation).
 
 Deferred to v0.3 (backlog, not scheduled):

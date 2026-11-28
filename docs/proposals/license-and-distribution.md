@@ -1,15 +1,11 @@
 # Licence and distribution options (for owner decision)
 
-Status: **proposal, not a decision**. Atlas currently has no licence
-(README: "To be determined"), so nobody else may legally use, modify or
-redistribute it. This page lays out the options. It is not legal
-advice; have a lawyer confirm the choice, especially because the
-project goal includes commercialization.
+Status: **Apache-2.0 (option A) proposed in the release-preparation PR;
+final once the owner approves and merges it.** The analysis below is
+kept for the record.
 
-Nothing in the repository changes until the owner picks an option.
-After that, add `LICENSE` at the repository root with the licence's
-official text, update the README "License" section, and (for a
-copyleft or source-available licence) add a header policy.
+The PR adds `LICENSE` with the official Apache-2.0 text; the public
+README PR updates the README "License" section.
 
 ## What the choice has to serve
 

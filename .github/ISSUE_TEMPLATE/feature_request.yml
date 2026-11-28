@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest an improvement to Atlas.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How you would like Atlas to behave. Note any change to the CLI, REST API or deploy spec.
+  - type: markdown
+    attributes:
+      value: Atlas is single-host and loopback-managed by design; see the README's known limitations.

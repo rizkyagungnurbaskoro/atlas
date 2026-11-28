@@ -1,0 +1,43 @@
+name: Bug report
+description: Something in Atlas does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems: use the private report link instead (see SECURITY.md).
+        Never paste API tokens, password hashes or other secrets.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Commands, a deploy spec (without secrets) or dashboard steps.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Atlas version
+      description: Output of `atlas version` and `atlas-controller --version`, or the commit.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: OS and architecture, Docker Engine version, browser if it is a dashboard issue.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output
+      description: CLI output or Controller log lines. Remove tokens and other secrets first.
+      render: text

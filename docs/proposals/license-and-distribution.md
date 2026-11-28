@@ -1,11 +1,10 @@
 # Licence and distribution options (for owner decision)
 
-Status: **Apache-2.0 (option A) proposed in the release-preparation PR;
-final once the owner approves and merges it.** The analysis below is
-kept for the record.
+Status: **decided: Apache-2.0 (option A), approved by the owner and
+added in #37.** The analysis below is kept for the record.
 
-The PR adds `LICENSE` with the official Apache-2.0 text; the public
-README PR updates the README "License" section.
+#37 adds `LICENSE` with the official Apache-2.0 text and `NOTICE`; the
+public README (#38) updates the README "License" section.
 
 ## What the choice has to serve
 

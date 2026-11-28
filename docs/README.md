@@ -37,6 +37,9 @@ the document is a bug.
 
 ## Development
 
+- [Engineering standards](engineering.md): principles, workflow, checks,
+  Go conventions and test tiers. New ADRs start from
+  [`adr/TEMPLATE.md`](adr/TEMPLATE.md).
 - [Integration testing](testing-integration.md): the disposable Docker
   daemon contract and `scripts/integration-test.sh`.
 - [macOS development setup](02-macos-development-setup.md): historical,

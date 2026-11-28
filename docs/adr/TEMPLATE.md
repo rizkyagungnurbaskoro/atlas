@@ -2,7 +2,7 @@
 
 - Status: Proposed  <!-- Proposed | Accepted | Superseded by ADR-XXXX | Rejected -->
 - Date: YYYY-MM-DD
-- Deciders: repository owner
+- Deciders: maintainer
 - Related: <issues, PRs, prior ADRs>
 
 ## Context

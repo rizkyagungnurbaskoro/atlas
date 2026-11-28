@@ -20,7 +20,7 @@ Companion documents:
 |---|---|---|
 | Local technical alpha (the owner's own machine) | **GO** | None beyond the trust model below |
 | Private invited beta (invitees run it on their own single-operator Linux hosts) | **CONDITIONAL GO** | Merge #20–#25, then [Beta conditions](#beta-conditions): usage terms (R-15) and the trust model |
-| Public single-host self-hosted MVP (v0.1.0) | **CONDITIONAL GO: no engineering blocker remains; not publishable until the owner decisions are made** | [Public release conditions](#public-release-conditions): merge #20–#25, licence and `SECURITY.md`, publishing and signing, ADR acceptance, the release-candidate checklist on `main` |
+| Public single-host self-hosted MVP (first public release: v0.2.1, which includes the internal v0.1.0 CLI and Controller baseline) | **CONDITIONAL GO: no engineering blocker remains; not publishable until the owner decisions are made** | [Public release conditions](#public-release-conditions): licence and `SECURITY.md` (#37), private vulnerability reporting enabled, publishing and signing, the release-candidate checklist on `main` |
 | Commercial production hosting | **NO-GO** | Needs new architecture (multi-user auth, tenant isolation, built-in TLS ingress, HA, backups, observability) |
 
 No P0 or P1 finding is open. Every P2 engineering item that blocked the
@@ -178,7 +178,7 @@ requires:
 1. **Owner decisions**:
    - a licence (R-15; options in
      [proposals/license-and-distribution.md](proposals/license-and-distribution.md));
-   - a security contact, then activate `SECURITY.md` from the draft;
+   - enable GitHub private vulnerability reporting, the only channel in `SECURITY.md` (#37);
    - publishing and signing (R-4);
    - confirm the serving model (R-3);
    - make the repository public;

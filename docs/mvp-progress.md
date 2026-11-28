@@ -7,7 +7,7 @@ file summarizes them.
 
 ## How to resume
 
-1. Read `CLAUDE.md`.
+1. Read [engineering.md](engineering.md).
 2. Read this file.
 3. Run `git fetch origin`, `git status`, and list open PRs.
 4. Continue with the first incomplete task in "Next implementation task".
@@ -27,7 +27,7 @@ file summarizes them.
 
 | Item | PR | Merge commit |
 |---|---|---|
-| Claude Code engineering setup | #1 | `9e5e302` |
+| Engineering tooling setup | #1 | `9e5e302` |
 | `atlas init` infrastructure | #2 | `c683c8d` |
 | CI baseline | #3 | `b87e369` |
 | Deploy network/cleanup fix | #4 | `a6b648a` |

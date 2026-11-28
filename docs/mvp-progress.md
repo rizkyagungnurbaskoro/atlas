@@ -299,15 +299,58 @@ merged.
 | UX pass | UX audit, design system, accessibility (axe clean, keyboard, 360px) | `feat/dashboard-ux` (base: #32) | [#33](https://github.com/rizkyagungnurbaskoro/atlas/pull/33) | draft PR, CI green; reviewed (approve with minor changes, fixed) |
 | D3 Release flows | Redeploy, rollback, readiness and proxy states; real-controller Playwright on the disposable CI daemon | `feat/dashboard-d3` (base: #33) | [#34](https://github.com/rizkyagungnurbaskoro/atlas/pull/34) | draft PR; reviewed (changes requested → fixed) |
 
+## v0.2.1 dashboard polish — ENGINEERING COMPLETE (frozen 2026-11-28)
+
+The v0.2.0 PRs #27–#34 were merged earlier (`main` at `e4ffd6c`).
+v0.2.1 is [#35](https://github.com/rizkyagungnurbaskoro/atlas/pull/35),
+merged with a merge commit pinned to head `80f7665`.
+
+| Item | Value |
+|---|---|
+| PR #35 merge commit (final `main`) | `6564335e371f6abf68ee9ebe658a34ea57914f11` |
+| CI on `main` | ci, dashboard, integration (incl. real-controller E2E): pass |
+| CI on PR head `80f7665` (same tree) | ci, build, dashboard, integration, vm-validation: pass |
+| Independent review | Approve on `80f7665`; no P0/P1/P2 open |
+| Supported browsers | Chromium and Firefox; Safari/WebKit unsupported over plain HTTP |
+
+Scope: petrol identity and horizon mark, overview attention list,
+proxy guidance and runbook, readiness copy, page polish; app links
+built from validated `ATLAS_BASE_DOMAIN` and `ATLAS_PROXY_ADDR` (shared
+Go/TypeScript vectors); `checker_unavailable` in the OpenAPI contract;
+favicon on an opaque tile for dark tabs.
+
+Local-access security model (unchanged): the dashboard listens on
+`[::1]` only and holds the controller token server-side; password
+login, host-only `__Host-` session cookie, CSRF on every mutation;
+apps publish on `127.0.0.1`, so they never receive the session
+cookie; remote use is an SSH tunnel. See
+[dashboard.md](dashboard.md#security-notes).
+
+Known limitations:
+- App links are built from the dashboard's own `ATLAS_BASE_DOMAIN` and
+  `ATLAS_PROXY_ADDR`; if they differ from the controller's, the links
+  are wrong (routing is unaffected).
+- No TLS; Safari is unsupported.
+- One operator password; sessions are in memory and end on restart.
+- One Firefox redeploy E2E test flaked once (passed on retry and 5/5
+  in isolation).
+
+Deferred to v0.3 (backlog, not scheduled):
+- Controller-reported addressing so the dashboard cannot drift from it.
+- Align TypeScript appaddr error wording with Go (reviewer P3s).
+- Visual regression snapshots.
+- Stabilize the flaky Firefox rollback E2E.
+- Owner decisions for a public v0.1.0 (licence, security contact,
+  signing, serving model, repository visibility).
+
 ## Next implementation task
 
-1. Dashboard program: owner review and merge of #28 → #34 in order.
-   Owner decisions (2026-11-26): password login; Chromium and Firefox;
-   Safari without TLS unsupported; loopback-only; a distinct dashboard
-   host, which after security review is `[::1]` (ADR-0012 section 4).
-2. Owner decisions for v0.1.0, listed in
+v0.2.1 is frozen. v0.3 starts only on the owner's request, from the
+backlog above.
+
+1. Owner decisions for v0.1.0, listed in
    [release-readiness.md](release-readiness.md#public-release-conditions):
    licence, security contact, publishing and signing, serving model,
    ADR acceptance, making the repository public.
-3. Run the release-candidate checklist on the merged `main`, including
+2. Run the release-candidate checklist on the merged `main`, including
    `vm-validation` via `workflow_dispatch`.

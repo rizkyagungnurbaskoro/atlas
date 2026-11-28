@@ -346,6 +346,14 @@ Playwright's WebKit; the owner decided to declare Safari unsupported
 over plain HTTP (decision O2 in ADR-0012). To check again, run
 `E2E_WEBKIT=1 npm run test:e2e` after `npx playwright install webkit`.
 
+## Known limitations (v0.2.1)
+
+- App links come from the dashboard's own `ATLAS_BASE_DOMAIN` and
+  `ATLAS_PROXY_ADDR`. Keep them equal to the Controller's, or the links
+  point to the wrong place (routing is unaffected).
+- No TLS, so Safari is unsupported (see above).
+- One operator password; sessions live in memory and end on restart.
+
 ## Security notes
 
 - **The token stays on the server.** Only the dashboard process holds

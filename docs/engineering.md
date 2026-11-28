@@ -51,7 +51,7 @@ report a check as passing unless it ran and passed.
 
 | Change | Location |
 |---|---|
-| REST endpoint | `cmd/controller/main.go` (`newRouter`) |
+| REST endpoint | `cmd/controller/main.go` (`newRouterReserving`) |
 | Error to HTTP status mapping | `writeAppError` in `cmd/controller/main.go` |
 | CLI command | `cmd/atlas/main.go` plus its own file |
 | Docker operation | a method on `*Manager` in `internal/docker/<area>.go` |

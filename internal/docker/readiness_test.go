@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -70,6 +71,9 @@ type probeReply struct {
 	// hang keeps the stream open after stdout (if any) until the
 	// client closes it or the test ends, like a streaming body.
 	hang bool
+	// dropOnHalfClose makes the server discard its reply if the client
+	// closes its write side shortly after the request, as uvicorn does.
+	dropOnHalfClose bool
 }
 
 // readinessEngine is the fake Engine behind the readiness tests.
@@ -214,8 +218,10 @@ func (e *readinessEngine) handle(w http.ResponseWriter, r *http.Request, path st
 	return true
 }
 
-// serveProbe hijacks like the Engine, reads stdin until the client
-// closes its write side, then writes the scripted multiplexed output.
+// serveProbe hijacks like the Engine, reads stdin until the request is
+// complete (the blank line), then writes the scripted multiplexed
+// output. The client is not expected to close its write side; see
+// probeReply.dropOnHalfClose.
 func (e *readinessEngine) serveProbe(w http.ResponseWriter, n int) {
 	hijacker, ok := w.(http.Hijacker)
 	if !ok {
@@ -232,12 +238,30 @@ func (e *readinessEngine) serveProbe(w http.ResponseWriter, n int) {
 	_ = buf.Flush()
 
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	input, _ := io.ReadAll(buf.Reader)
+	var input []byte
+	chunk := make([]byte, 512)
+	for !bytes.HasSuffix(input, []byte("\r\n\r\n")) {
+		k, err := buf.Reader.Read(chunk)
+		input = append(input, chunk[:k]...)
+		if err != nil {
+			break
+		}
+	}
 	e.mu.Lock()
 	e.execs[n].input = input
 	e.mu.Unlock()
 
 	reply := e.probe(n)
+	if reply.dropOnHalfClose {
+		// Like uvicorn: the app needs a moment to answer, and an EOF
+		// from the client in that moment is a disconnect that voids
+		// the response.
+		_ = conn.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+		if _, err := buf.Reader.Read(chunk); err == io.EOF {
+			return
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	}
 	writeFrame(buf, 1, reply.stdout)
 	_ = buf.Flush()
 	if reply.hang {
@@ -872,6 +896,51 @@ func TestWaitForReadyProbeRequest(t *testing.T) {
 			}
 			if string(x.input) != tt.wantReq {
 				t.Errorf("request = %q, want %q", x.input, tt.wantReq)
+			}
+		})
+	}
+}
+
+// TestWaitForReadyServerDropsHalfClosedConnection is a regression test
+// for servers (uvicorn) that treat the client's FIN as a disconnect and
+// never answer. The probe must not half-close before the status line
+// arrives, and the status semantics must be unchanged.
+func TestWaitForReadyServerDropsHalfClosedConnection(t *testing.T) {
+	tests := []struct {
+		name       string
+		stdout     string
+		hang       bool
+		opts       ReadinessOptions
+		wantStatus ReadinessStatus
+		wantReason string
+		wantHTTP   int
+	}{
+		{name: "200 is ready", stdout: "HTTP/1.1 200 OK\r\n\r\n", wantStatus: ReadinessReady},
+		{name: "streaming body is ready", stdout: "HTTP/1.1 200 OK\r\n\r\n", hang: true, wantStatus: ReadinessReady},
+		{
+			name: "404 on a configured path", stdout: "HTTP/1.1 404 Not Found\r\n\r\n",
+			opts:       ReadinessOptions{Path: "/healthz", Timeout: 5 * time.Second},
+			wantStatus: ReadinessNotReady, wantReason: ReadinessReasonHTTPStatus, wantHTTP: 404,
+		},
+		{
+			name: "503 on a configured path", stdout: "HTTP/1.1 503 Service Unavailable\r\n\r\n",
+			opts:       ReadinessOptions{Path: "/healthz", Timeout: 5 * time.Second},
+			wantStatus: ReadinessNotReady, wantReason: ReadinessReasonHTTPStatus, wantHTTP: 503,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newReadinessEngine(t)
+			e.probe = func(int) probeReply {
+				return probeReply{stdout: tt.stdout, hang: tt.hang, dropOnHalfClose: true}
+			}
+			manager, _, _ := newReadinessManager(t, e)
+			manager.readinessTiming.probe = 2 * time.Second
+
+			got := manager.WaitForReady(context.Background(), readyAppID, tt.opts)
+			if got.Status != tt.wantStatus || got.Reason != tt.wantReason || got.HTTPStatus != tt.wantHTTP {
+				t.Fatalf("WaitForReady = %+v (err %v), want %s/%s/%d",
+					got, got.Err, tt.wantStatus, tt.wantReason, tt.wantHTTP)
 			}
 		})
 	}

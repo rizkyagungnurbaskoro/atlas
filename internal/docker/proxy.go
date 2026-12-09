@@ -195,6 +195,12 @@ func proxyRouteFromLabels(
 	}, ""
 }
 
+// proxyMaxBodySize is the request body limit of every generated
+// application server block (docs/adr/0013-proxy-upload-limit.md).
+// Nginx answers larger requests with 413 before the app sees them.
+// Applications must still enforce their own, smaller limits.
+const proxyMaxBodySize = "12m"
+
 // GenerateNginxAppServers builds the Nginx server blocks for Atlas
 // routes under the default base domain. It does not modify the running
 // proxy.
@@ -254,6 +260,8 @@ func generateNginxAppServers(routes []ProxyRoute, baseDomain string) (string, er
      resolver 127.0.0.11 valid=10s ipv6=off;
      resolver_timeout 5s;
 
+     client_max_body_size %s;
+
      location / {
          set $atlas_upstream http://%s:%d;
          proxy_pass $atlas_upstream;
@@ -264,7 +272,7 @@ func generateNginxAppServers(routes []ProxyRoute, baseDomain string) (string, er
          proxy_set_header X-Forwarded-Proto $scheme;
      }
  }
- `, route.Hostname, route.Name, route.ContainerPort)
+ `, route.Hostname, proxyMaxBodySize, route.Name, route.ContainerPort)
 	}
 
 	return builder.String(), nil

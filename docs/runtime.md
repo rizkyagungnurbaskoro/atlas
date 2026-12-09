@@ -336,6 +336,16 @@ followed.
 | `unknown` | `canceled` | The request was canceled or the container was removed during the check |
 | `unknown` | `checker_unavailable` | The controller's manager cannot check readiness (not expected with the real controller) |
 
+**Servers that drop half-closed connections.** The probe sends its request
+and then closes its write side (`nc` on EOF). A server that treats that EOF
+as a disconnect before it answers sends no response, and the probe reports
+`timeout` although the app is healthy. uvicorn (Python/ASGI) behaves this
+way; nginx does not. For such apps, give the image a Docker `HEALTHCHECK`:
+a `healthy` container counts as ready, and on redeploy it is the only way
+to pass the readiness gate. (Observed with BeanLog on uvicorn: a manual
+`nc` probe with the request piped in returned nothing, while the same
+request with stdin held open for a second returned `200`.)
+
 `not_ready` is only reported with positive evidence. A crash is still
 detected when the probe cannot run (for example while the proxy is
 down). A paused container is never reported ready. Each probe waits at

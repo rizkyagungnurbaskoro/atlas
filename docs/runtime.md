@@ -232,8 +232,8 @@ server {
     ssl_certificate     /etc/letsencrypt/live/apps.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/apps.example.com/privkey.pem;
 
-    # atlas-proxy rejects larger bodies anyway (see Limitations).
-    client_max_body_size 1m;
+    # atlas-proxy rejects bodies above 12m anyway (see Limitations).
+    client_max_body_size 12m;
 
     location / {
         proxy_pass http://127.0.0.1:8080;
@@ -281,11 +281,12 @@ generates, `internal/docker/proxy.go`):
   `proxy_http_version 1.1` and no `Upgrade`/`Connection` headers, so
   Nginx talks HTTP/1.0 to the app and drops the upgrade. No HTTP/2 or
   gRPC to the app either.
-- **Request bodies are limited to 1 MiB.** Neither the generated server
-  blocks nor `default.conf` set `client_max_body_size`, so the Nginx
-  default of `1m` applies and larger uploads get `413` from
-  `atlas-proxy`. The same goes for timeouts: no `proxy_read_timeout`
-  is set, so the Nginx default of 60 seconds without data from the app
+- **Request bodies are limited to 12 MiB.** Every generated server
+  block sets `client_max_body_size 12m`
+  ([ADR-0013](adr/0013-proxy-upload-limit.md)); larger requests get
+  `413` from `atlas-proxy`. The limit is fixed and the same for all
+  apps, and apps must enforce their own, smaller limits.
+- **Timeouts.** No `proxy_read_timeout` is set, so the Nginx default of 60 seconds without data from the app
   closes long-polling or slow responses. (Checked against the Atlas
   templates. That the image's own `/etc/nginx/nginx.conf` sets neither
   is what the stock image does, but it was not checked for the pinned

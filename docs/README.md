@@ -64,6 +64,7 @@ Architecture decision records in [`adr/`](adr):
 | [0010](adr/0010-packaging.md) | Version metadata, a reproducible build script and build-only CI artifacts | Proposed |
 | [0011](adr/0011-single-controller-lock.md) | One controller per host, enforced with a flock(2) lock file | Proposed |
 | [0012](adr/0012-web-dashboard.md) | Web dashboard as a server-side backend (BFF) for the loopback Controller | Proposed |
+| [0013](adr/0013-proxy-upload-limit.md) | Fixed 12 MiB request body limit for application server blocks | Accepted |
 
 The status is the one recorded in each ADR. "Proposed" ADRs are
 implemented on this branch but still await the owner's acceptance.

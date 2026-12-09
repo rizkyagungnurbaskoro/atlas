@@ -186,6 +186,8 @@ func TestGenerateNginxAppServersGolden(t *testing.T) {
      resolver 127.0.0.11 valid=10s ipv6=off;
      resolver_timeout 5s;
 
+     client_max_body_size 12m;
+
      location / {
          set $atlas_upstream http://alpha:8080;
          proxy_pass $atlas_upstream;
@@ -229,5 +231,36 @@ func TestGenerateNginxConfigRejectsInjection(t *testing.T) {
 				t.Fatal("expected empty config on error")
 			}
 		})
+	}
+}
+
+// TestGenerateNginxAppServersBodyLimit checks every app block carries the
+// 12m request limit, and that it is the only place the limit appears.
+func TestGenerateNginxAppServersBodyLimit(t *testing.T) {
+	got, err := GenerateNginxAppServers([]ProxyRoute{
+		{Name: "alpha", Hostname: "alpha.localhost", ContainerPort: 8080},
+		{Name: "beta", Hostname: "beta.localhost", ContainerPort: 8000},
+	})
+	if err != nil {
+		t.Fatalf("generate app servers: %v", err)
+	}
+
+	if n := strings.Count(got, "server {"); n != 2 {
+		t.Fatalf("server blocks = %d, want 2", n)
+	}
+	if n := strings.Count(got, "client_max_body_size 12m;"); n != 2 {
+		t.Fatalf("client_max_body_size 12m directives = %d, want 2", n)
+	}
+}
+
+// TestGenerateNginxConfigDefaultServerHasNoBodyLimit pins that the
+// default 404 server is unchanged by the application body limit.
+func TestGenerateNginxConfigDefaultServerHasNoBodyLimit(t *testing.T) {
+	config, err := GenerateNginxConfig(nil)
+	if err != nil {
+		t.Fatalf("generate empty config: %v", err)
+	}
+	if strings.Contains(config, "client_max_body_size") {
+		t.Fatal("default server must not set client_max_body_size")
 	}
 }

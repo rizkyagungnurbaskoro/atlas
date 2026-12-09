@@ -647,8 +647,8 @@ func (w *statusLineWriter) Write(p []byte) (int, error) {
 }
 
 // execProbe runs nc (no shell) inside the proxy container proxyID,
-// writes request to its stdin, closes stdin, and captures stdout up to
-// the first line. Captured stdout is returned even with an error, so
+// writes request to its stdin, keeps stdin open, and captures stdout
+// up to the first line. Captured stdout is returned even with an error, so
 // the caller can use a status line that arrived before the stream was
 // cut off. Like execProxyRead, the hijacked stream is closed when ctx
 // ends.
@@ -686,9 +686,14 @@ func (m *Manager) execProbe(
 	if _, err := io.WriteString(attached.Conn, request); err != nil {
 		return probeExecOutput{}, probeStreamError(ctx, "write readiness probe", err)
 	}
-	if err := attached.CloseWrite(); err != nil {
-		return probeExecOutput{}, probeStreamError(ctx, "close readiness probe input", err)
-	}
+	// stdin stays open on purpose. Closing it makes nc half-close the
+	// TCP connection right after the request, and servers such as
+	// uvicorn treat that FIN as a disconnect and discard a response
+	// that is not yet written. The request carries Connection: close,
+	// so the server ends the stream after answering. Until then the
+	// wait is bounded by ctx (the probe bound); ending it closes this
+	// stream and with it nc's stdin, so nc exits (nc -w limits only its
+	// connect and final reads).
 
 	stdout := &statusLineWriter{limit: readinessProbeStdoutBytes}
 	stderr := &cappedBuffer{limit: maxProxyStderrBytes}

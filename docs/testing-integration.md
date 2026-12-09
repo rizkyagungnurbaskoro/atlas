@@ -417,6 +417,65 @@ scripts/integration-test.sh isolated
 - Delete and recreate the profile (`colima delete atlas-it`) to get a
   clean daemon.
 
+#### Reusable `atlas-test` profile that coexists with a running Atlas
+
+Variant (b) above forwards port 8080 to the Mac, which collides with a live
+`atlas-proxy`. This variant avoids the collision without stopping anything:
+the VM has **no host mounts and no port forwarding**, and the tests run
+**inside the VM**, where loopback and paths match (as in variant (a)).
+Verified on Apple Silicon with Colima 0.10 (vz) and Docker Desktop running
+a live Atlas.
+
+One-time setup:
+
+```bash
+brew install colima            # do not run `brew services start colima`
+colima start --profile atlas-test --arch aarch64 --vm-type vz \
+  --cpus 2 --memory 4 --disk 20 --mount none --port-forwarder none --runtime docker
+docker context use default     # colima switches the CLI context; put it back
+# mark the daemon: in ~/.colima/atlas-test/colima.yaml replace `docker: {}` with
+#   docker:
+#     labels:
+#       - atlas.test.disposable=true
+colima restart --profile atlas-test
+docker context use default
+```
+
+Verify the daemon before every session, addressing it explicitly (never rely
+on the active context or `DOCKER_HOST`):
+
+```bash
+S=unix://$HOME/.colima/atlas-test/docker.sock
+docker --host "$S" info --format 'name={{.Name}} os={{.OperatingSystem}} id={{.ID}} labels={{json .Labels}}'
+# expect name=colima-atlas-test, Ubuntu, labels containing atlas.test.disposable=true
+colima ssh -p atlas-test -- ls /Users        # expect: No such file or directory
+```
+
+Install Go in the VM once (match `go.mod`; verify the tarball's SHA-256 from
+go.dev/dl) and copy the tree in without mounting it:
+
+```bash
+git archive --format=tar HEAD | colima ssh -p atlas-test -- bash -c 'rm -rf ~/atlas && mkdir ~/atlas && tar -C ~/atlas -xf -'
+colima ssh -p atlas-test -- bash -lc 'export PATH=/usr/local/go/bin:$PATH; cd ~/atlas && \
+  ATLAS_TEST_DOCKER_HOST=unix:///var/run/docker.sock scripts/integration-test.sh all && \
+  ATLAS_TEST_DOCKER_HOST=unix:///var/run/docker.sock scripts/e2e-test.sh'
+```
+
+`ATLAS_TEST_DOCKER_HOST` is the VM's own socket, so the guard sees the
+marked daemon and every other daemon is unreachable from the test process.
+
+Stop when done (keeps the profile and its images; `colima delete atlas-test`
+gives a clean daemon):
+
+```bash
+colima stop --profile atlas-test
+docker context show            # confirm the original context is unchanged
+```
+
+To exercise a server that is not nginx, build a small image inside the VM
+(`colima ssh -p atlas-test -- docker build ...`) and deploy it with a
+temporary integration test, as was done for uvicorn in the readiness fix.
+
 ### (c) docker:dind on the dev daemon: owner-approved only, not recommended
 
 A `docker:dind` container needs `--privileged` on the development

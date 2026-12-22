@@ -10,7 +10,7 @@
 **Project:** Atlas — Lightweight Self-Hosted PaaS  
 **Platform:** macOS (Apple Silicon ARM64)  
 **Editor:** VSCodium  
-**Go:** 1.27.4  
+**Go:** 1.27.5  
 **Docker:** 29.9.3  
 **Repository:** https://github.com/rizkyagungnurbaskoro/atlas
 

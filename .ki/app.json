@@ -1,0 +1,25 @@
+{
+  "ports": [
+    13100,
+    19100
+  ],
+  "setup": ".ki/app.sh setup",
+  "start": "exec .ki/app.sh start",
+  "url": "http://localhost:13100",
+  "ui": [
+    ".ki/*",
+    "dashboard/src/**/*"
+  ],
+  "journeys": [
+    {
+      "name": "sign in and see the overview",
+      "steps": [
+        {"open": "http://[::1]:13100/login"},
+        {"fill": ["input[type=password]", "e2e-operator-password"]},
+        {"click": "button[type=submit]"},
+        {"see": {"selector": "h1:has-text('Overview')"}},
+        {"shot": "overview"}
+      ]
+    }
+  ]
+}

@@ -203,6 +203,30 @@ func TestDeployTimeoutReturns504(t *testing.T) {
 			wantError:  "Gateway Timeout",
 		},
 		{
+			name: "image pull failure wrapping DeadlineExceeded returns 504",
+			deploy: func(ctx context.Context) (string, error) {
+				return "", fmt.Errorf("%w: %w", atlasdocker.ErrImagePullFailed, context.DeadlineExceeded)
+			},
+			wantStatus: http.StatusGatewayTimeout,
+			wantError:  "Gateway Timeout",
+		},
+		{
+			name: "DeadlineExceeded wrapping image pull failure returns 504",
+			deploy: func(ctx context.Context) (string, error) {
+				return "", fmt.Errorf("%w: %w", context.DeadlineExceeded, atlasdocker.ErrImagePullFailed)
+			},
+			wantStatus: http.StatusGatewayTimeout,
+			wantError:  "Gateway Timeout",
+		},
+		{
+			name: "image pull failure without timeout still returns 502",
+			deploy: func(ctx context.Context) (string, error) {
+				return "", fmt.Errorf("%w: registry unreachable", atlasdocker.ErrImagePullFailed)
+			},
+			wantStatus: http.StatusBadGateway,
+			wantError:  "Failed to pull Docker image",
+		},
+		{
 			name:       "non-timeout failure still returns 500",
 			deploy:     func(ctx context.Context) (string, error) { return "", errors.New("unexpected engine failure") },
 			wantStatus: http.StatusInternalServerError,
@@ -243,4 +267,110 @@ func TestDeployTimeoutReturns504(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestNonDeployEndpointsTimeoutMappingUnchanged pins that only POST
+// /deploy maps deadlines to 504: every other route using writeAppError
+// keeps its previous status (500 for timeouts, 502 for ErrImagePullFailed).
+func TestNonDeployEndpointsTimeoutMappingUnchanged(t *testing.T) {
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		err        error
+		wantStatus int
+		wantError  string
+	}{
+		{
+			name:       "stop deadline",
+			method:     http.MethodPost,
+			path:       "/apps/atlas-web/stop",
+			err:        context.DeadlineExceeded,
+			wantStatus: http.StatusInternalServerError,
+			wantError:  "Internal Server Error",
+		},
+		{
+			name:       "stop wrapped deadline",
+			method:     http.MethodPost,
+			path:       "/apps/atlas-web/stop",
+			err:        fmt.Errorf("stop container: %w", context.DeadlineExceeded),
+			wantStatus: http.StatusInternalServerError,
+			wantError:  "Internal Server Error",
+		},
+		{
+			name:       "stop image pull failure with deadline",
+			method:     http.MethodPost,
+			path:       "/apps/atlas-web/stop",
+			err:        fmt.Errorf("%w: %w", atlasdocker.ErrImagePullFailed, context.DeadlineExceeded),
+			wantStatus: http.StatusBadGateway,
+			wantError:  "Failed to pull Docker image",
+		},
+		{
+			name:       "start deadline",
+			method:     http.MethodPost,
+			path:       "/apps/atlas-web/start",
+			err:        context.DeadlineExceeded,
+			wantStatus: http.StatusInternalServerError,
+			wantError:  "Internal Server Error",
+		},
+		{
+			name:       "restart deadline",
+			method:     http.MethodPost,
+			path:       "/apps/atlas-web/restart",
+			err:        context.DeadlineExceeded,
+			wantStatus: http.StatusInternalServerError,
+			wantError:  "Internal Server Error",
+		},
+		{
+			name:       "delete deadline",
+			method:     http.MethodDelete,
+			path:       "/apps/atlas-web",
+			err:        context.DeadlineExceeded,
+			wantStatus: http.StatusInternalServerError,
+			wantError:  "Internal Server Error",
+		},
+		{
+			name:       "inspect deadline",
+			method:     http.MethodGet,
+			path:       "/apps/atlas-web",
+			err:        context.DeadlineExceeded,
+			wantStatus: http.StatusInternalServerError,
+			wantError:  "Internal Server Error",
+		},
+		{
+			name:       "logs deadline",
+			method:     http.MethodGet,
+			path:       "/apps/atlas-web/logs",
+			err:        context.DeadlineExceeded,
+			wantStatus: http.StatusInternalServerError,
+			wantError:  "Internal Server Error",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(tt.method, tt.path, nil)
+			newRouter(&mockAppManager{err: tt.err}).ServeHTTP(rec, req)
+
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("%s %s status = %d, want %d (body %q)", tt.method, tt.path, rec.Code, tt.wantStatus, rec.Body.String())
+			}
+			var body map[string]string
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+			}
+			if len(body) != 1 || body["error"] != tt.wantError {
+				t.Errorf("body = %v, want single error key %q", body, tt.wantError)
+			}
+		})
+	}
+
+	t.Run("writeAppError keeps timeout at 500", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		writeAppError(rec, fmt.Errorf("deploy: %w", context.DeadlineExceeded))
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("writeAppError(DeadlineExceeded) status = %d, want 500", rec.Code)
+		}
+	})
 }

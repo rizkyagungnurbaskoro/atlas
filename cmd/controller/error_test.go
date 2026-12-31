@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,12 +46,6 @@ func TestWriteAppError(t *testing.T) {
 			),
 			expectedStatus: http.StatusConflict,
 			expectedError:  "Volume is not owned by this application",
-		},
-		{
-			name:           "deadline exceeded",
-			err:            fmt.Errorf("deploy: %w", context.DeadlineExceeded),
-			expectedStatus: http.StatusGatewayTimeout,
-			expectedError:  "Gateway Timeout",
 		},
 		{
 			name:           "unexpected error",

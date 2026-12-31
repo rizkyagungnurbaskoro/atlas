@@ -176,10 +176,7 @@ func newRouterReserving(manager AppManager, syncer *proxySyncer, reserved reserv
 		containerID, err := manager.DeployFromSpec(ctx, spec)
 		if err != nil {
 			log.Printf("deployment failed: %v", err)
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				err = context.DeadlineExceeded
-			}
-			writeAppError(w, err)
+			writeDeployError(w, ctx, err)
 			return
 		}
 
@@ -667,6 +664,22 @@ func pathReference(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return ref, true
 }
 
+// writeDeployError maps POST /deploy errors. It is writeAppError with a
+// 504 Gateway Timeout for deadlines only on this endpoint: the deadline
+// check runs before writeAppError so a context.DeadlineExceeded wrapped
+// in another sentinel (such as ErrImagePullFailed) answers 504 rather
+// than 502, and a deploy ctx that expired also answers 504. Every other
+// endpoint keeps writeAppError's existing mapping (timeouts stay 500).
+func writeDeployError(w http.ResponseWriter, ctx context.Context, err error) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		writeJSON(w, http.StatusGatewayTimeout, map[string]string{
+			"error": http.StatusText(http.StatusGatewayTimeout),
+		})
+		return
+	}
+	writeAppError(w, err)
+}
+
 func writeAppError(w http.ResponseWriter, err error) {
 	var status int
 	var message string
@@ -716,9 +729,6 @@ func writeAppError(w http.ResponseWriter, err error) {
 	case errors.Is(err, atlasdocker.ErrImagePullFailed):
 		status = http.StatusBadGateway
 		message = "Failed to pull Docker image"
-
-	case errors.Is(err, context.DeadlineExceeded):
-		status = http.StatusGatewayTimeout
 
 	default:
 		status = http.StatusInternalServerError

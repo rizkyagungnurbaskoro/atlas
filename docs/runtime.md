@@ -73,17 +73,20 @@ unset keeps `http://<name>.localhost:8080`. The rules are in
 | Variable | Used by | Default | Accepted values |
 |---|---|---|---|
 | `ATLAS_BASE_DOMAIN` | Controller (labels and routing), CLI (printed URL) | `localhost` | Lowercase DNS labels (`a-z`, `0-9`, `-`) separated by single dots, each 1-63 characters without a leading or trailing hyphen, at most 212 characters; not an IP address; not under `.invalid` |
-| `ATLAS_PROXY_ADDR` | CLI (`atlas init`, printed URL) | `127.0.0.1:8080` | `host:port` with host exactly `127.0.0.1`, `[::1]` or `localhost` (normalized to `127.0.0.1`) and port `1`-`65535` |
+| `ATLAS_PROXY_ADDR` | Controller (reserved `host_port`, read at startup), CLI (`atlas init`, printed URL) | `127.0.0.1:8080` | `host:port` with host exactly `127.0.0.1`, `[::1]` or `localhost` (normalized to `127.0.0.1`) and port `1`-`65535` |
 
 - **Same value everywhere.** Set `ATLAS_BASE_DOMAIN` identically for the
-  controller and the CLI, and `ATLAS_PROXY_ADDR` identically for
-  `atlas init`, `atlas apps deploy` and `atlas apps redeploy`. The
-  controller does not read
-  `ATLAS_PROXY_ADDR`.
+  controller and the CLI, and `ATLAS_PROXY_ADDR` identically for the
+  controller, `atlas init`, `atlas apps deploy` and `atlas apps redeploy`.
+  The controller reads `ATLAS_PROXY_ADDR` **only at startup** to reserve
+  its port against app `host_port` claims (default `8080`); a running
+  controller never hot-reloads it, so after changing `ATLAS_PROXY_ADDR`
+  you must restart the controller with the new value.
 - **Fail closed.** A set but invalid value, including an empty one, is an
   error; nothing falls back to the default and values are not trimmed.
   The controller exits with `configuration error: invalid
-  ATLAS_BASE_DOMAIN: …` before contacting Docker; `atlas init` fails
+  ATLAS_BASE_DOMAIN: …` or `configuration error: invalid
+  ATLAS_PROXY_ADDR: …` before contacting Docker; `atlas init` fails
   before contacting Docker; `atlas apps deploy` sends no request.
 - **Loopback only.** Serving applications on other interfaces is not
   supported in this release; `0.0.0.0`, LAN and public addresses are
@@ -153,12 +156,31 @@ approval):
    completes.
 4. Run `atlas init` with the same `ATLAS_HOME` as before. It creates the
    proxy on the new address and checks readiness there.
-5. With the controller running, routes return within about 30 seconds
-   (the next reconcile rewrites the routes file).
+5. **Restart the Controller with the same `ATLAS_PROXY_ADDR`.** The
+   reserved proxy port is read from `ATLAS_PROXY_ADDR` **only at
+   startup**. Until the Controller restarts, it keeps its old
+   reservation: it still refuses the freed old port (`8080` by default)
+   and does not refuse the new proxy port, so an app could claim it.
+   - **systemd:** add or update `ATLAS_PROXY_ADDR=127.0.0.1:18080` (the
+     new address from step 2) in `/etc/atlas/controller.env` (the unit's
+     `EnvironmentFile`), then run `sudo systemctl restart
+     atlas-controller`. An invalid value stops the unit with
+     `configuration error: invalid ATLAS_PROXY_ADDR: …` before it
+     contacts Docker.
+   - **launchd agent:** set `ATLAS_PROXY_ADDR` to the same value in the
+     launchd agent's environment (its plist `EnvironmentVariables` or
+     the environment file the agent loads) and restart that launchd
+     agent so it starts with the new environment.
+6. With the Controller restarted on the new `ATLAS_PROXY_ADDR`, routes
+   return within about 30 seconds (the next reconcile rewrites the
+   routes file).
 
-Use the same `ATLAS_PROXY_ADDR` for later `atlas init` and
-`atlas apps deploy` runs. To go back, repeat the procedure with the old
-address (or with the variable unset for `127.0.0.1:8080`).
+Use the same `ATLAS_PROXY_ADDR` in the Controller's environment and for
+later `atlas init` and `atlas apps deploy` runs, and restart the
+Controller every time `ATLAS_PROXY_ADDR` changes because the reserved
+port is read at startup. To go back, repeat the procedure with the old
+address (or with the variable unset for `127.0.0.1:8080` in both the
+Controller environment and the CLI).
 
 ## Serving apps to other machines (first release)
 

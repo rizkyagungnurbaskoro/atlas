@@ -153,6 +153,10 @@ Restarts: 0
 ```
 
 `Health:` is added when the image defines a Docker health check.
+`Hardening gaps: … (redeploy to apply)` is added only when the container
+lacks some of the
+[runtime hardening](runtime.md#container-runtime-hardening), typically
+because it was not redeployed since hardening was introduced.
 
 ### atlas apps logs &lt;name&gt;
 
@@ -244,13 +248,15 @@ Status:       rolled_back
 Container ID: 3f2a9c…
 Removed:      7b1e04…
 Readiness:    ready
+Proxy sync:   synced
 ```
 
-`Removed:` is printed only when a container was removed. The CLI does
-not print the Controller's `proxy_sync` result for `rollback`, `stop`,
-`start`, `restart` or `delete`; check it with `GET /proxy/status`
-([api.md](api.md#get-proxystatus)). Without a
-previous version it fails with
+`Removed:` is printed only when a container was removed. `Proxy sync:`
+is the Controller's `proxy_sync` result, printed by `rollback`, `stop`,
+`start`, `restart` and `delete`. `failed` means the proxy routes were not
+updated: the Controller retries, and `GET /proxy/status`
+([api.md](api.md#get-proxystatus)) shows the state. It does not change
+the exit code. Without a previous version `rollback` fails with
 `Error: rollback failed (HTTP 404): {"error":"No previous version to roll back to"}`.
 To return to an older release after a successful redeploy, redeploy the
 older spec instead.
@@ -263,6 +269,7 @@ older spec instead.
 Application: hello
 Status:      running
 Readiness:   ready
+Proxy sync:  synced
 ```
 
 `Status:` is `stopped`, `running` or `restarted`. `start` and `restart`

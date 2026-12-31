@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { StreamEvent } from "@/lib/api/types";
 import { groupApps } from "@/lib/format";
 import { proxySyncFromMessage, proxySyncNext, readinessAdvice, readinessShort, statusFor } from "@/lib/status";
-import { stageRows } from "@/lib/stream-stages";
+import { previewRows, stageRows } from "@/lib/stream-stages";
 
 describe("statusFor", () => {
   it.each([
@@ -88,5 +88,26 @@ describe("stageRows", () => {
   it("shows rollback for redeploy only once it appears", () => {
     expect(stageRows([], "redeploy", { state: "running" }).some((r) => r.stage === "rollback")).toBe(false);
     expect(stageRows([p("rollback", "rolling back")], "redeploy", { state: "running" }).some((r) => r.stage === "rollback")).toBe(true);
+  });
+});
+
+describe("previewRows", () => {
+  it("lists the five deploy stages in order, all pending with no messages (P2-5)", () => {
+    const rows = previewRows("deploy");
+    expect(rows.map((r) => [r.stage, r.label, r.state])).toEqual([
+      ["image", "Pull image", "pending"],
+      ["volume", "Volumes", "pending"],
+      ["container", "Create container", "pending"],
+      ["readiness", "Readiness check", "pending"],
+      ["proxy", "Route", "pending"],
+    ]);
+    expect(rows.every((r) => r.messages.length === 0)).toBe(true);
+  });
+
+  it("uses the redeploy stages on redeploy, without rollback until it runs", () => {
+    const rows = previewRows("redeploy");
+    expect(rows.map((r) => r.stage)).toEqual(["redeploy", "image", "volume", "container", "readiness", "proxy"]);
+    expect(rows.every((r) => r.state === "pending" && r.messages.length === 0)).toBe(true);
+    expect(rows[0]!.label).toBe("Keep the current version");
   });
 });

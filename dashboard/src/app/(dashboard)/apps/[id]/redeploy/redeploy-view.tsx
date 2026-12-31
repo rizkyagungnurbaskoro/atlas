@@ -175,7 +175,7 @@ function outcomeView(outcome: RedeployOutcome, events: StreamEvent[], name: stri
               <CircleCheck className="size-4 shrink-0" aria-hidden />
               Redeployed {name}
             </p>
-            <Indicators event={outcome.event} events={events} />
+            <Indicators event={outcome.event} events={events} deployed={`${name} is deployed`} />
             {outcome.previousKept && (
               <div className="space-y-1" data-testid="previous-kept">
                 <p className="flex flex-wrap items-center gap-2">

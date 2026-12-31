@@ -27,7 +27,7 @@ function ToggleButton({ pressed, onClick, children }: { pressed: boolean; onClic
       aria-pressed={pressed}
       onClick={onClick}
       className={cn(
-        "gap-1.5 border px-2.5 max-sm:h-11",
+        "shrink-0 gap-1.5 border px-2 max-sm:h-11 sm:px-2.5",
         pressed ? "border-accent bg-accent/12 text-accent-foreground hover:bg-accent/20" : "border-transparent text-muted-foreground hover:text-foreground",
       )}
     >
@@ -112,7 +112,7 @@ export function LogViewer({ name }: { name: string }) {
     <div className="space-y-2">
       {/* Row 1: the display toggles as one segmented control; row 2 (below sm): Pause, Copy and Updated. */}
       <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Log display">
-        <div className="inline-flex flex-wrap gap-0.5 rounded-md border bg-muted/40 p-0.5" data-testid="log-toggles">
+        <div className="inline-flex flex-nowrap gap-0.5 rounded-md border bg-muted/40 p-0.5" data-testid="log-toggles">
           <ToggleButton pressed={follow} onClick={() => (follow ? setFollow(false) : (setFollow(true), scrollToEnd()))}>
             Follow
           </ToggleButton>

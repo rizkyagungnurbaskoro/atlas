@@ -63,7 +63,7 @@ func newRouter(manager AppManager) http.Handler {
 // newRouterWithSyncer builds the router reserving the default listen and
 // proxy ports. Its redeploys are never canceled by a shutdown signal.
 func newRouterWithSyncer(manager AppManager, syncer *proxySyncer) http.Handler {
-	return newRouterReserving(manager, syncer, reservedHostPortsFor(defaultListenAddr()), context.Background())
+	return newRouterReserving(manager, syncer, reservedHostPortsFor(defaultListenAddr(), 0), context.Background())
 }
 
 // newRouterReserving builds the router. Every successful application
@@ -176,7 +176,7 @@ func newRouterReserving(manager AppManager, syncer *proxySyncer, reserved reserv
 		containerID, err := manager.DeployFromSpec(ctx, spec)
 		if err != nil {
 			log.Printf("deployment failed: %v", err)
-			writeAppError(w, err)
+			writeDeployError(w, ctx, err)
 			return
 		}
 
@@ -664,6 +664,22 @@ func pathReference(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return ref, true
 }
 
+// writeDeployError maps POST /deploy errors. It is writeAppError with a
+// 504 Gateway Timeout for deadlines only on this endpoint: the deadline
+// check runs before writeAppError so a context.DeadlineExceeded wrapped
+// in another sentinel (such as ErrImagePullFailed) answers 504 rather
+// than 502, and a deploy ctx that expired also answers 504. Every other
+// endpoint keeps writeAppError's existing mapping (timeouts stay 500).
+func writeDeployError(w http.ResponseWriter, ctx context.Context, err error) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		writeJSON(w, http.StatusGatewayTimeout, map[string]string{
+			"error": http.StatusText(http.StatusGatewayTimeout),
+		})
+		return
+	}
+	writeAppError(w, err)
+}
+
 func writeAppError(w http.ResponseWriter, err error) {
 	var status int
 	var message string
@@ -762,13 +778,14 @@ type controllerConfig struct {
 	addrFromEnv bool
 	baseDomain  string
 	baseFromEnv bool
+	proxyPort   uint16
 }
 
 // loadControllerConfig reads the API authentication settings, then the
-// listen address, then the application base domain through lookup
-// (normally os.LookupEnv), so a missing or bad token is reported first.
-// Errors never contain the token, the configured address or the base
-// domain.
+// listen address, the application base domain, and ATLAS_PROXY_ADDR
+// (whose port is reserved for the proxy) through lookup (normally
+// os.LookupEnv), so a missing or bad token is reported first. Errors
+// never contain the token, the configured address or the base domain.
 func loadControllerConfig(lookup func(string) (string, bool)) (controllerConfig, error) {
 	auth, err := loadAuthConfig(lookup)
 	if err != nil {
@@ -785,12 +802,18 @@ func loadControllerConfig(lookup func(string) (string, bool)) (controllerConfig,
 		return controllerConfig{}, err
 	}
 
+	proxyAddr, _, err := appaddr.LoadProxyAddr(lookup)
+	if err != nil {
+		return controllerConfig{}, err
+	}
+
 	return controllerConfig{
 		auth:        auth,
 		addr:        addr,
 		addrFromEnv: fromEnv,
 		baseDomain:  base,
 		baseFromEnv: baseFromEnv,
+		proxyPort:   proxyAddr.Port(),
 	}, nil
 }
 
@@ -828,8 +851,8 @@ func run() error {
 	log.Printf("version: %s", buildinfo.String())
 
 	// Load the configuration before touching Docker so a bad token,
-	// listen address or base domain fails fast. The error and log text never include the
-	// token or its length.
+	// listen address, base domain or proxy address fails fast. The error
+	// and log text never include the token or its length.
 	cfg, err := loadControllerConfig(os.LookupEnv)
 	if err != nil {
 		return fmt.Errorf("configuration error: %w", err)
@@ -875,7 +898,7 @@ func run() error {
 	defer stopSync()
 
 	syncer := newProxySyncer(syncCtx, manager)
-	server := newServer(cfg.addr, manager, cfg.auth, syncer)
+	server := newServer(cfg.addr, cfg.proxyPort, manager, cfg.auth, syncer)
 
 	// Report incomplete redeploys once, without changing anything. The
 	// scan is bounded and is waited for before the manager is closed.

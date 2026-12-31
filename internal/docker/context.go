@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,7 +11,9 @@ import (
 // resolveDockerHost determines the Docker Engine endpoint.
 //
 // An explicit DOCKER_CONTEXT takes precedence over DOCKER_HOST,
-// matching Docker CLI configuration precedence.
+// matching Docker CLI configuration precedence. Like Docker contexts,
+// DOCKER_HOST must use a unix:// socket URL; other schemes are refused
+// with an error that does not echo the configured value.
 //
 // Without either override, the active Docker CLI context is used.
 func resolveDockerHost() (string, error) {
@@ -18,6 +21,14 @@ func resolveDockerHost() (string, error) {
 
 	if contextName == "" {
 		if host := strings.TrimSpace(os.Getenv("DOCKER_HOST")); host != "" {
+			socketPath, ok := strings.CutPrefix(host, "unix://")
+			if !ok || socketPath == "" {
+				return "", errors.New(
+					"unsupported DOCKER_HOST: must be a unix:// socket path " +
+						"(for example unix:///var/run/docker.sock); " +
+						"other schemes (tcp, ssh, http, npipe) are not supported",
+				)
+			}
 			return host, nil
 		}
 

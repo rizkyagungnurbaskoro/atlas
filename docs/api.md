@@ -105,7 +105,7 @@ Operations that reach Docker map errors to these responses:
 | `409` | `Starting this container would run two versions of <name>; nothing changed; restore the previous version with: atlas apps rollback <name> --yes` (with the real app name; `the application` and `<name>` when it is unknown) | Start or restart only: `<name>_previous` while a container named `<name>` exists, or `<name>` while a managed `<name>_previous` is running ([ADR-0009](adr/0009-redeploy-rollback.md), I1) |
 | `422` | `Docker image not found in registry` | The image does not exist |
 | `502` | `Failed to pull Docker image` | Any other pull failure |
-| `500` | `Internal Server Error` | Anything else, including timeouts |
+| `500` | `Internal Server Error` | Anything else, including timeouts (except `POST /deploy`, which returns `504` on timeout) |
 | `503` | `Docker manager unavailable` | Not expected with the real Controller |
 
 ## Routes
@@ -254,12 +254,19 @@ Errors:
   a validation message ([spec.md](spec.md#fields)), or
   `host_port is reserved by Atlas: it is the controller's or the proxy's port; choose another host port`
   when `host_port` is the Controller's listen port (`9000` by default,
-  or the port of `ATLAS_CONTROLLER_ADDR`) or the proxy port `8080`. The
-  Controller does not read `ATLAS_PROXY_ADDR`, so a proxy moved to
-  another port is not reserved by this check.
+  or the port of `ATLAS_CONTROLLER_ADDR`) or the proxy port (`8080` by
+  default, or the port of `ATLAS_PROXY_ADDR`). The Controller reads and
+  validates `ATLAS_PROXY_ADDR` at startup (refusing an invalid value)
+  and reserves its port; when the proxy moves off `8080`, `8080` is no
+  longer reserved by this check.
+- `504 Gateway Timeout` when deployment times out (the 5-minute limit,
+  or any `context.DeadlineExceeded`, including one wrapped in
+  `ErrImagePullFailed`). Only `POST /deploy` maps deadlines to `504`;
+  other endpoints keep the shared [error mapping](#error-mapping).
 - `409 Application operation in progress`, `409 Conflict` (the name
   exists), and the other [mapped errors](#error-mapping): `409` previous
-  version or volume, `422`, `502`, `500`.
+  version or volume, `422`, `502` (an `ErrImagePullFailed` that does not
+  wrap `context.DeadlineExceeded`), `500`.
 
 ### POST /deploy/stream
 

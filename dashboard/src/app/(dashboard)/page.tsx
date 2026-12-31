@@ -189,7 +189,7 @@ export default async function OverviewPage() {
                     ))}
                   </ul>
                   <Link href="/apps" className={link}>
-                    {listed.length > COMPACT_APPS ? `View all ${plural(listed.length, "application")}` : "View all applications"}
+                    {`View all ${plural(listed.length, "application")}`}
                   </Link>
                 </>
               )}

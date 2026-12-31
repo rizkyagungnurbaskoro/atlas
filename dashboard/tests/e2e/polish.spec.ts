@@ -124,6 +124,11 @@ test.describe("overview: needs attention", () => {
     await expect(item).toContainText("hello: Another container claims the same hostname");
     await expect(page.getByTestId("proxy-skipped")).toContainText("hello: Another container claims the same hostname");
   });
+
+  test("compact applications list footer names the total current app count", async ({ page }) => {
+    await login(page);
+    await expect(page.getByTestId("overview-apps").getByRole("link", { name: "View all 2 applications" })).toHaveAttribute("href", "/apps");
+  });
 });
 
 test.describe("proxy card", () => {
@@ -203,6 +208,30 @@ test.describe("readiness copy", () => {
     await page.getByTestId("app-actions").getByRole("button", { name: "Start", exact: true }).click();
     await expect(page.getByTestId("result-readiness")).toHaveText("not ready · x");
   });
+
+  test("redeploy success with not_ready gives meaning, next step and the report-not-gate note once", async ({ page }) => {
+    await login(page);
+    const lines = [
+      { type: "progress", stage: "redeploy", message: "Redeploying application: worker" },
+      { type: "progress", stage: "image", message: "Checking image: busybox:1.38" },
+      { type: "progress", stage: "proxy", message: "Proxy routes synchronized" },
+      { type: "success", stage: "redeploy", message: "Application redeployed successfully", container_id: "f".repeat(64), readiness: "not_ready", readiness_reason: "oom_killed" },
+    ];
+    await page.route("**/api/redeploy/stream", (route) =>
+      route.fulfill({ status: 200, contentType: "application/x-ndjson", body: lines.map((l) => JSON.stringify(l)).join("\n") + "\n" }),
+    );
+    await page.goto("/apps/worker/redeploy");
+    await page.getByLabel("Host port").fill("8282");
+    await page.getByLabel("Container port").fill("80");
+    await page.getByLabel("Memory (MiB)").fill("256");
+    await page.getByLabel("CPUs").fill("0.5");
+    await page.getByRole("button", { name: "Redeploy worker", exact: true }).click();
+    const outcome = page.getByTestId("redeploy-outcome");
+    await expect(outcome).toHaveAttribute("data-outcome", "success");
+    await expect(outcome.getByTestId("outcome-readiness")).toHaveText("not ready · out of memory");
+    await expect(outcome).toContainText("It was killed for exceeding its memory limit. Redeploy with more Memory (MiB). worker is deployed; readiness is a report, not a gate.");
+    await expect(outcome.getByText(/worker is deployed; readiness is a report, not a gate\./)).toHaveCount(1);
+  });
 });
 
 test.describe("log toggles", () => {
@@ -241,6 +270,28 @@ test.describe("log toggles", () => {
     const mark = page.locator("header svg[data-atlas-mark]");
     await expect(mark).toBeVisible();
     expect(await mark.evaluate((el) => getComputedStyle(el).stroke)).not.toBe("none");
+  });
+
+  test.describe("390px", () => {
+    test.use({ viewport: { width: 390, height: 844 } });
+    test("row 1 holds the three toggles on one line; Pause is on row 2", async ({ page }) => {
+      await login(page);
+      await page.goto("/apps/hello");
+      await expect(page.getByTestId("logs")).toContainText("listening on :80");
+      const box = async (name: string) => {
+        const b = await page.getByRole("toolbar", { name: "Log display" }).getByRole("button", { name, exact: true }).boundingBox();
+        if (!b) throw new Error(`${name} toggle is not visible`);
+        return b;
+      };
+      const follow = await box("Follow");
+      const wrap = await box("Wrap");
+      const timestamps = await box("Timestamps");
+      const pause = await box("Pause");
+      expect(Math.abs(wrap.y - follow.y)).toBeLessThan(2);
+      expect(Math.abs(timestamps.y - follow.y)).toBeLessThan(2);
+      expect(timestamps.x + timestamps.width).toBeLessThanOrEqual(390);
+      expect(pause.y).toBeGreaterThanOrEqual(follow.y + follow.height - 1);
+    });
   });
 });
 

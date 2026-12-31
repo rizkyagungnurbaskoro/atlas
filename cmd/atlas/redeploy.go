@@ -140,7 +140,7 @@ func readRedeployStream(w io.Writer, r io.Reader, payload []byte, reach reachabi
 	manualHint := "check: atlas apps list; if " + submitted.Name + "_previous exists, run: atlas apps rollback " +
 		submitted.Name + " --yes"
 
-	decoder := json.NewDecoder(r)
+	decoder := newNDJSONEventDecoder(r)
 	for {
 		var event struct {
 			Type                string `json:"type"`
@@ -153,7 +153,7 @@ func readRedeployStream(w io.Writer, r io.Reader, payload []byte, reach reachabi
 			Rollback            string `json:"rollback"`
 		}
 
-		if err := decoder.Decode(&event); err != nil {
+		if err := decoder.decode(&event); err != nil {
 			if err == io.EOF {
 				err = errors.New("redeploy stream ended without a final result")
 			} else {

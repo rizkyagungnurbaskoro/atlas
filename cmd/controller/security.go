@@ -76,20 +76,23 @@ func addrPort(addr string) uint16 {
 
 // reservedHostPorts are the host ports a deployed application may not
 // publish: the Controller's listen port and the port atlas-proxy
-// publishes. The Controller does not read ATLAS_PROXY_ADDR
-// (docs/adr/0007-app-reachability.md), so the proxy port is the one its
-// Docker manager is configured with: the default, 8080.
+// publishes (ATLAS_PROXY_ADDR when set, otherwise 8080). A custom proxy
+// port frees the default 8080, which is no longer used by the proxy.
 type reservedHostPorts struct {
 	controller uint16
 	proxy      uint16
 }
 
 // reservedHostPortsFor returns the reserved ports for a Controller
-// listening on addr.
-func reservedHostPortsFor(addr listenAddr) reservedHostPorts {
+// listening on addr whose proxy publishes proxyPort. A zero proxyPort
+// selects the default proxy port (8080, from appaddr.DefaultProxyAddr).
+func reservedHostPortsFor(addr listenAddr, proxyPort uint16) reservedHostPorts {
+	if proxyPort == 0 {
+		proxyPort = addrPort(appaddr.DefaultProxyAddr)
+	}
 	return reservedHostPorts{
 		controller: addr.port(),
-		proxy:      addrPort(appaddr.DefaultProxyAddr),
+		proxy:      proxyPort,
 	}
 }
 
@@ -201,14 +204,15 @@ func (a authConfig) matches(token string) bool {
 
 // newServer builds the Controller's HTTP server. main uses it, so tests
 // can prove the served handler is the hardened one and the bind address
-// stays on loopback.
+// stays on loopback. proxyPort is the proxy's published host port (from
+// ATLAS_PROXY_ADDR via controllerConfig); zero selects the default, 8080.
 //
 // syncer is the proxy syncer main runs in the background; handlers
 // trigger it after application changes.
 //
 // It panics on a listenAddr not built by loadListenAddr or
 // defaultListenAddr; that is a programming error caught at startup.
-func newServer(addr listenAddr, manager AppManager, auth authConfig, syncer *proxySyncer) *http.Server {
+func newServer(addr listenAddr, proxyPort uint16, manager AppManager, auth authConfig, syncer *proxySyncer) *http.Server {
 	// Re-check the loopback rules here so a listenAddr built by hand
 	// inside this package can never bind a non-loopback or all-interfaces
 	// address (an empty Addr would mean ":http").
@@ -222,9 +226,14 @@ func newServer(addr listenAddr, manager AppManager, auth authConfig, syncer *pro
 	stopping, beginShutdown := context.WithCancel(context.Background())
 
 	server := &http.Server{
-		Addr:              addr.addr,
-		Handler:           newHandlerReserving(manager, auth, syncer, reservedHostPortsFor(addr), stopping),
+		Addr:    addr.addr,
+		Handler: newHandlerReserving(manager, auth, syncer, reservedHostPortsFor(addr, proxyPort), stopping),
+		// ReadHeaderTimeout and ReadTimeout bound slow-header and
+		// slow-body clients (S-18). ReadTimeout is a per-request read
+		// deadline, not a connection lifetime: it is renewed for each
+		// request and does not limit response time.
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
 		// IdleTimeout closes idle keep-alive connections. There is no
 		// WriteTimeout: POST /deploy/stream streams for up to 5 minutes.
 		IdleTimeout: 120 * time.Second,
@@ -250,7 +259,7 @@ func newHandler(manager AppManager, auth authConfig) http.Handler {
 // It reserves the default listen and proxy ports; its redeploys are never
 // canceled by a shutdown signal.
 func newHandlerWithSyncer(manager AppManager, auth authConfig, syncer *proxySyncer) http.Handler {
-	return newHandlerReserving(manager, auth, syncer, reservedHostPortsFor(defaultListenAddr()), context.Background())
+	return newHandlerReserving(manager, auth, syncer, reservedHostPortsFor(defaultListenAddr(), 0), context.Background())
 }
 
 // newHandlerReserving is newHandlerWithSyncer with the host ports deploy

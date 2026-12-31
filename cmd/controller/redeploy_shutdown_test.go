@@ -121,7 +121,7 @@ func TestRedeployRefusedWhileShuttingDown(t *testing.T) {
 	f := newRedeployControllerFake()
 	stopping, beginShutdown := context.WithCancel(context.Background())
 	beginShutdown()
-	handler := newHandlerReserving(f, authDisabled(), newTestSyncer(f), reservedHostPortsFor(defaultListenAddr()), stopping)
+	handler := newHandlerReserving(f, authDisabled(), newTestSyncer(f), reservedHostPortsFor(defaultListenAddr(), 0), stopping)
 
 	// The second request proves the refusal left the app lock free: a
 	// held lock would answer 409 busy.
@@ -181,7 +181,7 @@ func TestRedeployShutdownDuringPrepareReportsNothingChanged(t *testing.T) {
 			f := &prepareBlockingFake{redeployControllerFake: newRedeployControllerFake(), prepareStarted: make(chan struct{})}
 			stopping, beginShutdown := context.WithCancel(context.Background())
 			defer beginShutdown()
-			handler := newHandlerReserving(f, authDisabled(), newTestSyncer(f), reservedHostPortsFor(defaultListenAddr()), stopping)
+			handler := newHandlerReserving(f, authDisabled(), newTestSyncer(f), reservedHostPortsFor(defaultListenAddr(), 0), stopping)
 
 			reqCtx, cancelRequest := context.WithCancel(context.Background())
 			defer cancelRequest()
@@ -282,7 +282,7 @@ func TestNewServerShutdownSignalsRedeploys(t *testing.T) {
 
 	t.Run("Close alone", func(t *testing.T) {
 		f := newRedeployControllerFake()
-		server := newServer(defaultListenAddr(), f, authDisabled(), newTestSyncer(f))
+		server := newServer(defaultListenAddr(), 0, f, authDisabled(), newTestSyncer(f))
 		if err := server.Close(); err != nil {
 			t.Fatalf("Close: %v", err)
 		}
@@ -301,7 +301,7 @@ func TestNewServerShutdownSignalsRedeploys(t *testing.T) {
 
 	t.Run("Shutdown", func(t *testing.T) {
 		f := newRedeployControllerFake()
-		server := newServer(defaultListenAddr(), f, authDisabled(), newTestSyncer(f))
+		server := newServer(defaultListenAddr(), 0, f, authDisabled(), newTestSyncer(f))
 		ctx, cancel := context.WithTimeout(context.Background(), testWait)
 		defer cancel()
 		if err := server.Shutdown(ctx); err != nil {
@@ -355,7 +355,7 @@ func TestRedeployShutdownBeforeStreamAnswers503(t *testing.T) {
 	f := &preconditionBlockingFake{redeployControllerFake: newRedeployControllerFake(), beginEntered: make(chan struct{})}
 	stopping, beginShutdown := context.WithCancel(context.Background())
 	defer beginShutdown()
-	handler := newHandlerReserving(f, authDisabled(), newTestSyncer(f), reservedHostPortsFor(defaultListenAddr()), stopping)
+	handler := newHandlerReserving(f, authDisabled(), newTestSyncer(f), reservedHostPortsFor(defaultListenAddr(), 0), stopping)
 
 	rec := httptest.NewRecorder()
 	done := make(chan struct{})
@@ -410,7 +410,7 @@ func TestRedeployGateReadyAfterShutdownRollsBack(t *testing.T) {
 	f := &readyAfterShutdownFake{redeployControllerFake: newRedeployControllerFake()}
 	stopping, beginShutdown := context.WithCancel(context.Background())
 	defer beginShutdown()
-	handler := newHandlerReserving(f, authDisabled(), newTestSyncer(f), reservedHostPortsFor(defaultListenAddr()), stopping)
+	handler := newHandlerReserving(f, authDisabled(), newTestSyncer(f), reservedHostPortsFor(defaultListenAddr(), 0), stopping)
 
 	rec := httptest.NewRecorder()
 	done := make(chan struct{})

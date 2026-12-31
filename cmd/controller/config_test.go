@@ -25,14 +25,16 @@ func TestLoadControllerConfig(t *testing.T) {
 	token := randomTestToken(t)
 
 	tests := []struct {
-		name        string
-		env         map[string]string
-		wantAddr    string
-		wantFromEnv bool
-		wantAuth    bool
-		wantBase    string // "" means the default, localhost
-		wantBaseEnv bool
-		wantErr     string // substring; "" means success
+		// Empty wantBase and zero wantProxyPort mean the defaults (localhost, 8080).
+		name          string
+		env           map[string]string
+		wantAddr      string
+		wantFromEnv   bool
+		wantAuth      bool
+		wantBase      string
+		wantBaseEnv   bool
+		wantProxyPort uint16
+		wantErr       string // substring; "" means success
 	}{
 		{
 			name:     "defaults with explicit auth opt-out",
@@ -83,10 +85,21 @@ func TestLoadControllerConfig(t *testing.T) {
 			wantErr: "invalid ATLAS_CONTROLLER_ADDR",
 		},
 		{
-			name:     "proxy address is not read by the controller",
-			env:      map[string]string{appaddr.EnvProxyAddr: "0.0.0.0:8080", apiauth.EnvToken: token},
-			wantAddr: "127.0.0.1:9000",
-			wantAuth: true,
+			name:          "custom proxy address port is loaded",
+			env:           map[string]string{appaddr.EnvProxyAddr: "127.0.0.1:18080", apiauth.EnvToken: token},
+			wantAddr:      "127.0.0.1:9000",
+			wantAuth:      true,
+			wantProxyPort: 18080,
+		},
+		{
+			name:    "non-loopback proxy address refused",
+			env:     map[string]string{appaddr.EnvProxyAddr: "0.0.0.0:8080", apiauth.EnvToken: token},
+			wantErr: "invalid ATLAS_PROXY_ADDR",
+		},
+		{
+			name:    "empty proxy address refused",
+			env:     map[string]string{appaddr.EnvProxyAddr: "", apiauth.EnvToken: token},
+			wantErr: "invalid ATLAS_PROXY_ADDR",
 		},
 		{
 			name:     "token only",
@@ -132,7 +145,7 @@ func TestLoadControllerConfig(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
 				}
-				if cfg.auth.configured || cfg.addr != (listenAddr{}) || cfg.baseDomain != "" {
+				if cfg.auth.configured || cfg.addr != (listenAddr{}) || cfg.baseDomain != "" || cfg.proxyPort != 0 {
 					t.Errorf("configuration returned with an error")
 				}
 				for k, v := range tt.env {
@@ -162,6 +175,13 @@ func TestLoadControllerConfig(t *testing.T) {
 			if cfg.baseDomain != wantBase || cfg.baseFromEnv != tt.wantBaseEnv {
 				t.Errorf("base = (%q, %v), want (%q, %v)", cfg.baseDomain, cfg.baseFromEnv, wantBase, tt.wantBaseEnv)
 			}
+			wantProxyPort := tt.wantProxyPort
+			if wantProxyPort == 0 {
+				wantProxyPort = 8080
+			}
+			if cfg.proxyPort != wantProxyPort {
+				t.Errorf("proxyPort = %d, want %d", cfg.proxyPort, wantProxyPort)
+			}
 			if !cfg.auth.configured || cfg.auth.enabled != tt.wantAuth {
 				t.Errorf("auth configured=%v enabled=%v, want configured and enabled=%v",
 					cfg.auth.configured, cfg.auth.enabled, tt.wantAuth)
@@ -180,7 +200,7 @@ func TestServerCustomAddrKeepsHostAllowlist(t *testing.T) {
 	}
 
 	manager := &recordingManager{}
-	server := newServer(addr, manager, authDisabled(), newProxySyncer(context.Background(), manager))
+	server := newServer(addr, 0, manager, authDisabled(), newProxySyncer(context.Background(), manager))
 
 	if server.Addr != "127.0.0.1:19000" {
 		t.Fatalf("server.Addr = %q, want 127.0.0.1:19000", server.Addr)
@@ -248,7 +268,7 @@ func TestDeployRejectsReservedHostPorts(t *testing.T) {
 		for _, path := range []string{"/deploy", "/deploy/stream", "/redeploy/stream"} {
 			t.Run(tt.name+path, func(t *testing.T) {
 				manager := &recordingManager{}
-				server := newServer(tt.addr, manager, authDisabled(), newProxySyncer(context.Background(), manager))
+				server := newServer(tt.addr, 0, manager, authDisabled(), newProxySyncer(context.Background(), manager))
 				body := strings.Replace(securityValidSpec, `"host_port":8082`, `"host_port":`+tt.hostPort, 1)
 
 				rec := httptest.NewRecorder()
@@ -283,7 +303,7 @@ func TestNewServerZeroListenAddrPanics(t *testing.T) {
 	}()
 
 	manager := &recordingManager{}
-	newServer(listenAddr{}, manager, authDisabled(), newProxySyncer(context.Background(), manager))
+	newServer(listenAddr{}, 0, manager, authDisabled(), newProxySyncer(context.Background(), manager))
 }
 
 // TestNewServerHandBuiltListenAddrPanics checks that newServer re-applies
@@ -299,7 +319,7 @@ func TestNewServerHandBuiltListenAddrPanics(t *testing.T) {
 			}()
 
 			manager := &recordingManager{}
-			newServer(listenAddr{addr: addr}, manager, authDisabled(), newProxySyncer(context.Background(), manager))
+			newServer(listenAddr{addr: addr}, 0, manager, authDisabled(), newProxySyncer(context.Background(), manager))
 		})
 	}
 }

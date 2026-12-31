@@ -143,7 +143,7 @@ func startRunServer(t *testing.T, manager AppManager, timeouts shutdownTimeouts,
 	}
 
 	ctx, shutdown := context.WithCancel(context.Background())
-	server := newServer(defaultListenAddr(), manager, authDisabled(), syncer)
+	server := newServer(defaultListenAddr(), 0, manager, authDisabled(), syncer)
 	// runServer's own wait for handlers is bounded, so a test that lets it
 	// give up could leave a handler running, and logging, after the test
 	// returns. Track handlers here too, so cleanup can wait for them.
@@ -574,7 +574,7 @@ func TestRunServerServeErrorStopsSyncer(t *testing.T) {
 	// ctx is never canceled: only the serve error ends runServer.
 	done := make(chan error, 1)
 	go func() {
-		done <- runServer(context.Background(), ln, newServer(defaultListenAddr(), f, authDisabled(), syncer), syncer, stopSync, gracefulTimeouts)
+		done <- runServer(context.Background(), ln, newServer(defaultListenAddr(), 0, f, authDisabled(), syncer), syncer, stopSync, gracefulTimeouts)
 	}()
 
 	select {
@@ -596,13 +596,16 @@ func TestRunServerServeErrorStopsSyncer(t *testing.T) {
 
 func TestNewServerTimeouts(t *testing.T) {
 	m := &recordingManager{}
-	server := newServer(defaultListenAddr(), m, authDisabled(), newProxySyncer(context.Background(), m))
+	server := newServer(defaultListenAddr(), 0, m, authDisabled(), newProxySyncer(context.Background(), m))
 
 	if server.Addr != "127.0.0.1:9000" {
 		t.Errorf("Addr = %q, want loopback 127.0.0.1:9000", server.Addr)
 	}
 	if server.ReadHeaderTimeout != 5*time.Second {
 		t.Errorf("ReadHeaderTimeout = %v, want 5s", server.ReadHeaderTimeout)
+	}
+	if server.ReadTimeout != 30*time.Second {
+		t.Errorf("ReadTimeout = %v, want 30s", server.ReadTimeout)
 	}
 	if server.IdleTimeout != 120*time.Second {
 		t.Errorf("IdleTimeout = %v, want 120s", server.IdleTimeout)
@@ -645,7 +648,7 @@ func TestRunServerContextCanceledBeforeServe(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- runServer(ctx, ln, newServer(defaultListenAddr(), f, authDisabled(), syncer), syncer, stopSync, gracefulTimeouts)
+		done <- runServer(ctx, ln, newServer(defaultListenAddr(), 0, f, authDisabled(), syncer), syncer, stopSync, gracefulTimeouts)
 	}()
 
 	select {

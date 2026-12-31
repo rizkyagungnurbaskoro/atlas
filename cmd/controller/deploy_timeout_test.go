@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -153,5 +156,91 @@ func TestDeployRequestCancellation(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("deployment handler did not terminate")
+	}
+}
+
+type deployFuncManager struct {
+	AppManager
+	deploy func(ctx context.Context, spec atlasdocker.DeploySpec) (string, error)
+}
+
+func (m *deployFuncManager) DeployFromSpec(ctx context.Context, spec atlasdocker.DeploySpec) (string, error) {
+	return m.deploy(ctx, spec)
+}
+
+func TestDeployTimeoutReturns504(t *testing.T) {
+	const validBody = `{"name":"atlas-timeout-504","image":"nginx:alpine","host_port":8097,"container_port":80,"memory_mb":256,"cpus":0.5}`
+
+	tests := []struct {
+		name       string
+		reqTimeout time.Duration // 0 means no client deadline
+		deploy     func(ctx context.Context) (string, error)
+		wantStatus int
+		wantError  string
+	}{
+		{
+			name:       "manager returns DeadlineExceeded",
+			deploy:     func(ctx context.Context) (string, error) { return "", context.DeadlineExceeded },
+			wantStatus: http.StatusGatewayTimeout,
+			wantError:  "Gateway Timeout",
+		},
+		{
+			name: "manager wraps DeadlineExceeded",
+			deploy: func(ctx context.Context) (string, error) {
+				return "", fmt.Errorf("pull image: %w", context.DeadlineExceeded)
+			},
+			wantStatus: http.StatusGatewayTimeout,
+			wantError:  "Gateway Timeout",
+		},
+		{
+			name:       "request deadline expires with non-context manager error",
+			reqTimeout: 20 * time.Millisecond,
+			deploy: func(ctx context.Context) (string, error) {
+				<-ctx.Done()
+				return "", errors.New("docker engine call aborted")
+			},
+			wantStatus: http.StatusGatewayTimeout,
+			wantError:  "Gateway Timeout",
+		},
+		{
+			name:       "non-timeout failure still returns 500",
+			deploy:     func(ctx context.Context) (string, error) { return "", errors.New("unexpected engine failure") },
+			wantStatus: http.StatusInternalServerError,
+			wantError:  "Internal Server Error",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			manager := &deployFuncManager{deploy: func(ctx context.Context, _ atlasdocker.DeploySpec) (string, error) {
+				return tt.deploy(ctx)
+			}}
+
+			ctx := context.Background()
+			var cancel context.CancelFunc
+			if tt.reqTimeout > 0 {
+				ctx, cancel = context.WithTimeout(ctx, tt.reqTimeout)
+				defer cancel()
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/deploy", strings.NewReader(validBody)).WithContext(ctx)
+			rec := httptest.NewRecorder()
+			newRouter(manager).ServeHTTP(rec, req)
+
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d (body %q)", rec.Code, tt.wantStatus, rec.Body.String())
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+				t.Errorf("Content-Type = %q, want application/json", ct)
+			}
+
+			var body map[string]string
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode error body %q: %v", rec.Body.String(), err)
+			}
+			if len(body) != 1 || body["error"] != tt.wantError {
+				t.Errorf("body = %v, want single error key %q", body, tt.wantError)
+			}
+		})
 	}
 }

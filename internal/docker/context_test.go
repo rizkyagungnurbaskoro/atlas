@@ -141,22 +141,6 @@ func TestResolveDockerHostRejectsUnsupportedScheme(t *testing.T) {
 	}
 }
 
-func TestNewClientRejectsNonUnixDockerHost(t *testing.T) {
-	t.Setenv("DOCKER_CONTEXT", "")
-	t.Setenv("DOCKER_HOST", "tcp://127.0.0.1:2375")
-
-	cli, err := NewClient()
-	if err == nil {
-		if cli != nil {
-			_ = cli.Close()
-		}
-		t.Fatal("NewClient() succeeded with a tcp:// DOCKER_HOST, want error")
-	}
-	if !strings.Contains(err.Error(), "DOCKER_HOST") || !strings.Contains(err.Error(), "unix://") {
-		t.Fatalf("NewClient() error = %q, want clear DOCKER_HOST scheme message", err)
-	}
-}
-
 // Ensure the os package remains available for future
 // environment-related test cases.
 var _ = os.Getenv

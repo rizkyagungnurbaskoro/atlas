@@ -9,6 +9,7 @@
   --ink: #14191a;
   --muted: #424c4b;
   --rule: #9aa39f;
+  --idle: #6e7a75;
   --green: #0b6233;
   --red: #9c1c16;
   --amber: #7a4a00;
@@ -24,6 +25,7 @@
     --ink: #e4e8e4;
     --muted: #a8b3af;
     --rule: #55615e;
+    --idle: #75847f;
     --green: #5fd692;
     --red: #ff958a;
     --amber: #f2b552;
@@ -98,7 +100,7 @@ pre .amber { color: #ffc15e; }
 .diagram text.muted { fill: var(--muted); }
 .fence { fill: none; stroke: var(--rule); stroke-width: 2; stroke-dasharray: 2 7; }
 .track { fill: none; stroke: var(--ink); stroke-width: 6; stroke-linejoin: round; }
-.track.idle { stroke: var(--rule); stroke-width: 4; stroke-dasharray: 10 8; }
+.track.idle { stroke: var(--idle); stroke-width: 4; stroke-dasharray: 10 8; }
 .station { fill: var(--panel); stroke: var(--ink); stroke-width: 2.5; }
 .station.dropped { stroke: var(--rule); stroke-dasharray: 6 5; }
 .lamp { stroke: var(--ink); stroke-width: 2.5; }
@@ -151,7 +153,7 @@ img { display: block; width: 100%; height: auto; border: 2px solid var(--ink); }
 .limits dt { font-weight: 700; }
 .limits dd { margin: 0; }
 
-footer { border-top: 2px solid var(--ink); padding-block: 2rem 3rem; font-size: 0.875rem; }
+footer { border-top: 2px solid var(--ink); margin-inline: 1.25rem; padding-block: 2rem 3rem; font-size: 0.875rem; }
 footer ul { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
 
 @media (max-width: 47.99rem) {
@@ -168,12 +170,13 @@ footer ul { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
 }
 @media (min-width: 64rem) {
   body { display: grid; grid-template-columns: 13rem minmax(0, 1fr); }
-  .rail { position: sticky; top: 0; align-self: start; height: 100vh; padding: 2rem 1.25rem; border-bottom: 0; border-right: 2px solid var(--ink); display: flex; flex-direction: column; }
+  .rail { grid-row: 1 / span 2; position: sticky; top: 0; align-self: start; height: 100vh; padding: 2rem 1.25rem; border-bottom: 0; border-right: 2px solid var(--ink); display: flex; flex-direction: column; }
   .rail ul { display: block; margin-top: 2.5rem; }
   .rail li { border-top: 1px solid var(--rule); }
   .rail ul a { display: block; padding-block: 0.6rem; text-decoration: none; }
   .rail ul a:hover { text-decoration: underline; }
   .fineprint { display: block; margin-top: auto; }
+  footer { grid-column: 2; margin-inline: 3rem; max-width: 68rem; }
   main { padding-inline: 3rem; max-width: 74rem; }
   #quickstart { margin-inline: -3rem; padding-inline: 3rem; }
   .opening { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }

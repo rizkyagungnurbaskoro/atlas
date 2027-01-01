@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/moby/moby/api/types/container"
@@ -36,6 +37,17 @@ func TestInspectAppReadinessFields(t *testing.T) {
 			wantJSON: `{"id":"` + readyAppID + `","name":"/demo","image":"","state":"exited","running":false,` +
 				`"restart_count":4,"health":"unhealthy","exit_code":2}`,
 		},
+		{
+			name: "created before hardening",
+			modify: func(c *container.InspectResponse) {
+				c.HostConfig = &container.HostConfig{}
+			},
+			want: AppDetail{ID: readyAppID, Name: "/demo", State: "running", Running: true,
+				HardeningGaps: []string{"capabilities not dropped", "capability allow-list", "no-new-privileges", "pids limit"}},
+			wantJSON: `{"id":"` + readyAppID + `","name":"/demo","image":"","state":"running","running":true,` +
+				`"restart_count":0,"exit_code":0,` +
+				`"hardening_gaps":["capabilities not dropped","capability allow-list","no-new-privileges","pids limit"]}`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -54,7 +66,7 @@ func TestInspectAppReadinessFields(t *testing.T) {
 			if err != nil {
 				t.Fatalf("InspectApp: %v", err)
 			}
-			if *got != tt.want {
+			if !reflect.DeepEqual(*got, tt.want) {
 				t.Errorf("InspectApp = %+v, want %+v", *got, tt.want)
 			}
 			encoded, err := json.Marshal(got)

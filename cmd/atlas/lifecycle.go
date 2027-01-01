@@ -101,6 +101,7 @@ func appActionTo(w io.Writer, baseURL, name, action string) error {
 	var result struct {
 		Status      string `json:"status"`
 		ContainerID string `json:"container_id"`
+		ProxySync   string `json:"proxy_sync"`
 		// Readiness fields are reported after start and restart by
 		// controllers since M8; absent otherwise.
 		Readiness       string `json:"readiness"`
@@ -117,6 +118,9 @@ func appActionTo(w io.Writer, baseURL, name, action string) error {
 	readiness := readinessToken(result.Readiness)
 	if readiness != "" {
 		fmt.Fprintf(w, "Readiness:   %s\n", readiness)
+	}
+	if proxySync := readinessToken(result.ProxySync); proxySync != "" {
+		fmt.Fprintf(w, "Proxy sync:  %s\n", proxySync)
 	}
 	printReadinessWarning(w, name, readiness, readinessToken(result.ReadinessReason))
 

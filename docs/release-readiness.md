@@ -136,7 +136,7 @@ Fixed findings are listed with their tests in
 | R-11 | — | (Closed: `atlas apps logs` is now checked by the e2e) | — | — | — | — |
 | R-12 | P3 | Lifecycle and rollback CLI output does not show `proxy_sync` | A failed sync is visible only in the API, the logs and `/proxy/status` | Print it (additive) | go-engineer | — |
 | R-13 | P3 | `infra/nginx/*` is stale; `cmd/proxycheck` mutating flags; Docker types in `cmd/controller/reconcile.go`; one-shot startup scan | Maintainability | Backlog | architect | — |
-| R-14 | P3 | No Dependabot or Renovate, and govulncheck runs only on PRs and pushes | A vulnerability disclosed after a release goes unnoticed until the next PR | Owner decision on Dependabot (it opens PRs automatically); a scheduled govulncheck workflow | owner + platform-engineer | — |
+| R-14 | P3 | No Dependabot or Renovate. **Scheduled scan addressed (pending review/merge):** `.github/workflows/govulncheck-scheduled.yml` runs govulncheck v1.9.0 weekly (Mondays 03:17 UTC) and on `workflow_dispatch`; it has not run yet | A disclosure can go unnoticed until the next successful scan: about a week if every run succeeds, longer if a run fails, is delayed or is disabled; dependency updates stay manual. GitHub runs schedules only from the default branch and disables them in a public repository after 60 days without activity | Still open: owner decision on Dependabot (it opens PRs automatically) | owner + platform-engineer | — |
 | R-15 | P2 | Licence and disclosure policy. Found by the reviewer (F2). **Addressed by #37:** `LICENSE` (Apache-2.0, approved by the owner) and `SECURITY.md` (GitHub private vulnerability reporting, to be enabled once the repository is public; GitHub offers it only for public repositories) | Until reporting is enabled, reporters have no private channel | Owner enables private vulnerability reporting right after making the repository public | owner | Public |
 | R-17 | P3 | Supported-environment claims are wider than tested. Runtime is tested on linux/amd64 and cgroup v2 only: Docker 28.0.4 (integration/e2e) and 29.10.1 (VM) | arm64 runtime, cgroup v1 (PID and swap limits), rootless Docker and userns-remap are unproven | Narrow the documented claims, or add a CI matrix | platform-engineer | — (recommended before public; see Public release conditions, item 3) |
 | R-18 | P3 | Deleting `<app>_previous` checks only "managed and stopped"; the D5-only rule lives in the startup hint and the docs | An operator who ignores the hint can discard the last working version in D3, D4 or D6 (containers only; volumes kept) | Refuse with 409 unless `<app>` is owned and running, plus an ADR-0009 note | go-engineer + architect | — |
@@ -199,7 +199,9 @@ Run on the merged `main` commit that would be tagged.
 - [ ] govulncheck clean on the release toolchain (CI log shows the Go
       version).
 - [ ] A scheduled govulncheck workflow exists (R-14), so a disclosure
-      after the release is caught without waiting for a PR.
+      after the release is caught without waiting for a PR
+      (`govulncheck-scheduled.yml`: confirm it is enabled and its latest
+      run is green; Dependabot is still open).
 - [ ] `nginx -v` recorded for the proxy pin, and the legacy list
       contains every pin ever shipped.
 - [ ] `scripts/build.sh` reproducible: two builds give identical

@@ -133,7 +133,7 @@ pre .amber { color: #ffc15e; }
 /* The page has two things to do, try the route and run it. Quickstart gets the panel surface; reference sections stay quiet. */
 #quickstart { background: var(--panel); margin-inline: -1.25rem; padding-inline: 1.25rem; }
 #quickstart h2 { font-size: 2rem; }
-#does h2, #how h2, #limits h2, #dashboard h2 { font-size: 1.15rem; }
+#does h2, #how h2, #limits h2, #dashboard h2 { font-size: 1.3rem; }
 .steps pre + pre, .steps .copy + .copy { margin-top: 0.5rem; }
 .copy { position: relative; }
 .copy pre { padding-top: 3rem; }

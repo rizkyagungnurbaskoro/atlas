@@ -3,6 +3,8 @@
 **A small, self-hosted Platform as a Service for one machine, built with
 Go, Docker Engine and Nginx.**
 
+Website: https://atlas-selfhosted-paas.netlify.app
+
 Atlas deploys containerized applications from a short JSON spec, routes
 each one at its own hostname, checks that it actually serves HTTP, and
 rolls a failed redeploy back to the previous version. You drive it from
@@ -301,7 +303,7 @@ More: [runtime](docs/runtime.md), [dashboard troubleshooting](docs/dashboard.md#
 
 The [documentation index](docs/README.md) lists everything, including
 the architecture decision records in [docs/adr](docs/adr).
-A static [promo page](website/index.html) lives in `website/`; open it from a local clone.
+The [promo page](https://atlas-selfhosted-paas.netlify.app) is static; its source is in [`website/`](website/index.html).
 
 ## Contributing
 

@@ -301,6 +301,7 @@ More: [runtime](docs/runtime.md), [dashboard troubleshooting](docs/dashboard.md#
 
 The [documentation index](docs/README.md) lists everything, including
 the architecture decision records in [docs/adr](docs/adr).
+A static [promo page](website/index.html) lives in `website/`; open it from a local clone.
 
 ## Contributing
 

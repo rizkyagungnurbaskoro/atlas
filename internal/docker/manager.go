@@ -374,13 +374,15 @@ func (m *Manager) DeployFromSpecWithProgress(
 	}
 
 	// Step 2: Check whether the application already exists.
-	_, err = m.client.ContainerInspect(
+	existing, err := m.client.ContainerInspect(
 		ctx,
 		spec.Name,
 		client.ContainerInspectOptions{},
 	)
 
-	if err == nil {
+	// Docker also resolves a reference by ID prefix, so a short hex name
+	// can return another container; only the exact name is a conflict.
+	if err == nil && existing.Container.Name == "/"+spec.Name {
 		return "", fmt.Errorf(
 			"%w: application %s already exists",
 			ErrConflict,
@@ -388,7 +390,7 @@ func (m *Manager) DeployFromSpecWithProgress(
 		)
 	}
 
-	if !errdefs.IsNotFound(err) {
+	if err != nil && !errdefs.IsNotFound(err) {
 		return "", fmt.Errorf("check existing application: %w", err)
 	}
 

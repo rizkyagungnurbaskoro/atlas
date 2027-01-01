@@ -236,13 +236,18 @@ func TestRollbackAppTo(t *testing.T) {
 			body: `{"status":"rolled_back","container_id":"` + cliOldID + `","removed_container_id":"` + cliNewID +
 				`","proxy_sync":"synced","readiness":"ready","readiness_reason":""}`,
 			wantOut: []string{"Application:  demo", "Status:       rolled_back", "Container ID: " + cliOldID,
-				"Removed:      " + cliNewID, "Readiness:    ready"},
+				"Removed:      " + cliNewID, "Readiness:    ready", "Proxy sync:   synced"},
+		},
+		{
+			name: "restored but proxy sync failed", status: http.StatusOK, contentType: "application/json",
+			body:    `{"status":"rolled_back","container_id":"` + cliOldID + `","removed_container_id":"","proxy_sync":"failed"}`,
+			wantOut: []string{"Status:       rolled_back", "Proxy sync:   failed"},
 		},
 		{
 			name: "restored without a candidate, not ready", status: http.StatusOK, contentType: "application/json",
 			body:    `{"status":"rolled_back","container_id":"` + cliOldID + `","removed_container_id":"","readiness":"not_ready","readiness_reason":"timeout"}`,
 			wantOut: []string{"Readiness:    not_ready", "Warning: application is not ready (timeout); check: atlas apps logs demo"},
-			notOut:  []string{"Removed:"},
+			notOut:  []string{"Removed:", "Proxy sync:"},
 		},
 		{
 			name: "no previous version", status: http.StatusNotFound, contentType: "application/json",

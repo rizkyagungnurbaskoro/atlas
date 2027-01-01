@@ -107,7 +107,7 @@ func TestAppActionReadinessOutput(t *testing.T) {
 			name:   "ready",
 			action: "start",
 			body:   `{"status":"running","container_id":"demo","proxy_sync":"synced","readiness":"ready","readiness_reason":""}`,
-			want:   "Application: demo\nStatus:      running\nReadiness:   ready\n",
+			want:   "Application: demo\nStatus:      running\nReadiness:   ready\nProxy sync:  synced\n",
 		},
 		{
 			name:   "not ready after restart",
@@ -124,10 +124,22 @@ func TestAppActionReadinessOutput(t *testing.T) {
 				"Warning: application readiness is unknown (canceled); check: atlas apps logs demo\n",
 		},
 		{
-			name:   "stop is unchanged",
+			name:   "stop",
 			action: "stop",
 			body:   `{"status":"stopped","container_id":"demo","proxy_sync":"synced"}`,
-			want:   "Application: demo\nStatus:      stopped\n",
+			want:   "Application: demo\nStatus:      stopped\nProxy sync:  synced\n",
+		},
+		{
+			name:   "stop with failed proxy sync",
+			action: "stop",
+			body:   `{"status":"stopped","container_id":"demo","proxy_sync":"failed"}`,
+			want:   "Application: demo\nStatus:      stopped\nProxy sync:  failed\n",
+		},
+		{
+			name:   "delete with deferred proxy sync",
+			action: "delete",
+			body:   `{"status":"deleted","container_id":"demo","proxy_sync":"deferred"}`,
+			want:   "Application: demo\nStatus:      deleted\nProxy sync:  deferred\n",
 		},
 	}
 
@@ -169,6 +181,12 @@ func TestPrintAppDetail(t *testing.T) {
 			name: "restarts and health",
 			app:  AppDetail{ID: "cid", Name: "/demo", Image: "nginx", State: "running", Running: true, RestartCount: &restarts, Health: "healthy"},
 			want: base + "Restarts: 2\nHealth:  healthy\n",
+		},
+		{
+			name: "hardening gaps",
+			app: AppDetail{ID: "cid", Name: "/demo", Image: "nginx", State: "running", Running: true, RestartCount: &restarts, Health: "healthy",
+				HardeningGaps: []string{"capabilities not dropped", "pids limit\x1b"}},
+			want: base + "Restarts: 2\nHealth:  healthy\nHardening gaps: capabilities not dropped, pids limit\\x1b (redeploy to apply)\n",
 		},
 	}
 	for _, tt := range tests {

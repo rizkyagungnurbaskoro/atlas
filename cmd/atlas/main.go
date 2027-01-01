@@ -120,6 +120,8 @@ type AppDetail struct {
 	// RestartCount and Health are reported by controllers since M8.
 	RestartCount *int   `json:"restart_count"`
 	Health       string `json:"health"`
+	// HardeningGaps is absent for hardened apps and older controllers.
+	HardeningGaps []string `json:"hardening_gaps"`
 }
 
 // AppLogs represents application log output.
@@ -348,6 +350,10 @@ func printAppDetail(w io.Writer, app AppDetail) {
 	}
 	if health := readinessToken(app.Health); health != "" {
 		fmt.Fprintf(w, "Health:  %s\n", health)
+	}
+	if len(app.HardeningGaps) > 0 {
+		fmt.Fprintf(w, "Hardening gaps: %s (redeploy to apply)\n",
+			terminalSafe(strings.Join(app.HardeningGaps, ", ")))
 	}
 }
 

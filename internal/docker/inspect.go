@@ -23,6 +23,9 @@ type AppDetail struct {
 	// ExitCode is the last exit code; 0 while the container has not
 	// exited.
 	ExitCode int `json:"exit_code"`
+	// HardeningGaps names the runtime hardening settings the container
+	// lacks; empty for a container created with the current policy.
+	HardeningGaps []string `json:"hardening_gaps,omitempty"`
 }
 
 // InspectApp retrieves information about an Atlas-managed container.
@@ -72,5 +75,7 @@ func (m *Manager) InspectApp(
 		RestartCount: c.RestartCount,
 		Health:       health,
 		ExitCode:     c.State.ExitCode,
+
+		HardeningGaps: appHardeningGaps(c.HostConfig),
 	}, nil
 }

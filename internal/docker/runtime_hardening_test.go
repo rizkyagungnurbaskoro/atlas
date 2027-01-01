@@ -418,3 +418,30 @@ func TestProxyImagePinMatchesScripts(t *testing.T) {
 		}
 	}
 }
+
+func TestAppHardeningGaps(t *testing.T) {
+	hardened := &container.HostConfig{}
+	hardened.Memory = 128 * 1024 * 1024
+	applyAppHardening(hardened)
+	if got := appHardeningGaps(hardened); got != nil {
+		t.Errorf("hardened app gaps = %q, want none", got)
+	}
+
+	unlimited := &container.HostConfig{}
+	applyAppHardening(unlimited)
+	if got := appHardeningGaps(unlimited); got != nil {
+		t.Errorf("hardened app without memory limit gaps = %q, want none", got)
+	}
+
+	legacy := &container.HostConfig{}
+	legacy.Memory = 128 * 1024 * 1024
+	legacy.MemorySwap = 2 * legacy.Memory
+	want := []string{"capabilities not dropped", "capability allow-list", "no-new-privileges", "pids limit", "swap not disabled"}
+	if got := appHardeningGaps(legacy); !reflect.DeepEqual(got, want) {
+		t.Errorf("legacy app gaps = %q, want %q", got, want)
+	}
+
+	if got := appHardeningGaps(nil); got != nil {
+		t.Errorf("nil host config gaps = %q, want none", got)
+	}
+}

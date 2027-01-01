@@ -277,6 +277,7 @@ func rollbackAppTo(w io.Writer, baseURL, name string) error {
 		RemovedContainerID string `json:"removed_container_id"`
 		Readiness          string `json:"readiness"`
 		ReadinessReason    string `json:"readiness_reason"`
+		ProxySync          string `json:"proxy_sync"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return fmt.Errorf("decode response: %w", err)
@@ -293,6 +294,9 @@ func rollbackAppTo(w io.Writer, baseURL, name string) error {
 	readiness := readinessToken(result.Readiness)
 	if readiness != "" {
 		fmt.Fprintf(w, "Readiness:    %s\n", readiness)
+	}
+	if proxySync := readinessToken(result.ProxySync); proxySync != "" {
+		fmt.Fprintf(w, "Proxy sync:   %s\n", proxySync)
 	}
 	printReadinessWarning(w, name, readiness, readinessToken(result.ReadinessReason))
 

@@ -331,6 +331,8 @@ export interface components {
             health?: string;
             /** @description Last exit code; 0 while the container has not exited. */
             exit_code: number;
+            /** @description Runtime hardening settings the container lacks, typically because it was created before hardening and not redeployed since; present only when there is at least one. */
+            hardening_gaps?: string[];
         };
         AppLogs: {
             /** @description The reference from the path, as given. */

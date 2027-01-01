@@ -667,7 +667,12 @@
             "type": "string",
             "description": "Docker health status (for example starting, healthy or unhealthy); present only when the image defines a health check."
           },
-          "exit_code": { "type": "integer", "description": "Last exit code; 0 while the container has not exited." }
+          "exit_code": { "type": "integer", "description": "Last exit code; 0 while the container has not exited." },
+          "hardening_gaps": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Runtime hardening settings the container lacks, typically because it was created before hardening and not redeployed since; present only when there is at least one."
+          }
         }
       },
       "AppLogs": {

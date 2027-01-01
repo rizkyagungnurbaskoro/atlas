@@ -224,6 +224,32 @@ func proxyHardeningGaps(hc *container.HostConfig) []string {
 		return []string{"host configuration unavailable"}
 	}
 
+	gaps := hardeningGaps(hc, proxyCapAdd, proxyPidsLimit)
+	if hc.Memory <= 0 || hc.Memory > proxyMemoryBytes || hc.MemorySwap != hc.Memory {
+		gaps = append(gaps, "memory limit")
+	}
+	return gaps
+}
+
+// appHardeningGaps lists, in a stable order, the application hardening
+// settings hc lacks, which is the case for a container created before
+// hardening and not redeployed since. It is read-only. The memory limit
+// is the application's own choice; only swap on top of it is a gap. A
+// nil hc yields no claim.
+func appHardeningGaps(hc *container.HostConfig) []string {
+	if hc == nil {
+		return nil
+	}
+
+	gaps := hardeningGaps(hc, appCapAdd, appPidsLimit)
+	if hc.Memory > 0 && hc.MemorySwap != hc.Memory {
+		gaps = append(gaps, "swap not disabled")
+	}
+	return gaps
+}
+
+// hardeningGaps checks the settings applications and the proxy share.
+func hardeningGaps(hc *container.HostConfig, capAdd []string, pidsLimit int64) []string {
 	var gaps []string
 	if hc.Privileged {
 		gaps = append(gaps, "privileged")
@@ -231,18 +257,15 @@ func proxyHardeningGaps(hc *container.HostConfig) []string {
 	if !sameCapabilities(hc.CapDrop, []string{"ALL"}) {
 		gaps = append(gaps, "capabilities not dropped")
 	}
-	if !sameCapabilities(hc.CapAdd, proxyCapAdd) {
+	if !sameCapabilities(hc.CapAdd, capAdd) {
 		gaps = append(gaps, "capability allow-list")
 	}
 	if !slices.Contains(hc.SecurityOpt, runtimeNoNewPrivileges) &&
 		!slices.Contains(hc.SecurityOpt, "no-new-privileges") {
 		gaps = append(gaps, "no-new-privileges")
 	}
-	if hc.PidsLimit == nil || *hc.PidsLimit <= 0 || *hc.PidsLimit > proxyPidsLimit {
+	if hc.PidsLimit == nil || *hc.PidsLimit <= 0 || *hc.PidsLimit > pidsLimit {
 		gaps = append(gaps, "pids limit")
-	}
-	if hc.Memory <= 0 || hc.Memory > proxyMemoryBytes || hc.MemorySwap != hc.Memory {
-		gaps = append(gaps, "memory limit")
 	}
 	return gaps
 }

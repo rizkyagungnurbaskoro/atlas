@@ -4,131 +4,92 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Atlas: container deploys on one machine</title>
-<meta name="description" content="Atlas runs an app from a JSON spec on one machine, routes it by hostname and rolls a failed redeploy back. Early release, Apache-2.0.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' fill='%2315191a'/%3E%3Cpath d='M3 16h18M8 16l6-8h7' fill='none' stroke='%2357d38c' stroke-width='3'/%3E%3C/svg%3E">
+<title>Atlas: redeploys keep the old version until the new one answers</title>
+<meta name="description" content="Atlas runs a container from a JSON spec on one machine, routes it by hostname and keeps the old version until a new one answers. Early release, Apache-2.0.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%232a31c9'/%3E%3Cpath d='M4 17h16M8 17l6-9h6' fill='none' stroke='%23ffc533' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<header class="rail">
-  <a class="brand" href="#main">Atlas</a>
-  <nav aria-label="Page sections">
-    <ul>
-      <li><a href="#does">What it does</a></li>
-      <li><a href="#how">How it works</a></li>
-      <li><a href="#quickstart">Quickstart</a></li>
-      <li><a href="#dashboard">Dashboard</a></li>
-      <li><a href="#limits">Limitations</a></li>
-    </ul>
-  </nav>
-  <p class="fineprint">v0.2.x, early release<br>Apache-2.0</p>
-</header>
+<div class="field">
+  <header class="top wrap">
+    <a class="brand" href="#main">Atlas</a>
+    <nav aria-label="Page sections">
+      <ul>
+        <li><a href="#does">What it does</a></li>
+        <li><a href="#how">How it works</a></li>
+        <li><a href="#quickstart">Quickstart</a></li>
+        <li><a href="#limits">Limitations</a></li>
+      </ul>
+    </nav>
+  </header>
+</div>
 
 <main id="main" tabindex="-1">
-  <section class="opening" aria-labelledby="title">
-    <h1 id="title">Atlas deploys containers on one machine, and brings the old version back if the new one never answers.</h1>
-    <div class="aside">
-      <p>You write a short JSON spec. Atlas runs it with Docker, gives it a hostname behind Nginx and checks that it serves HTTP. It listens on loopback only.</p>
+<div class="field">
+  <section class="hero wrap" aria-labelledby="title">
+    <div class="pitch">
+      <h1 id="title">Your old version is kept until the new one answers.</h1>
+      <p class="lead">Atlas is a self-hosted platform for one machine. Give it a JSON spec and it runs your container, gives it a hostname and checks that it answers.</p>
       <p><a class="button" href="https://github.com/rizkyagungnurbaskoro/atlas">Get started on GitHub</a></p>
-      <p class="muted">No built-in HTTPS and no clustering.</p>
+      <p class="honest">Early release, v0.2.x. One host, managed over loopback, no built-in HTTPS. Apache-2.0.</p>
     </div>
 
-    <div class="board" role="group" aria-labelledby="levers-title">
-      <h2 id="levers-title">Send a spec and watch the route</h2>
+    <div class="demo" role="group" aria-label="Send a spec and watch the route">
       <input type="radio" name="spec" id="send-good" checked>
-      <label for="send-good"><span class="lever" aria-hidden="true"></span>hello.json, which answers</label>
+      <label for="send-good"><span class="lever" aria-hidden="true"></span><span><b>Deploy</b> <small>hello.json answers</small></span></label>
       <input type="radio" name="spec" id="send-broken">
-      <label for="send-broken"><span class="lever" aria-hidden="true"></span>hello-broken.json, which never does</label>
+      <label for="send-broken"><span class="lever" aria-hidden="true"></span><span><b>Break it</b> <small>hello-broken.json never does</small></span></label>
 
-      <div class="panel">
-        <figure class="diagram">
-          <svg class="wide" viewBox="0 0 960 300" aria-hidden="true">
-            <rect class="fence" x="8" y="8" width="944" height="284"/>
-            <text class="small" x="24" y="32">one machine, loopback only</text>
-            <g class="only-good">
-              <path class="track live" pathLength="1" d="M150 150H390L440 80H720L780 150H830"/>
-              <path class="track idle" d="M390 150L440 225H500"/>
-              <text class="small muted" x="510" y="230">no previous version yet</text>
-              <circle class="lamp green" cx="668" cy="80" r="11"/>
-              <text class="small" x="668" y="58" text-anchor="middle">ready</text>
-              <rect class="station" x="470" y="55" width="160" height="50"/>
-              <text x="550" y="86" text-anchor="middle">hello</text>
-            </g>
-            <g class="only-broken">
-              <path class="track live" pathLength="1" d="M150 150H390L440 225H720L780 150H830"/>
-              <path class="track idle" d="M390 150L440 80H720L780 150"/>
-              <circle class="lamp red" cx="668" cy="80" r="11"/>
-              <text class="small" x="668" y="58" text-anchor="middle">HTTP 404</text>
-              <rect class="station dropped" x="470" y="55" width="160" height="50"/>
-              <text class="muted" x="550" y="86" text-anchor="middle">new, removed</text>
-              <circle class="lamp amber" cx="668" cy="225" r="11"/>
-              <text class="small" x="668" y="262" text-anchor="middle">restored</text>
-              <rect class="station" x="470" y="200" width="160" height="50"/>
-              <text x="550" y="231" text-anchor="middle">previous hello</text>
-            </g>
-            <rect class="station" x="30" y="125" width="120" height="50"/>
-            <text class="only-good" x="90" y="156" text-anchor="middle">hello.json</text>
-            <text class="only-broken" x="90" y="151" text-anchor="middle">hello-</text>
-            <text class="only-broken" x="90" y="169" text-anchor="middle">broken.json</text>
-            <rect class="station" x="210" y="125" width="140" height="50"/>
-            <text x="280" y="156" text-anchor="middle">Controller</text>
-            <text class="small muted" x="280" y="197" text-anchor="middle">127.0.0.1:9000</text>
-            <rect class="station" x="790" y="125" width="140" height="50"/>
-            <text x="860" y="156" text-anchor="middle">atlas-proxy</text>
-            <text class="small muted" x="860" y="197" text-anchor="middle">127.0.0.1:8080</text>
-            <text class="small" x="934" y="114" text-anchor="end">hello.localhost:8080</text>
-          </svg>
-          <svg class="tall" viewBox="0 0 340 470" aria-hidden="true">
-            <rect class="fence" x="4" y="4" width="332" height="462"/>
-            <text class="small" x="16" y="28">one machine, loopback only</text>
-            <g class="only-good">
-              <path class="track live" pathLength="1" d="M170 90V160L90 210V320L170 370V390"/>
-              <path class="track idle" d="M170 160L250 210V230"/>
-              <text class="small muted" x="250" y="254" text-anchor="middle">no previous</text>
-              <circle class="lamp green" cx="90" cy="300" r="11"/>
-              <text class="small" x="72" y="305" text-anchor="end">ready</text>
-              <rect class="station" x="24" y="220" width="132" height="48"/>
-              <text x="90" y="250" text-anchor="middle">hello</text>
-            </g>
-            <g class="only-broken">
-              <path class="track live" pathLength="1" d="M170 90V160L250 210V320L170 370V390"/>
-              <path class="track idle" d="M170 160L90 210V320L170 370"/>
-              <circle class="lamp red" cx="90" cy="300" r="11"/>
-              <text class="small" x="72" y="305" text-anchor="end">404</text>
-              <rect class="station dropped" x="24" y="220" width="132" height="48"/>
-              <text class="muted" x="90" y="250" text-anchor="middle">removed</text>
-              <circle class="lamp amber" cx="250" cy="300" r="11"/>
-              <text class="small" x="268" y="305">restored</text>
-              <rect class="station" x="184" y="220" width="132" height="48"/>
-              <text x="250" y="250" text-anchor="middle">previous</text>
-            </g>
-            <rect class="station" x="100" y="46" width="140" height="44"/>
-            <text class="only-good" x="170" y="74" text-anchor="middle">hello.json</text>
-            <text class="only-broken small" x="170" y="73" text-anchor="middle">hello-broken.json</text>
-            <rect class="station" x="100" y="108" width="140" height="44"/>
-            <text x="170" y="136" text-anchor="middle">Controller</text>
-            <rect class="station" x="100" y="388" width="140" height="44"/>
-            <text x="170" y="416" text-anchor="middle">atlas-proxy</text>
-            <text class="small" x="170" y="454" text-anchor="middle">hello.localhost:8080</text>
-          </svg>
-          <figcaption class="only-good">The first deploy of <code>hello</code>. The readiness check passes and the route is synchronized to the new container.</figcaption>
-          <figcaption class="only-broken">A redeploy whose readiness path does not exist. Atlas removes the new version and starts the previous container again. Any redeploy has a short downtime between stop and start.</figcaption>
-        </figure>
+      <figure class="route">
+        <svg viewBox="0 0 600 182" aria-hidden="true">
+          <g class="only-good">
+            <path class="track idle" d="M140 91H168L200 147H404L436 91H460"/>
+            <path class="track live" pathLength="1" d="M140 91H168L200 35H404L436 91H460"/>
+            <rect class="node" x="222" y="11" width="160" height="48" rx="10"/>
+            <text class="in" x="302" y="42">hello</text>
+            <circle class="lamp green" cx="380" cy="13" r="10"/>
+            <text x="302" y="84">ready</text>
+            <text class="faint" x="302" y="128">no previous version yet</text>
+          </g>
+          <g class="only-broken">
+            <path class="track idle" d="M140 91H168L200 35H404L436 91H460"/>
+            <path class="track live" pathLength="1" d="M140 91H168L200 147H404L436 91H460"/>
+            <rect class="node dropped" x="222" y="11" width="160" height="48" rx="10"/>
+            <text x="302" y="42">new, removed</text>
+            <circle class="lamp red" cx="380" cy="13" r="10"/>
+            <text x="302" y="84">HTTP 404</text>
+            <rect class="node" x="222" y="123" width="160" height="48" rx="10"/>
+            <text class="in" x="302" y="154">previous hello</text>
+            <circle class="lamp amber" cx="380" cy="125" r="10"/>
+            <text x="302" y="114">restored</text>
+          </g>
+          <rect class="node" x="2" y="67" width="138" height="48" rx="10"/>
+          <text class="in" x="71" y="98">Controller</text>
+          <rect class="node" x="460" y="67" width="138" height="48" rx="10"/>
+          <text class="in" x="529" y="98">atlas-proxy</text>
+          <text class="port" x="71" y="142">127.0.0.1:9000</text>
+          <text class="port" x="529" y="142">127.0.0.1:8080</text>
+        </svg>
+        <figcaption class="only-good">First deploy: the readiness check passes and the route points at the new container.</figcaption>
+        <figcaption class="only-broken">The readiness path does not exist, so Atlas restores the previous container. If rollback itself fails, you recover by hand. Every redeploy has a short downtime.</figcaption>
+      </figure>
 
-        <pre class="only-good" tabindex="0" aria-label="Quickstart output for the first deploy"><code>[DEPLOYMENT] Deployment accepted
-[IMAGE] Checking image: nginx:stable-alpine
+      <pre class="term only-good" tabindex="0" aria-label="Quickstart output for the first deploy"><code><b class="cmd">$ atlas apps deploy --file hello.json</b>
+[DEPLOYMENT] Deployment accepted
 [IMAGE] Using cached image: nginx:stable-alpine
 [VOLUME] Preparing volume: hello-data
-[CONTAINER] Creating container: hello
 [CONTAINER] Container created: hello
-[CONTAINER] Starting container: hello
 [CONTAINER] Container started: hello
 [READINESS] Waiting for application readiness (timeout 30s)
 <b class="green">[READINESS] Application is ready</b>
-[PROXY] Proxy routes synchronized</code></pre>
-        <pre class="only-broken" tabindex="0" aria-label="Quickstart output for the failed redeploy"><code>…
+[PROXY] Proxy routes synchronized
+
+Application deployed successfully!
+URL:          http://hello.localhost:8080</code></pre>
+      <pre class="term only-broken" tabindex="0" aria-label="Quickstart output for the failed redeploy"><code><b class="cmd">$ atlas apps redeploy --file hello-broken.json</b>
+…
 <b class="red">[READINESS] Application not ready: HTTP status 404</b>
 [ROLLBACK] New version did not pass the readiness check; rolling back
 …
@@ -137,28 +98,48 @@
 [PROXY] …
 
 Previous version restored.
-Readiness:    ready
-Container ID: …
-Error: redeploy failed: Redeploy failed; the previous version was restored
-exit=1</code></pre>
-      </div>
+Error: redeploy failed: Redeploy failed; the previous version was restored</code></pre>
     </div>
   </section>
+</div>
 
-  <section id="does" aria-labelledby="does-title">
-    <h2 id="does-title">What it does, and where each part stops</h2>
-    <table class="routes">
-      <thead><tr><th scope="col">Part</th><th scope="col">What Atlas does</th><th scope="col">Where it stops</th></tr></thead>
-      <tbody>
-        <tr><th scope="row">JSON spec</th><td>Validates image, ports, memory and CPU limits, environment and named volumes, then pulls the image if it is missing.</td><td>One host. Every app shares one Docker bridge network.</td></tr>
-        <tr><th scope="row">Hostname routing</th><td>Serves each app at <code>&lt;name&gt;.localhost:8080</code> by default. Nginx config is checked with <code>nginx -t</code> and the old one is restored if it fails.</td><td>Plain HTTP. No WebSockets through the proxy.</td></tr>
-        <tr><th scope="row">Readiness check</th><td>After deploy, start, restart and redeploy, reports whether the app serves HTTP.</td><td>The check has a time limit.</td></tr>
-        <tr><th scope="row">Rollback</th><td>Keeps the previous container, stopped, until the new one passes. <code>atlas apps rollback</code> recovers an interrupted redeploy.</td><td>Containers are restored. Volume data is not.</td></tr>
-        <tr><th scope="row">CLI and dashboard</th><td><code>atlas apps</code> lists, inspects, reads logs, stops, starts and deletes. The dashboard does the same in a browser.</td><td>One dashboard password, no user accounts.</td></tr>
-      </tbody>
-    </table>
-    <div class="spec">
-      <pre tabindex="0" aria-label="Example deploy spec"><code>{
+  <section id="does" class="wrap" aria-labelledby="does-title">
+    <h2 id="does-title">What it does</h2>
+    <div class="shots">
+      <figure>
+        <a class="frame overview" href="assets/overview.webp"><img src="assets/overview.webp" width="1280" height="800" alt="Dashboard overview: controller online, proxy routes in sync, and two items needing attention"></a>
+        <figcaption>The dashboard overview.</figcaption>
+      </figure>
+      <figure>
+        <a class="frame crop" href="assets/redeploy-rollback.webp"><img src="assets/redeploy-rollback.webp" width="1280" height="1119" loading="lazy" alt="Redeploy progress in the dashboard, reporting that the previous version was restored"></a>
+        <figcaption>A rollback, as the dashboard reports it.</figcaption>
+      </figure>
+    </div>
+    <ul class="does">
+      <li><h3>One JSON spec</h3><p>Image, ports, memory and CPU limits, environment and named volumes. A missing image is pulled.</p></li>
+      <li><h3>A hostname per app</h3><p><code>&lt;name&gt;.localhost:8080</code> by default. Each Nginx config is checked with <code>nginx -t</code>, and the old one is restored if it fails.</p></li>
+      <li><h3>Readiness and rollback</h3><p>The old container is kept until the new one serves HTTP in time. Rollback does not restore volume data.</p></li>
+      <li><h3>CLI or dashboard</h3><p>List, inspect, read logs, stop, start and delete. The dashboard is optional: build it with Node.js 24 and open <code>http://[::1]:3000</code> in Chrome or Firefox.</p></li>
+    </ul>
+    <p class="note">Screenshots are of the real dashboard, running against the browser tests' controller with sample data.</p>
+  </section>
+
+  <section id="how" aria-labelledby="how-title">
+    <div class="wrap">
+      <h2 id="how-title">How it works</h2>
+      <ol class="chain">
+        <li><b>CLI</b> <span>atlas</span></li>
+        <li><b>Controller</b> <span>Go REST API</span></li>
+        <li><b>Docker Manager</b> <span>Atlas package</span></li>
+        <li><b>Docker Engine</b> <span>containers</span></li>
+        <li><b>Nginx</b> <span>atlas-proxy</span></li>
+      </ol>
+      <div class="spec">
+        <div>
+          <p>The CLI and the dashboard send a token to the Controller's REST API. The Controller manages containers through the Docker API, writes the Nginx routes and reloads it. Only <code>atlas init</code> talks to Docker from the CLI.</p>
+          <p>There is no database. Docker labels record what Atlas manages. All spec fields are in the <a href="https://github.com/rizkyagungnurbaskoro/atlas/blob/main/docs/spec.md">spec reference</a>.</p>
+        </div>
+        <pre class="term" tabindex="0" aria-label="A whole deploy spec"><code>{
   "name": "hello",
   "image": "nginx:stable-alpine",
   "host_port": 8081,
@@ -166,51 +147,27 @@ exit=1</code></pre>
   "memory_mb": 128,
   "cpus": 0.5
 }</code></pre>
-      <p>This is a whole deploy spec. Atlas keeps no database, so Docker labels record what it manages. All fields are in the <a href="https://github.com/rizkyagungnurbaskoro/atlas/blob/main/docs/spec.md">spec reference</a>.</p>
+      </div>
     </div>
   </section>
 
-  <section id="how" aria-labelledby="how-title">
-    <h2 id="how-title">How it works</h2>
-    <figure class="diagram chain">
-      <svg class="wide" viewBox="0 0 960 110" role="img" aria-label="CLI, then Controller, then Docker Manager, then Docker Engine, then Nginx">
-        <path class="track" d="M80 40H880"/>
-        <g class="stop"><circle cx="80" cy="40" r="9"/><circle cx="280" cy="40" r="9"/><circle cx="480" cy="40" r="9"/><circle cx="680" cy="40" r="9"/><circle cx="880" cy="40" r="9"/></g>
-        <g text-anchor="middle">
-          <text x="80" y="78">CLI</text><text class="small muted" x="80" y="100">atlas</text>
-          <text x="280" y="78">Controller</text><text class="small muted" x="280" y="100">Go REST API</text>
-          <text x="480" y="78">Docker Manager</text><text class="small muted" x="480" y="100">Atlas package</text>
-          <text x="680" y="78">Docker Engine</text><text class="small muted" x="680" y="100">containers</text>
-          <text x="880" y="78">Nginx</text><text class="small muted" x="880" y="100">atlas-proxy</text>
-        </g>
-      </svg>
-      <svg class="tall" viewBox="0 0 280 340" role="img" aria-label="CLI, then Controller, then Docker Manager, then Docker Engine, then Nginx">
-        <path class="track" d="M30 30V310"/>
-        <g class="stop"><circle cx="30" cy="30" r="9"/><circle cx="30" cy="100" r="9"/><circle cx="30" cy="170" r="9"/><circle cx="30" cy="240" r="9"/><circle cx="30" cy="310" r="9"/></g>
-        <text x="58" y="28">CLI</text><text class="small muted" x="58" y="48">atlas</text>
-        <text x="58" y="98">Controller</text><text class="small muted" x="58" y="118">Go REST API</text>
-        <text x="58" y="168">Docker Manager</text><text class="small muted" x="58" y="188">Atlas package</text>
-        <text x="58" y="238">Docker Engine</text><text class="small muted" x="58" y="258">containers</text>
-        <text x="58" y="308">Nginx</text><text class="small muted" x="58" y="328">atlas-proxy</text>
-      </svg>
-      <figcaption>The CLI and the dashboard are clients of the Controller's REST API and send a token with each request. The Controller manages containers through the Docker API, writes the Nginx routes and reloads it. The CLI talks to Docker directly only in <code>atlas init</code>.</figcaption>
-    </figure>
-  </section>
-
-  <section id="quickstart" aria-labelledby="quickstart-title">
+  <section id="quickstart" class="wrap" aria-labelledby="quickstart-title">
     <h2 id="quickstart-title">Quickstart</h2>
-    <p>These steps assume a clean machine with no existing Atlas setup. You need Linux or macOS on amd64 or arm64, Docker Engine 28.0 or newer running as your user, Go 1.27.5 or newer, Git, <code>openssl</code>, <code>curl</code>, and free ports 8080, 9000 and 8081. Access to the Docker socket is equivalent to root on the host.</p>
+    <p class="intro">For a clean Linux or macOS machine (amd64 or arm64) with no existing Atlas setup. You need Docker Engine 28.0 or newer running as your user, Go 1.27.5 or newer, Git, <code>openssl</code>, <code>curl</code>, and free ports 8080, 9000 and 8081. Access to the Docker socket is equivalent to root on the host.</p>
     <ol class="steps">
       <li>
         <h3>Build from source</h3>
+        <div>
         <pre tabindex="0"><code>git clone https://github.com/rizkyagungnurbaskoro/atlas.git
 cd atlas
 mkdir -p ~/.atlas/bin
 go build -o ~/.atlas/bin/atlas ./cmd/atlas
 go build -o ~/.atlas/bin/atlas-controller ./cmd/controller</code></pre>
+        </div>
       </li>
       <li>
         <h3>Create an API token once</h3>
+        <div>
         <pre tabindex="0"><code>mkdir -p ~/.config/atlas
 (set -C; umask 077 &amp;&amp; printf 'ATLAS_API_TOKEN=%s\n' "$(openssl rand -hex 32)" &gt; ~/.config/atlas/controller.env)</code></pre>
         <p>If <code>~/.config/atlas/controller.env</code> already exists, the command stops with an error and leaves the file unchanged. Keep that file and carry on.</p>
@@ -218,15 +175,19 @@ go build -o ~/.atlas/bin/atlas-controller ./cmd/controller</code></pre>
         <pre tabindex="0"><code>set -a; . ~/.config/atlas/controller.env; set +a
 export ATLAS_HOME="$HOME/.atlas"
 export PATH="$HOME/.atlas/bin:$PATH"</code></pre>
+        </div>
       </li>
       <li>
         <h3>In terminal 1, initialize and start the Controller</h3>
+        <div>
         <pre tabindex="0"><code>atlas init</code></pre>
         <pre tabindex="0"><code>atlas-controller</code></pre>
         <p>Leave it running.</p>
+        </div>
       </li>
       <li>
         <h3>In terminal 2, deploy an app</h3>
+        <div>
         <pre tabindex="0"><code>mkdir -p ~/atlas-demo &amp;&amp; cd ~/atlas-demo
 cat &gt; hello.json &lt;&lt;'EOF'
 {
@@ -242,52 +203,31 @@ cat &gt; hello.json &lt;&lt;'EOF'
 }
 EOF
 atlas apps deploy --file hello.json</code></pre>
+        </div>
       </li>
       <li>
         <h3>Check that it answers</h3>
+        <div>
         <pre tabindex="0"><code>curl -sS -o /dev/null -w '%{http_code}\n' -H 'Host: hello.localhost' http://127.0.0.1:8080/</code></pre>
         <p>This prints <code>200</code>. You can also open <code>http://hello.localhost:8080</code> in a browser.</p>
+        </div>
       </li>
     </ol>
     <p>The <a href="https://github.com/rizkyagungnurbaskoro/atlas/blob/main/docs/quickstart.md">full quickstart</a> continues with logs, redeploy, rollback, delete and shutdown.</p>
   </section>
 
-  <section id="dashboard" aria-labelledby="dashboard-title">
-    <h2 id="dashboard-title">The dashboard</h2>
-    <p>It is optional. You build it from source with Node.js 24 and open <code>http://[::1]:3000</code> in Chrome or Firefox. These screenshots show the real dashboard running against the browser tests' controller with sample data.</p>
-    <figure class="shot">
-      <a href="assets/redeploy-rollback.webp"><img src="assets/redeploy-rollback.webp" width="1280" height="1119" loading="lazy" alt="Dashboard after a redeploy whose new version never became ready, reporting that the previous version was restored"></a>
-      <figcaption>A failed redeploy as the dashboard reports it, here for an app called <code>worker</code>.</figcaption>
-    </figure>
-    <div class="more">
-      <figure>
-        <a href="assets/overview.webp"><img src="assets/overview.webp" width="1280" height="800" loading="lazy" alt="Overview page: controller online, proxy routes in sync, and two items needing attention"></a>
-        <figcaption>Overview</figcaption>
-      </figure>
-      <figure>
-        <a href="assets/deploy-form.webp"><img src="assets/deploy-form.webp" width="1280" height="1001" loading="lazy" alt="Deploy form in the dashboard"></a>
-        <figcaption>Deploy form</figcaption>
-      </figure>
-      <figure>
-        <a href="assets/app-detail.webp"><img src="assets/app-detail.webp" width="1280" height="800" loading="lazy" alt="Detail page of one application with its logs"></a>
-        <figcaption>One app and its logs</figcaption>
-      </figure>
-    </div>
-  </section>
-
-  <section id="limits" aria-labelledby="limits-title">
-    <h2 id="limits-title">Known limitations</h2>
-    <p>Atlas is built for learning, demos and small self-hosted setups. The CLI, REST API and spec format may still change.</p>
+  <section id="limits" class="wrap" aria-labelledby="limits-title">
+    <h2 id="limits-title">Limitations</h2>
+    <p class="intro">Atlas is built for learning, demos and small self-hosted setups. The CLI, REST API and spec format may still change.</p>
     <dl class="limits">
       <div><dt>One host</dt><dd>No clustering or scheduling across servers.</dd></div>
       <div><dt>No built-in HTTPS</dt><dd>To serve other machines, put your own TLS proxy in front of <code>127.0.0.1:8080</code>.</dd></div>
       <div><dt>Loopback management</dt><dd>Reach a remote host through an SSH tunnel.</dd></div>
       <div><dt>Docker access is root</dt><dd>The Docker socket, the API token and the dashboard password each give full control of every app.</dd></div>
-      <div><dt>No isolation between apps</dt><dd>Docker defaults only. There are no disk quotas.</dd></div>
+      <div><dt>Little isolation</dt><dd>Apps share one bridge network with Docker defaults. No disk quotas.</dd></div>
       <div><dt>Redeploy downtime</dt><dd>Short, on every redeploy. There are no automatic volume backups.</dd></div>
-      <div><dt>One operator</dt><dd>Dashboard sessions live in memory and end on restart.</dd></div>
-      <div><dt>No Safari</dt><dd>The dashboard session does not work there over plain HTTP.</dd></div>
-      <div><dt>Proxy headers</dt><dd><code>X-Forwarded-Proto</code> is always <code>http</code>.</dd></div>
+      <div><dt>One operator</dt><dd>No user accounts. Dashboard sessions end on restart, and Safari is not supported over plain HTTP.</dd></div>
+      <div><dt>Proxy gaps</dt><dd>No WebSockets. <code>X-Forwarded-Proto</code> is always <code>http</code>.</dd></div>
       <div><dt>CI coverage</dt><dd>The runtime is tested on Linux amd64. Other binaries are built but not run in CI.</dd></div>
       <div><dt>Unsigned binaries</dt><dd>Checksums show integrity, not origin.</dd></div>
     </dl>
@@ -295,8 +235,8 @@ atlas apps deploy --file hello.json</code></pre>
   </section>
 </main>
 
-<footer>
-  <p>Atlas is licensed under the <a href="https://github.com/rizkyagungnurbaskoro/atlas/blob/main/LICENSE">Apache License 2.0</a>. The B612 typeface is under the <a href="assets/fonts/OFL.txt">SIL Open Font License</a>.</p>
+<footer class="wrap">
+  <p>Atlas is licensed under the <a href="https://github.com/rizkyagungnurbaskoro/atlas/blob/main/LICENSE">Apache License 2.0</a>. Bricolage Grotesque and B612 Mono are under the <a href="assets/fonts/OFL.txt">SIL Open Font License</a>.</p>
   <nav aria-label="Project links">
     <ul>
       <li><a href="https://github.com/rizkyagungnurbaskoro/atlas">GitHub repository</a></li>
